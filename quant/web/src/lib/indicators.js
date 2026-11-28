@@ -123,19 +123,21 @@ function buildMacdPanel({ payload, axisIndex, colors }) {
 }
 
 /**
- * 三块 grid 的版面：高度按权重分，副图各留一行标题。
- * `header` 是从**块内**切出来的标题高度，不额外占版面——所以不算进 usable，
- * 否则最后一块会短一截、底部多出一条空隙。
+ * 三块 grid 的版面：绘图区高度按权重分，副图在绘图区之上各留一行标题。
+ *
+ * `header` 必须先从不含它的总高里扣掉，再按权重分——否则标题是从副图自己的份额里
+ * 挖走的，实际比例会从 55/20/25 漂成 60/17/23。块的 `height` 是**绘图区**高度，
+ * 调用方的 grid.top 要加 header、grid.height 直接用 height。
  */
 export function buildLayout(totalHeight, { top, bottom, gap, header }) {
   const weights = [MAIN_WEIGHT, ...PANEL_DEFS.map((def) => def.weight)]
-  const usable = totalHeight - top - bottom - gap * (weights.length - 1)
+  const headers = header * (weights.length - 1)
+  const usable = totalHeight - top - bottom - gap * (weights.length - 1) - headers
 
   let cursor = top
   return weights.map((weight, index) => {
-    const height = usable * weight
-    const block = { top: cursor, height, header: index === 0 ? 0 : header }
-    cursor += height + gap
+    const block = { top: cursor, height: usable * weight, header: index === 0 ? 0 : header }
+    cursor += block.header + block.height + gap
     return block
   })
 }

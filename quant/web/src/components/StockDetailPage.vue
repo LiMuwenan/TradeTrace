@@ -134,8 +134,9 @@ function render() {
       grid: blocks.map((block) => ({
         left: 8,
         right: 12,
+        // height 是绘图区高度，标题不占它——标题的高度已经在 buildLayout 里扣过了
         top: block.top + block.header,
-        height: block.height - block.header,
+        height: block.height,
         containLabel: true,
       })),
       title: blocks.slice(1).map((block, index) => ({
@@ -191,7 +192,9 @@ function render() {
         }
         return {
           gridIndex: index,
-          scale: true,
+          // 副图必须含 0：成交量柱从轴底起画，`scale: true` 会让柱底浮动，
+          // 缩量日看起来和放量日差不多；MACD 柱的正负也需要一条可见的零轴
+          scale: false,
           splitNumber: 2,
           // 副图不画横向网格：主图的网格已经够密，再加会把曲线压没
           splitLine: { show: false },
