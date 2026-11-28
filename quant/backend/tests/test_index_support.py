@@ -139,6 +139,21 @@ def test_index_detail_is_point_price_without_adjust_basis(local_settings):
     assert len(data["ma"]["5"]) == len(data["items"])
 
 
+def test_index_detail_carries_indicators_without_turnover(local_settings):
+    """指数有量与额、没有换手率：缺失存 None，前端据此不渲染那一行。"""
+    client = make_client(local_settings, FakeIndexFetcher([100.0, 101.0, 102.0]))
+    client.post("/api/v1/watchlist", json={"code": CODE})
+    wait_backfill(local_settings)
+
+    data = client.get(f"/api/v1/stocks/{CODE}/detail", params={"range": "all"}).json()["data"]
+
+    assert data["items"][0]["amount"] == pytest.approx(1_000_000.0)
+    assert data["items"][0]["turn"] is None
+    assert data["indicators"]["volume"]["params"] == {"ma": 5}
+    assert data["indicators"]["macd"]["params"] == {"fast": 12, "slow": 26, "signal": 9}
+    assert len(data["indicators"]["macd"]["dif"]) == len(data["items"])
+
+
 def test_index_detail_without_data_is_404(local_settings):
     client = make_client(local_settings, FakeIndexFetcher([1.0, 2.0]))
 

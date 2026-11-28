@@ -3,17 +3,28 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Loader2 } from 'lucide-vue-next'
 import * as echarts from 'echarts/core'
-import { CandlestickChart, LineChart } from 'echarts/charts'
-import { DataZoomComponent, GridComponent, TooltipComponent } from 'echarts/components'
+import { BarChart, CandlestickChart, LineChart } from 'echarts/charts'
+import { DataZoomComponent, GridComponent, MarkLineComponent, TitleComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { fetchStockDetail } from '../api/client'
+import { PANEL_DEFS, buildLayout, tooltipHtml, twoDecimals } from '../lib/indicators'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
 import Card from './ui/Card.vue'
 import CardContent from './ui/CardContent.vue'
 
-echarts.use([CandlestickChart, LineChart, GridComponent, TooltipComponent, DataZoomComponent, CanvasRenderer])
+echarts.use([
+  CandlestickChart,
+  LineChart,
+  BarChart,
+  GridComponent,
+  TooltipComponent,
+  DataZoomComponent,
+  MarkLineComponent,
+  TitleComponent,
+  CanvasRenderer,
+])
 
 const MA_WINDOWS = [5, 10, 20, 60]
 const RANGES = [
@@ -26,6 +37,14 @@ const ADJUSTS = [
   { key: 'back', label: '后复权' },
   { key: 'raw', label: '不复权' },
 ]
+
+// 三块 grid 共用的版面常量：主图比例与副图权重在 lib/indicators.js 里声明
+const CHART_HEIGHT = 620
+const GRID_TOP = 30
+const GRID_BOTTOM = 58
+const GRID_GAP = 16
+// 副图标题的高度：必须比标题行本身高，否则标题会和纵轴最上面的刻度挤在同一行
+const PANEL_HEADER = 22
 
 const route = useRoute()
 const router = useRouter()
@@ -53,21 +72,47 @@ function render() {
 
   const detail = data.value
   const dates = detail.items.map((item) => item.date)
-  const up = cssColor('--up', '#d64545')
-  const down = cssColor('--down', '#22a06b')
-  const maColors = {
-    5: cssColor('--primary', '#3b5bdb'),
-    10: cssColor('--warning', '#c77a10'),
-    20: cssColor('--success', '#1f8a5b'),
-    60: cssColor('--muted-foreground', '#6b7280'),
+  const colors = {
+    up: cssColor('--up', '#d64545'),
+    down: cssColor('--down', '#22a06b'),
+    primary: cssColor('--primary', '#3b5bdb'),
+    warning: cssColor('--warning', '#c77a10'),
+    muted: cssColor('--muted-foreground', '#6b7280'),
+    border: cssColor('--border', '#e5e7eb'),
+    card: cssColor('--card', '#ffffff'),
+    foreground: cssColor('--foreground', '#1a1a1a'),
   }
+  const maColors = {
+    5: colors.primary,
+    10: colors.warning,
+    20: cssColor('--success', '#1f8a5b'),
+    60: colors.muted,
+  }
+
+  // 副图由注册表声明：权重决定高度，build() 决定 series，加指标不改这里
+  const blocks = buildLayout(CHART_HEIGHT, {
+    top: GRID_TOP,
+    bottom: GRID_BOTTOM,
+    gap: GRID_GAP,
+    header: PANEL_HEADER,
+  })
+  const panels = PANEL_DEFS.map((def, index) =>
+    def.build({
+      payload: detail.indicators[def.key],
+      items: detail.items,
+      axisIndex: index + 1,
+      colors,
+    })
+  )
+  // 轴下标由 blocks 长度推出：加第三块副图时不用再回来补 [0,1,2]
+  const axisIndexes = blocks.map((_, index) => index)
 
   const series = [
     {
       name: 'K 线',
       type: 'candlestick',
       data: detail.items.map((item) => [item.open, item.close, item.low, item.high]),
-      itemStyle: { color: up, color0: down, borderColor: up, borderColor0: down },
+      itemStyle: { color: colors.up, color0: colors.down, borderColor: colors.up, borderColor0: colors.down },
     },
     ...activeMa.value.map((window) => ({
       name: `MA${window}`,
@@ -80,33 +125,83 @@ function render() {
       itemStyle: { color: maColors[window] },
       emphasis: { disabled: true },
     })),
+    ...panels.flatMap((panel) => panel.series),
   ]
 
   chart.setOption(
     {
       animation: false,
-      grid: { left: 8, right: 12, top: 28, bottom: 56, containLabel: true },
+      grid: blocks.map((block) => ({
+        left: 8,
+        right: 12,
+        top: block.top + block.header,
+        height: block.height - block.header,
+        containLabel: true,
+      })),
+      title: blocks.slice(1).map((block, index) => ({
+        text: panels[index].title,
+        left: 4,
+        // 贴块顶，纵轴最上面的刻度在 grid 顶，两者相差一个 header 的高度
+        top: block.top + 1,
+        textStyle: { fontSize: 11, fontWeight: 400, color: colors.muted },
+      })),
       tooltip: {
         trigger: 'axis',
-        axisPointer: { type: 'cross' },
-        valueFormatter: (value) => (value === null || value === undefined ? '—' : Number(value).toFixed(2)),
+        axisPointer: { type: 'cross', crossStyle: { color: colors.muted, width: 0.8 } },
+        backgroundColor: colors.card,
+        borderColor: colors.border,
+        borderWidth: 1,
+        padding: [8, 10],
+        textStyle: { color: colors.foreground, fontSize: 11 },
+        // 三块 grid 共用一个 tooltip：内容只由数据下标决定，不随悬停在哪块而变
+        formatter: (params) => {
+          const target = Array.isArray(params) ? params[0] : params
+          return tooltipHtml(detail, target?.dataIndex ?? 0, activeMa.value)
+        },
       },
-      legend: { top: 0, right: 0, itemWidth: 12, itemHeight: 8, textStyle: { fontSize: 11 } },
-      xAxis: {
+      // 十字光标与提示框贯穿三块图，否则悬停在副图上主图不动
+      axisPointer: { link: [{ xAxisIndex: 'all' }] },
+      legend: {
+        data: ['K 线', ...activeMa.value.map((window) => `MA${window}`)],
+        top: 0,
+        right: 0,
+        itemWidth: 12,
+        itemHeight: 8,
+        textStyle: { fontSize: 11 },
+      },
+      xAxis: blocks.map((_, index) => ({
         type: 'category',
         data: dates,
+        gridIndex: index,
         boundaryGap: true,
-        axisLine: { lineStyle: { color: cssColor('--border', '#e5e7eb') } },
-        axisLabel: { fontSize: 10, hideOverlap: true },
-      },
-      yAxis: {
-        scale: true,
-        splitLine: { lineStyle: { color: cssColor('--border', '#e5e7eb'), type: 'dashed' } },
-        axisLabel: { fontSize: 10, formatter: (value) => Number(value).toFixed(2) },
-      },
+        axisLine: { lineStyle: { color: colors.border } },
+        axisTick: { show: false },
+        // 日期只在最下面一块画：三处重复既挤又对不齐
+        axisLabel: { show: index === blocks.length - 1, fontSize: 10, hideOverlap: true },
+        axisPointer: { label: { show: index === blocks.length - 1 } },
+      })),
+      yAxis: blocks.map((_, index) => {
+        if (index === 0) {
+          return {
+            gridIndex: 0,
+            scale: true,
+            splitLine: { lineStyle: { color: colors.border, type: 'dashed' } },
+            axisLabel: { fontSize: 10, formatter: twoDecimals },
+          }
+        }
+        return {
+          gridIndex: index,
+          scale: true,
+          splitNumber: 2,
+          // 副图不画横向网格：主图的网格已经够密，再加会把曲线压没
+          splitLine: { show: false },
+          // 刻度写法由注册表声明（成交量是「万手」，MACD 是两位小数），页面不认指标名
+          axisLabel: { fontSize: 10, formatter: PANEL_DEFS[index - 1].axisLabel },
+        }
+      }),
       dataZoom: [
-        { type: 'inside', start: 0, end: 100 },
-        { type: 'slider', height: 18, bottom: 8, borderColor: 'transparent' },
+        { type: 'inside', xAxisIndex: axisIndexes, start: 0, end: 100 },
+        { type: 'slider', xAxisIndex: axisIndexes, height: 16, bottom: 8, borderColor: 'transparent' },
       ],
       series,
     },
@@ -264,7 +359,12 @@ onBeforeUnmount(() => {
           </span>
         </div>
 
-        <div v-show="data && data.items.length" ref="chartEl" class="h-[460px] w-full" />
+        <div
+          v-show="data && data.items.length"
+          ref="chartEl"
+          class="w-full"
+          :style="{ height: `${CHART_HEIGHT}px` }"
+        />
 
         <p v-if="!loading && data && !data.items.length" class="py-16 text-center text-sm text-muted-foreground">
           该标的暂无行情数据。
@@ -274,7 +374,7 @@ onBeforeUnmount(() => {
 
     <div v-if="data" class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
       <span>{{ data.adjustNote }}</span>
-      <span>仅为数据分析，不构成投资建议</span>
+      <span>副图为展示指标，不参与规则求值 · 仅为数据分析，不构成投资建议</span>
     </div>
   </AppShell>
 </template>

@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.schemas import ok
 from app.services import index_quotes
@@ -33,10 +33,16 @@ def stock_detail(
     code: str,
     range: str = detail_service.DEFAULT_RANGE,
     adjust: str = detail_service.DEFAULT_ADJUST,
+    macd: str = Query("", description="MACD 参数，形如 12,26,9；留空取默认值"),
 ) -> dict:
     try:
         data = detail_service.detail(
-            request.app.state.settings, request.app.state.stock_names, code, range, adjust
+            request.app.state.settings,
+            request.app.state.stock_names,
+            code,
+            range,
+            adjust,
+            macd,
         )
     except IngestError as exc:
         raise HTTPException(status_code=400, detail=CODE_FORMAT_MESSAGE) from exc

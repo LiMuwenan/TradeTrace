@@ -164,6 +164,82 @@ def test_latest_reports_date_and_change(local_settings, tmp_path):
     assert data["latest"]["close"] == pytest.approx(12.0)
 
 
+def test_bars_carry_amount_and_turnover(local_settings, tmp_path):
+    """副图的 tooltip 要显示成交额与换手率：这两个字段原本只入库、不出接口。"""
+    rows = adj_bars([10, 11], code=CODE)
+    ingest_bars(local_settings, tmp_path, rows)
+
+    item = detail(make_client(local_settings))["items"][-1]
+
+    assert item["amount"] == pytest.approx(100_000.0)
+    assert item["turn"] == pytest.approx(0.1)
+    assert item["volume"] == pytest.approx(1000.0)
+
+
+def test_indicators_are_present_and_aligned(local_settings, tmp_path):
+    rows = adj_bars([10, 11, 12, 13, 14, 15], code=CODE)
+    ingest_bars(local_settings, tmp_path, rows)
+
+    data = detail(make_client(local_settings))
+    volume = data["indicators"]["volume"]
+    macd = data["indicators"]["macd"]
+
+    assert volume["params"] == {"ma": 5}
+    assert len(volume["ma"]) == len(data["items"])
+    assert len(macd["dif"]) == len(data["items"])
+    assert len(macd["dea"]) == len(data["items"])
+    assert len(macd["hist"]) == len(data["items"])
+    assert macd["params"] == {"fast": 12, "slow": 26, "signal": 9}
+
+
+def test_volume_ma_and_macd_leave_warmup_empty(local_settings, tmp_path):
+    """6 根不够 MACD 收敛（26+9-1），也刚好够 VMA5：一个全空、一个有值。"""
+    rows = adj_bars([10, 11, 12, 13, 14, 15], code=CODE)
+    ingest_bars(local_settings, tmp_path, rows)
+
+    data = detail(make_client(local_settings))
+
+    assert data["indicators"]["volume"]["ma"] == [None, None, None, None, 1000.0, 1000.0]
+    assert data["indicators"]["macd"]["dif"] == [None] * 6
+
+
+def test_macd_follows_price_basis(local_settings, tmp_path):
+    """除权落在中间：后复权口径价格连续 → DIF≈0；不复权口径有真实断层 → DIF 明显为负。"""
+    rows = adj_bars([10] * 30 + [5] * 30, code=CODE)
+    ingest_bars(local_settings, tmp_path, rows, factor=2.0, event_index=30)
+    client = make_client(local_settings)
+
+    back = detail(client)["indicators"]["macd"]["dif"]
+    raw = detail(client, adjust="raw")["indicators"]["macd"]["dif"]
+
+    assert back[-1] == pytest.approx(0.0, abs=1e-3)
+    assert raw[-1] < -0.1
+
+
+def test_macd_params_can_be_overridden(local_settings, tmp_path):
+    rows = adj_bars([10 + index for index in range(40)], code=CODE)
+    ingest_bars(local_settings, tmp_path, rows)
+
+    response = make_client(local_settings).get(
+        f"/api/v1/stocks/{CODE}/detail", params={"range": "all", "macd": "5,13,4"}
+    )
+
+    macd = response.json()["data"]["indicators"]["macd"]
+    assert macd["params"] == {"fast": 5, "slow": 13, "signal": 4}
+    # 暖机 = slow + signal - 1 = 16
+    assert macd["dif"][:16] == [None] * 16
+    assert macd["dif"][16] is not None
+
+
+def test_bad_macd_params_are_400(local_settings):
+    response = make_client(local_settings).get(
+        f"/api/v1/stocks/{CODE}/detail", params={"macd": "26,12,9"}
+    )
+
+    assert response.status_code == 400
+    assert "MACD 参数" in response.json()["message"]
+
+
 def test_in_watchlist_flag(local_settings, tmp_path):
     rows = adj_bars([10, 11], code=CODE)
     ingest_bars(local_settings, tmp_path, rows)
