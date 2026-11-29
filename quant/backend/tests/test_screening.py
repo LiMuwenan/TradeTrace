@@ -1,0 +1,181 @@
+# -*- coding: utf-8 -*-
+"""股票筛选：横截面窗口读取与趋势突破方案。"""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from app.services import screening
+from app.storage.parquet_store import MarketDataError, ParquetStore
+from factories import market_rows, write_market
+
+
+def last_dates(rows: list[dict], count: int) -> list[str]:
+    return sorted({row["date"] for row in rows})[-count:]
+
+
+def test_window_frame_returns_last_n_dates_for_all_codes(local_settings):
+    rows = market_rows("sh.600000", [10, 11, 12, 13], back_factor=2.0)
+    rows += market_rows("sz.000001", [20, 21, 22, 23])
+    write_market(local_settings, rows)
+
+    store = ParquetStore(local_settings.parquet_dir)
+    latest = store.latest_date()
+    frame = store.window_frame(latest, 2)
+
+    assert latest == last_dates(rows, 1)[0]
+    assert set(frame["date"]) == set(last_dates(rows, 2))
+    assert set(frame["code"]) == {"sh.600000", "sz.000001"}
+    assert len(frame) == 4
+    assert frame.loc[frame["code"] == "sh.600000", "adjClose"].iloc[-1] == 26.0
+
+
+def test_trend_preset_applies_hard_filters_and_ranking(local_settings):
+    screening.clear_cache()
+    breakout = [10.0] * 60 + [12.0]
+    breakout_volume = [1000.0] * 60 + [2000.0]
+    rows = market_rows("sh.600000", breakout, volumes=breakout_volume, amounts=[100_000_000.0] * 61)
+    rows += market_rows("sz.000001", breakout, volumes=breakout_volume, amounts=[200_000_000.0] * 61)
+    rows += market_rows("sz.000002", [10.0] * 61, volumes=breakout_volume)
+    rows += market_rows("sz.000003", breakout, volumes=[1000.0] * 60 + [900.0])
+    rows += market_rows("sz.000004", breakout, volumes=breakout_volume, is_st=1)
+    rows += market_rows("sz.000005", breakout, volumes=breakout_volume, tradestatus=0)
+    rows += market_rows("sz.000006", breakout, volumes=breakout_volume, amounts=[10_000_000.0] * 61)
+    rows += market_rows("sz.000007", [1.5] * 61)
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(
+        local_settings, "trend", {"n": 60}, names={"sh.600000": "浦发银行"}
+    )
+
+    assert result["tradeDate"] == last_dates(rows, 1)[0]
+    assert result["preset"] == {"id": "trend", "label": "趋势突破"}
+    assert result["params"] == {"n": 60}
+    assert result["ranking"] == {
+        "metric": "breakoutPct",
+        "direction": "asc",
+        "label": "突破幅度",
+    }
+    assert result["universeCount"] == 4  # 突破两只 + 未突破 + 量比不足
+    assert result["total"] == 2
+    assert result["returned"] == 2
+    assert result["truncated"] is False
+    assert [item["code"] for item in result["items"]] == ["sz.000001", "sh.600000"]
+    first = result["items"][0]
+    assert first["name"] == ""
+    assert first["close"] == 12.0
+    assert first["evidence"] == "60 日新高 +20.0%，量比 2.0"
+
+
+def test_trend_n_changes_the_lookback_window(local_settings):
+    screening.clear_cache()
+    prices = [20.0] * 40 + [10.0] * 20 + [12.0]
+    volumes = [1000.0] * 60 + [2000.0]
+    write_market(local_settings, market_rows("sh.600000", prices, volumes=volumes))
+
+    twenty = screening.run_preset(local_settings, "trend", {"n": 20})
+    sixty = screening.run_preset(local_settings, "trend", {"n": 60})
+
+    assert twenty["total"] == 1
+    assert sixty["total"] == 0
+
+
+def test_trend_volume_ratio_boundary_at_1(local_settings):
+    screening.clear_cache()
+    breakout = [10.0] * 60 + [12.0]
+    rows = market_rows("sh.600000", breakout, volumes=[1000.0] * 60 + [999.0])
+    rows += market_rows("sz.000001", breakout, volumes=[1000.0] * 60 + [1000.0])
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "trend", {"n": 60})
+
+    assert result["universeCount"] == 2
+    assert result["total"] == 1
+    assert result["items"][0]["code"] == "sz.000001"
+
+
+def test_sixty_bars_is_universe_but_not_trend(local_settings):
+    screening.clear_cache()
+    prices = [10.0] * 59 + [12.0]
+    write_market(
+        local_settings,
+        market_rows("sh.600000", prices, volumes=[1000.0] * 59 + [2000.0]),
+    )
+
+    result = screening.run_preset(local_settings, "trend", {"n": 60})
+
+    assert result["universeCount"] == 1
+    assert result["total"] == 0
+
+
+def test_cache_recomputes_when_trade_date_changes(local_settings, monkeypatch):
+    screening.clear_cache()
+    dates = iter(["2026-06-15", "2026-06-16"])
+    calls: list[str] = []
+    monkeypatch.setattr(ParquetStore, "latest_date", lambda self: next(dates))
+
+    def fake_run(store, trade_date, n):
+        calls.append(trade_date)
+        return {"items": []}
+
+    monkeypatch.setattr(screening, "_run_trend", fake_run)
+
+    screening.run_preset(local_settings, "trend", {"n": 60})
+    screening.run_preset(local_settings, "trend", {"n": 60})
+
+    assert calls == ["2026-06-15", "2026-06-16"]
+
+
+def test_errors_are_not_cached(local_settings, monkeypatch):
+    screening.clear_cache()
+    calls: list[int] = []
+    monkeypatch.setattr(ParquetStore, "latest_date", lambda self: "2026-06-15")
+
+    def boom(store, trade_date, n):
+        calls.append(1)
+        raise MarketDataError("broken")
+
+    monkeypatch.setattr(screening, "_run_trend", boom)
+
+    for _ in range(2):
+        with pytest.raises(screening.MarketDataUnavailable):
+            screening.run_preset(local_settings, "trend", {"n": 60})
+
+    assert len(calls) == 2
+
+
+def test_trend_truncates_to_100_and_reports_total(local_settings, monkeypatch):
+    screening.clear_cache()
+    dates = [row["date"] for row in market_rows("sh.600000", [10.0] * 60 + [12.0])]
+    rows: list[dict] = []
+    for index in range(101):
+        code = f"sh.{600000 + index:06d}"
+        for day_index, trade_date in enumerate(dates):
+            close = 12.0 if day_index == 60 else 10.0
+            rows.append(
+                {
+                    "code": code,
+                    "date": trade_date,
+                    "close": close,
+                    "volume": 2000.0 if day_index == 60 else 1000.0,
+                    "amount": 100_000_000.0,
+                    "turn": 1.0,
+                    "pctChg": 0.0,
+                    "isST": 0,
+                    "tradestatus": 1,
+                    "adjClose": close,
+                }
+            )
+    frame = pd.DataFrame(rows)
+    trade_date = dates[-1]
+    monkeypatch.setattr(ParquetStore, "latest_date", lambda self: trade_date)
+    monkeypatch.setattr(ParquetStore, "window_frame", lambda self, end_date, lookback: frame)
+
+    result = screening.run_preset(local_settings, "trend", {"n": 60})
+
+    assert result["universeCount"] == 101
+    assert result["total"] == 101
+    assert result["returned"] == 100
+    assert result["truncated"] is True
+    assert result["items"][0]["code"] == "sh.600000"
+    assert result["items"][-1]["code"] == "sh.600099"

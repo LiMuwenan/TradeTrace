@@ -1,0 +1,135 @@
+# -*- coding: utf-8 -*-
+"""股票筛选 API：元数据、趋势运行、错误码与缓存。"""
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from app.factory import create_app
+from app.services import screening
+from app.storage.parquet_store import MarketDataError, ParquetStore
+from app.storage.stock_names import StockNameCache
+from factories import market_rows, write_market
+CODE = "sh.600000"
+
+
+class FakeProvider:
+    def fetch_names(self) -> dict[str, str]:
+        return {CODE: "浦发银行"}
+
+
+def make_client(settings) -> TestClient:
+    cache = StockNameCache(settings.meta_dir, FakeProvider())
+    cache.refresh()
+    return TestClient(create_app(settings, stock_names=cache))
+
+
+def seed(settings) -> None:
+    screening.clear_cache()
+    rows = market_rows(CODE, [10.0] * 60 + [12.0], volumes=[1000.0] * 60 + [2000.0])
+    write_market(settings, rows)
+
+
+def test_metadata_lists_trend_preset(local_settings):
+    response = make_client(local_settings).get("/api/v1/screenings")
+
+    assert response.status_code == 200
+    items = response.json()["data"]["items"]
+    assert [item["id"] for item in items] == ["trend"]
+    assert items[0]["defaults"] == {"n": 60}
+    assert items[0]["params"][0]["options"] == [20, 60]
+
+
+def test_trend_run_returns_items_with_names(local_settings):
+    seed(local_settings)
+    client = make_client(local_settings)
+
+    response = client.get("/api/v1/screenings/trend", params={"n": 60})
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["tradeDate"]
+    assert data["preset"] == {"id": "trend", "label": "趋势突破"}
+    assert data["params"] == {"n": 60}
+    assert data["ranking"]["metric"] == "breakoutPct"
+    assert data["universeCount"] == 1
+    assert data["total"] == 1
+    assert data["returned"] == 1
+    assert data["truncated"] is False
+    assert data["items"][0]["code"] == CODE
+    assert data["items"][0]["name"] == "浦发银行"
+    assert data["items"][0]["evidence"] == "60 日新高 +20.0%，量比 2.0"
+
+
+def test_bad_n_is_400(local_settings):
+    seed(local_settings)
+    client = make_client(local_settings)
+
+    response = client.get("/api/v1/screenings/trend", params={"n": 30})
+
+    assert response.status_code == 400
+    assert response.json() == {"code": 400, "message": "N 应为 20 或 60"}
+
+
+def test_non_numeric_n_is_400(local_settings):
+    seed(local_settings)
+    response = make_client(local_settings).get("/api/v1/screenings/trend", params={"n": "abc"})
+
+    assert response.status_code == 400
+
+
+def test_unknown_preset_is_404(local_settings):
+    response = make_client(local_settings).get("/api/v1/screenings/momentum")
+
+    assert response.status_code == 404
+    assert response.json()["code"] == 404
+
+
+def test_empty_market_is_404(local_settings):
+    screening.clear_cache()
+    response = make_client(local_settings).get("/api/v1/screenings/trend")
+
+    assert response.status_code == 404
+
+
+def test_market_read_error_is_503(local_settings, monkeypatch):
+    seed(local_settings)
+
+    def boom(self, end_date, lookback):
+        raise MarketDataError("broken")
+
+    monkeypatch.setattr(ParquetStore, "window_frame", boom)
+    response = make_client(local_settings).get("/api/v1/screenings/trend")
+
+    assert response.status_code == 503
+
+
+def test_unexpected_error_is_500(local_settings, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(screening, "run_preset", boom)
+    client = TestClient(create_app(local_settings), raise_server_exceptions=False)
+
+    response = client.get("/api/v1/screenings/trend")
+
+    assert response.status_code == 500
+
+
+def test_cache_reuses_same_params_and_recomputes_for_new_n(local_settings, monkeypatch):
+    seed(local_settings)
+    calls: list[int] = []
+    original = screening._run_trend
+
+    def counting(store, trade_date, n):
+        calls.append(n)
+        return original(store, trade_date, n)
+
+    monkeypatch.setattr(screening, "_run_trend", counting)
+    client = make_client(local_settings)
+
+    assert client.get("/api/v1/screenings/trend", params={"n": 60}).status_code == 200
+    assert client.get("/api/v1/screenings/trend", params={"n": 60}).status_code == 200
+    assert calls == [60]
+
+    assert client.get("/api/v1/screenings/trend", params={"n": 20}).status_code == 200
+    assert calls == [60, 20]

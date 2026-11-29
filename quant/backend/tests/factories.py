@@ -2,11 +2,12 @@
 """测试用的行情数据构造器：只写最小必要字段，保持 CSV 的 18 列结构。"""
 from __future__ import annotations
 
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
 
-from app.storage.schema import DAILY_COLUMNS, FACTOR_COLUMNS
+from app.storage.schema import DAILY_COLUMNS, FACTOR_COLUMNS, STORE_COLUMNS
 
 TRADE_DATE = "2026-06-15"
 
@@ -47,6 +48,58 @@ def write_daily(root: Path, trade_date: str, rows: list[dict]) -> None:
     path = root / "daily" / f"{trade_date}.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(rows, columns=DAILY_COLUMNS).to_csv(path, index=False, encoding="utf-8-sig")
+
+
+def market_rows(
+    code: str,
+    prices: list[float],
+    *,
+    start: str = "2026-01-05",
+    volumes: list[float] | None = None,
+    amounts: list[float] | None = None,
+    turn: float = 1.0,
+    back_factor: float = 1.0,
+    is_st: int = 0,
+    tradestatus: int = 1,
+) -> list[dict]:
+    """构造可直接写入 ParquetStore 的日 K 行，供筛选/横截面测试使用。"""
+    day = date.fromisoformat(start)
+    rows: list[dict] = []
+    for index, close in enumerate(prices):
+        while day.weekday() >= 5:
+            day += timedelta(days=1)
+        rows.append(
+            {
+                "date": day.isoformat(),
+                "code": code,
+                "open": close,
+                "high": close,
+                "low": close,
+                "close": close,
+                "preclose": close,
+                "volume": 1000.0 if volumes is None else volumes[index],
+                "amount": 100_000_000.0 if amounts is None else amounts[index],
+                "adjustflag": 3,
+                "turn": turn,
+                "tradestatus": tradestatus,
+                "pctChg": 0.0,
+                "peTTM": 10.0,
+                "pbMRQ": 1.0,
+                "psTTM": 1.0,
+                "pcfNcfTTM": 1.0,
+                "isST": is_st,
+                "back_factor": back_factor,
+            }
+        )
+        day += timedelta(days=1)
+    return rows
+
+
+def write_market(settings, rows: list[dict]) -> None:
+    """把行情行写进测试 settings 的 Parquet 目录。"""
+    from app.storage.parquet_store import ParquetStore
+
+    ParquetStore(settings.parquet_dir).merge(pd.DataFrame(rows, columns=STORE_COLUMNS))
 
 
 def write_factors(root: Path, file_date: str, rows: list[tuple[str, str, float]]) -> None:

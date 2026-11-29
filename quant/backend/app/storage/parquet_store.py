@@ -30,6 +30,10 @@ class MergeResult:
     replaced: int
 
 
+class MarketDataError(RuntimeError):
+    """行情数据读取失败（目录不可读、Parquet 损坏等）；接口层据此返回 503。"""
+
+
 class ParquetStore:
     def __init__(self, root: Path | str) -> None:
         self.root = Path(root)
@@ -52,6 +56,63 @@ class ParquetStore:
             return False
         sql = f"SELECT 1 FROM read_parquet(?) WHERE date = ? LIMIT 1"
         return not self._query(sql, [str(path), trade_date]).empty
+
+    def latest_date(self) -> str | None:
+        """库内最新交易日；没有任何行情文件时返回 None。"""
+        try:
+            files = self.year_files()
+        except OSError as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        if not files:
+            return None
+        try:
+            frame = self._query(f"SELECT max(date) AS latest FROM {self._read_sql()}")
+        except (duckdb.Error, OSError) as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        if frame.empty:
+            return None
+        latest = frame.iloc[0]["latest"]
+        return None if pd.isna(latest) else str(latest)
+
+    def window_frame(self, end_date: str, lookback: int) -> pd.DataFrame:
+        """取截至 `end_date` 的最近 `lookback` 个交易日、全市场标的的窗口数据。
+
+        返回列包含原始 OHLCV/估值字段与派生的后复权价 `adjClose/adjHigh/adjLow`。
+        SQL 只留在 storage 层；调用方拿 DataFrame，不关心分区与列名。
+        """
+        if lookback < 1:
+            raise ValueError("lookback 必须 >= 1")
+        try:
+            files = self.year_files()
+        except OSError as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        if not files:
+            return pd.DataFrame()
+
+        sql = f"""
+            WITH bounds AS (
+                SELECT min(date) AS start_date
+                FROM (
+                    SELECT DISTINCT date
+                    FROM {self._read_sql()}
+                    WHERE date <= ?
+                    ORDER BY date DESC
+                    LIMIT ?
+                )
+            )
+            SELECT b.code, b.date, b.open, b.high, b.low, b.close, b.volume, b.amount,
+                   b.turn, b.pctChg, b.isST, b.tradestatus, b.peTTM, b.pbMRQ, b.pcfNcfTTM,
+                   b.close * b.back_factor AS adjClose,
+                   b.high * b.back_factor AS adjHigh,
+                   b.low * b.back_factor AS adjLow
+            FROM {self._read_sql()} b, bounds
+            WHERE b.date >= bounds.start_date AND b.date <= ?
+            ORDER BY b.code, b.date
+        """
+        try:
+            return self._query(sql, [end_date, lookback, end_date])
+        except (duckdb.Error, OSError) as exc:
+            raise MarketDataError("行情数据读取失败") from exc
 
     def merge(self, rows: pd.DataFrame) -> MergeResult:
         """把新行并入对应年份文件，按 (标的, 日期) 覆盖旧行。"""
