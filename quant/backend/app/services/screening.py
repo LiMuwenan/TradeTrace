@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from app.config import Settings
@@ -146,50 +147,83 @@ def _run_trend(store: ParquetStore, trade_date: str, n: int) -> dict:
     if frame.empty:
         raise NoMarketData("该交易日没有行情数据")
 
+    # 与 trading_bars 同口径地剔停牌与缺后复权价的行，再按 code/date 排序。
+    frame = frame[frame["tradestatus"] == 1]
+    frame = frame[frame["adjClose"].notna()].sort_values(["code", "date"], kind="mergesort")
+    if frame.empty:
+        raise NoMarketData("该交易日没有行情数据")
+
+    codes = frame["code"].to_numpy()
+    changes = np.flatnonzero(codes[1:] != codes[:-1]) + 1
+    starts = np.r_[0, changes]
+    ends = np.r_[changes, len(codes)]
+    adj = frame["adjClose"].to_numpy(dtype=float)
+    volume = frame["volume"].to_numpy(dtype=float)
+    amount = frame["amount"].to_numpy(dtype=float)
+    close = frame["close"].to_numpy(dtype=float)
+    is_st = frame["isST"].to_numpy()
+    dates = frame["date"].to_numpy()
+
     rule = _TrendRule(window=n)
     items: list[tuple[float, float, str, dict]] = []
     universe_count = 0
 
-    for code, group in frame.groupby("code", sort=False):
-        bars = trading_bars(group.sort_values("date").to_dict("records"))
-        if len(bars) < MIN_BARS:
+    for start, end in zip(starts, ends):
+        if end - start < MIN_BARS:
             continue
-        latest = bars[-1]
-        if latest.get("date") != trade_date:
+        last = end - 1
+        if dates[last] != trade_date:
             continue
-        if not _passes_hard_filter(latest):
+        if is_st[last] != 0:
+            continue
+        if not np.isfinite(amount[last]) or amount[last] < MIN_AMOUNT:
+            continue
+        if not np.isfinite(close[last]) or close[last] < MIN_CLOSE:
             continue
         universe_count += 1
 
+        # 60 根只够进 universe，不够算 60 日突破；N=20 时仍可命中。
+        if end - start < n + 1:
+            continue
+        highest = adj[end - 1 - n : end - 1].max()
+        average = volume[end - 6 : end - 1].mean()
+        if not np.isfinite(highest) or highest <= 0:
+            continue
+        if not np.isfinite(average) or average <= 0:
+            continue
+        ratio = volume[last] / average
+        if not (adj[last] > highest and ratio >= 1.0):
+            continue
+
+        # 预过滤只负责缩小范围；最终入选仍由共享内核确认，避免两套口径分叉。
+        bars = trading_bars(frame.iloc[start:end].to_dict("records"))
         signal = signal_at(rule, bars, len(bars) - 1)
+        volume_signal = signal_at(_VolumeRule(), bars, len(bars) - 1)
         if signal is None or not signal.satisfied:
             continue
-        highest = signal.value
-        close_adj = signal.price
-        if highest is None or close_adj is None or highest <= 0:
-            continue
-
-        volume_signal = signal_at(_VolumeRule(), bars, len(bars) - 1)
         if volume_signal is None or not volume_signal.satisfied:
             continue
-        ratio = volume_signal.value
-        if ratio is None:
+        high = signal.value
+        close_adj = signal.price
+        ratio_value = volume_signal.value
+        if high is None or close_adj is None or ratio_value is None or high <= 0:
             continue
 
-        amount = _number(latest.get("amount"))
-        if amount is None:
+        latest = bars[-1]
+        latest_amount = _number(latest.get("amount"))
+        if latest_amount is None:
             continue
-        breakout_pct = (close_adj / highest - 1) * 100
+        breakout_pct = (close_adj / high - 1) * 100
         item = {
-            "code": str(code),
+            "code": str(codes[start]),
             "name": "",
             "close": _number(latest.get("close")),
             "pctChg": _number(latest.get("pctChg")),
-            "amount": amount,
+            "amount": latest_amount,
             "turn": _number(latest.get("turn")),
-            "evidence": f"{n} 日新高 +{breakout_pct:.1f}%，量比 {ratio:.1f}",
+            "evidence": f"{n} 日新高 +{breakout_pct:.1f}%，量比 {ratio_value:.1f}",
         }
-        items.append((breakout_pct, -amount, str(code), item))
+        items.append((breakout_pct, -latest_amount, str(codes[start]), item))
 
     items.sort(key=lambda row: (row[0], row[1], row[2]))
     total = len(items)
@@ -211,24 +245,7 @@ def _run_trend(store: ParquetStore, trade_date: str, n: int) -> dict:
     }
 
 
-def _passes_hard_filter(latest: dict) -> bool:
-    if _int(latest.get("isST")) != 0:
-        return False
-    amount = _number(latest.get("amount"))
-    close = _number(latest.get("close"))
-    if amount is None or amount < MIN_AMOUNT:
-        return False
-    if close is None or close < MIN_CLOSE:
-        return False
-    return True
-
-
 def _number(value: object) -> float | None:
     if value is None or pd.isna(value):
         return None
     return float(value)
-
-
-def _int(value: object) -> int | None:
-    number = _number(value)
-    return None if number is None else int(number)

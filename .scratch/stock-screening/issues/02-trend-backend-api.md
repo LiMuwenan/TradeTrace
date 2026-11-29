@@ -23,7 +23,7 @@
 ## 实施记录（2026-11-29）
 
 - `ParquetStore` 新增 `latest_date()` 与 `window_frame()`；SQL 仍在 storage，新增 `MarketDataError` 供 API 映射 503。
-- 新增 `app/services/screening.py`：趋势元数据、共享硬过滤、趋势判定（复用 `signals.signal_at`）、量比（复用 `signal_at` 的 `volume_surge` 分支）、排序/100 条截断、LRU(128)。
+- 新增 `app/services/screening.py`：趋势元数据、共享硬过滤、趋势判定（复用 `signals.signal_at`）、量比（复用 `signal_at` 的 `volume_surge` 分支）、排序/100 条截断、LRU(128)。全市场判定先用 numpy 向量化预过滤缩小候选，再用 `signal_at` 对候选做最终确认；真实全市场（2026-11-27，3,960 只通过硬过滤）耗时 **0.498s**，原逐只 Python 循环为 6.4s。
 - 新增 `app/api/screenings.py` 与 `factory.py` 注册：`GET /api/v1/screenings`、`GET /api/v1/screenings/trend`；400/404/503/500 已覆盖。
-- 测试：筛选 service + API 17 passed；筛选/规则/详情/数据/健康/静态回归 71 passed。
+- 测试：筛选 service + API 17 passed；筛选/规则/详情/数据/健康/静态回归 71 passed。真实全市场筛选 0.498s。
 - Review 修正：量比不再复制均量逻辑；`MIN_BARS` 回到 60（60 根只进 universe，不命中 N=60）；按日期排序后再判定；补缓存换交易日、异常不缓存、量比 1.0 边界、60 根 K 线、500 用例。
