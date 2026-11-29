@@ -29,14 +29,15 @@ def seed(settings) -> None:
     write_market(settings, rows)
 
 
-def test_metadata_lists_trend_preset(local_settings):
+def test_metadata_lists_trend_and_oversold_presets(local_settings):
     response = make_client(local_settings).get("/api/v1/screenings")
 
     assert response.status_code == 200
     items = response.json()["data"]["items"]
-    assert [item["id"] for item in items] == ["trend"]
+    assert [item["id"] for item in items] == ["trend", "oversold"]
     assert items[0]["defaults"] == {"n": 60}
     assert items[0]["params"][0]["options"] == [20, 60]
+    assert items[1]["defaults"] == {"n": 20, "threshold": 15}
 
 
 def test_trend_run_returns_items_with_names(local_settings):
@@ -60,6 +61,32 @@ def test_trend_run_returns_items_with_names(local_settings):
     assert data["items"][0]["evidence"] == "60 日新高 +20.0%，量比 2.0"
 
 
+def test_oversold_run_and_threshold_validation(local_settings):
+    screening.clear_cache()
+    base = [100.0] * 60
+    write_market(
+        local_settings,
+        market_rows(CODE, base + [80.0], opens=base + [79.0], pct_chgs=[0.0] * 60 + [2.0]),
+    )
+    client = make_client(local_settings)
+
+    response = client.get(
+        "/api/v1/screenings/oversold", params={"n": 20, "threshold": 15}
+    )
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["params"] == {"n": 20, "threshold": 15}
+    assert data["items"][0]["evidence"] == "20 日回撤 20.0%，今日 +2.0%"
+
+    assert client.get(
+        "/api/v1/screenings/oversold", params={"n": 20, "threshold": 9}
+    ).status_code == 400
+    assert client.get(
+        "/api/v1/screenings/oversold", params={"n": 30, "threshold": 15}
+    ).status_code == 400
+
+
 def test_bad_n_is_400(local_settings):
     seed(local_settings)
     client = make_client(local_settings)
@@ -67,7 +94,7 @@ def test_bad_n_is_400(local_settings):
     response = client.get("/api/v1/screenings/trend", params={"n": 30})
 
     assert response.status_code == 400
-    assert response.json() == {"code": 400, "message": "N 应为 20 或 60"}
+    assert response.json() == {"code": 400, "message": "时间窗应为 20 或 60"}
 
 
 def test_non_numeric_n_is_400(local_settings):

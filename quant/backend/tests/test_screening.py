@@ -144,6 +144,97 @@ def test_errors_are_not_cached(local_settings, monkeypatch):
     assert len(calls) == 2
 
 
+def test_oversold_uses_defaults_and_ranks_by_drawdown(local_settings):
+    screening.clear_cache()
+    base = [100.0] * 60
+    rows = market_rows("sh.600000", base + [85.0], opens=base + [84.0], pct_chgs=[0.0] * 60 + [1.0])
+    rows += market_rows("sz.000001", base + [84.99], opens=base + [84.0], pct_chgs=[0.0] * 60 + [1.0])
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "oversold", {})
+
+    assert result["preset"] == {"id": "oversold", "label": "超跌反弹"}
+    assert result["params"] == {"n": 20, "threshold": 15}
+    assert result["ranking"] == {
+        "metric": "drawdownPct",
+        "direction": "desc",
+        "label": "回撤幅度",
+    }
+    assert result["universeCount"] == 2
+    assert result["total"] == 2
+    assert [item["code"] for item in result["items"]] == ["sz.000001", "sh.600000"]
+    assert result["items"][0]["evidence"] == "20 日回撤 15.0%，今日 +1.0%"
+
+
+def test_oversold_rejects_weak_stop_fall(local_settings):
+    screening.clear_cache()
+    base = [100.0] * 60
+    rows = market_rows(
+        "sh.600000",
+        base + [80.0],
+        opens=base + [79.0],
+        pct_chgs=[0.0] * 60 + [0.0],
+    )
+    rows += market_rows(
+        "sz.000001",
+        base + [80.0],
+        opens=base + [80.0],
+        pct_chgs=[0.0] * 60 + [2.0],
+    )
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "oversold", {"threshold": 15})
+
+    assert result["universeCount"] == 2
+    assert result["total"] == 0
+
+
+def test_oversold_threshold_boundary(local_settings):
+    screening.clear_cache()
+    base = [100.0] * 60
+    rows = market_rows(
+        "sh.600000", base + [85.01], opens=base + [84.0], pct_chgs=[0.0] * 60 + [1.0]
+    )
+    rows += market_rows(
+        "sz.000001", base + [85.0], opens=base + [84.0], pct_chgs=[0.0] * 60 + [1.0]
+    )
+    rows += market_rows(
+        "sz.000002", base + [84.99], opens=base + [84.0], pct_chgs=[0.0] * 60 + [1.0]
+    )
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "oversold", {"n": 20, "threshold": 15})
+
+    assert result["universeCount"] == 3
+    assert result["total"] == 2
+    assert {item["code"] for item in result["items"]} == {"sz.000001", "sz.000002"}
+
+
+def test_oversold_tie_breaks_by_amount_then_code(local_settings):
+    screening.clear_cache()
+    base = [100.0] * 60
+    rows = market_rows(
+        "sh.600000",
+        base + [85.0],
+        opens=base + [84.0],
+        pct_chgs=[0.0] * 60 + [1.0],
+        amounts=[100_000_000.0] * 61,
+    )
+    rows += market_rows(
+        "sz.000001",
+        base + [85.0],
+        opens=base + [84.0],
+        pct_chgs=[0.0] * 60 + [1.0],
+        amounts=[200_000_000.0] * 61,
+    )
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "oversold", {})
+
+    assert result["total"] == 2
+    assert [item["code"] for item in result["items"]] == ["sz.000001", "sh.600000"]
+
+
 def test_trend_truncates_to_100_and_reports_total(local_settings, monkeypatch):
     screening.clear_cache()
     dates = [row["date"] for row in market_rows("sh.600000", [10.0] * 60 + [12.0])]
@@ -156,6 +247,7 @@ def test_trend_truncates_to_100_and_reports_total(local_settings, monkeypatch):
                 {
                     "code": code,
                     "date": trade_date,
+                    "open": close,
                     "close": close,
                     "volume": 2000.0 if day_index == 60 else 1000.0,
                     "amount": 100_000_000.0,

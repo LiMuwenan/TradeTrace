@@ -13,6 +13,7 @@ const router = useRouter()
 const presets = ref([])
 const presetId = ref('trend')
 const n = ref(60)
+const threshold = ref(15)
 const loading = ref(false)
 const loadingPresets = ref(false)
 const error = ref('')
@@ -23,6 +24,23 @@ const currentPreset = computed(
 )
 const nOptions = computed(
   () => currentPreset.value?.params?.find((param) => param.name === 'n')?.options || [20, 60]
+)
+const thresholdParam = computed(() =>
+  currentPreset.value?.params?.find((param) => param.name === 'threshold')
+)
+const thresholdOptions = computed(() => {
+  const param = thresholdParam.value
+  if (!param) return []
+  if (param.options) return param.options
+  const min = param.min ?? 10
+  const max = param.max ?? 30
+  const step = param.step ?? 5
+  const values = []
+  for (let value = min; value <= max; value += step) values.push(value)
+  return values
+})
+const emptyHint = computed(() =>
+  presetId.value === 'oversold' ? '可以试着降低回撤阈值。' : '可以试着缩短时间窗。'
 )
 const subtitle = computed(() => {
   if (!result.value) return '按当日收盘数据筛选'
@@ -38,7 +56,7 @@ const universeText = computed(() =>
 )
 const rankingText = computed(() => {
   const ranking = result.value?.ranking
-  if (!ranking) return '按突破幅度升序'
+  if (!ranking) return presetId.value === 'oversold' ? '按回撤幅度降序' : '按突破幅度升序'
   return `按${ranking.label}${ranking.direction === 'desc' ? '降序' : '升序'}`
 })
 const canRun = computed(() => !loading.value && !loadingPresets.value)
@@ -51,7 +69,7 @@ async function loadPresets() {
     presets.value = data.items
     const preferred = data.items.find((item) => item.id === 'trend') || data.items[0]
     presetId.value = preferred.id
-    n.value = preferred.defaults?.n ?? 60
+    applyPresetDefaults(preferred)
     return true
   } catch (err) {
     error.value = err.message
@@ -62,6 +80,14 @@ async function loadPresets() {
   }
 }
 
+function applyPresetDefaults(preset) {
+  n.value = preset.defaults?.n ?? preset.params?.find((param) => param.name === 'n')?.default ?? 60
+  threshold.value =
+    preset.defaults?.threshold ??
+    preset.params?.find((param) => param.name === 'threshold')?.default ??
+    15
+}
+
 async function refresh() {
   if (await loadPresets()) await run()
 }
@@ -69,8 +95,10 @@ async function refresh() {
 async function run() {
   loading.value = true
   error.value = ''
+  const params = { n: n.value }
+  if (thresholdParam.value) params.threshold = threshold.value
   try {
-    result.value = await runScreening(presetId.value, { n: n.value })
+    result.value = await runScreening(presetId.value, params)
   } catch (err) {
     error.value = err.message
   } finally {
@@ -78,14 +106,20 @@ async function run() {
   }
 }
 
-function selectPreset(preset) {
+async function selectPreset(preset) {
   if (preset.id === presetId.value) return
   presetId.value = preset.id
-  n.value = preset.defaults?.n ?? preset.params?.find((param) => param.name === 'n')?.default ?? 60
+  applyPresetDefaults(preset)
+  await run()
 }
 
 async function useShortWindow() {
   n.value = 20
+  await run()
+}
+
+async function useLooseThreshold() {
+  threshold.value = thresholdOptions.value[0] ?? 10
   await run()
 }
 
@@ -151,11 +185,24 @@ onMounted(initialize)
             <option v-for="option in nOptions" :key="option" :value="option">{{ option }} 日</option>
           </select>
         </div>
+        <div v-if="thresholdParam">
+          <label for="screen-threshold" class="mb-1 block text-xs text-muted-foreground">
+            {{ thresholdParam.label || '回撤阈值' }}
+          </label>
+          <select
+            id="screen-threshold"
+            v-model.number="threshold"
+            :disabled="loading"
+            class="h-10 min-w-[120px] rounded-lg border border-input bg-background px-2 text-sm disabled:opacity-60"
+          >
+            <option v-for="option in thresholdOptions" :key="option" :value="option">{{ option }}%</option>
+          </select>
+        </div>
         <Button :disabled="!canRun" @click="run">
           <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
           {{ loading ? '筛选中…' : '开始筛选' }}
         </Button>
-        <p class="text-xs text-muted-foreground">量比 ≥ 1.0；{{ rankingText }}；最多展示 100 只</p>
+        <p class="text-xs text-muted-foreground">{{ rankingText }}；最多展示 100 只</p>
       </CardContent>
     </Card>
 
@@ -169,8 +216,23 @@ onMounted(initialize)
       <CardContent class="px-6 py-12 text-center">
         <Search class="mx-auto h-8 w-8 text-muted-foreground" />
         <p class="mt-3 text-sm font-medium">今天没有股票满足这套条件</p>
-        <p class="mt-1 text-sm text-muted-foreground">可以试着缩短时间窗。</p>
-        <Button v-if="n !== 20" variant="outline" size="sm" class="mt-4" @click="useShortWindow">
+        <p class="mt-1 text-sm text-muted-foreground">{{ emptyHint }}</p>
+        <Button
+          v-if="presetId === 'oversold' && threshold > (thresholdOptions[0] ?? 10)"
+          variant="outline"
+          size="sm"
+          class="mt-4"
+          @click="useLooseThreshold"
+        >
+          改用 {{ thresholdOptions[0] }}% 回撤阈值
+        </Button>
+        <Button
+          v-else-if="presetId !== 'oversold' && n !== 20"
+          variant="outline"
+          size="sm"
+          class="mt-4"
+          @click="useShortWindow"
+        >
           改用 20 日时间窗
         </Button>
       </CardContent>
