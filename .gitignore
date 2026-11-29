@@ -5,3 +5,6 @@ docs/agent-log/.current-session.json
 .idea/
 .workbuddy/
 .trae/
+
+# 选股性能 benchmark 与截图，本地验证用，不合并
+.scratch/stock-screening/prototype/
