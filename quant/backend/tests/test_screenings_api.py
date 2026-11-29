@@ -29,16 +29,17 @@ def seed(settings) -> None:
     write_market(settings, rows)
 
 
-def test_metadata_lists_trend_oversold_and_volume_presets(local_settings):
+def test_metadata_lists_four_presets(local_settings):
     response = make_client(local_settings).get("/api/v1/screenings")
 
     assert response.status_code == 200
     items = response.json()["data"]["items"]
-    assert [item["id"] for item in items] == ["trend", "oversold", "volume"]
+    assert [item["id"] for item in items] == ["trend", "oversold", "volume", "value"]
     assert items[0]["defaults"] == {"n": 60}
     assert items[0]["params"][0]["options"] == [20, 60]
     assert items[1]["defaults"] == {"n": 20, "threshold": 15}
     assert items[2]["defaults"] == {"k": 2.5}
+    assert items[3]["defaults"] == {"pct": 20}
 
 
 def test_trend_run_returns_items_with_names(local_settings):
@@ -113,6 +114,32 @@ def test_volume_run_and_k_validation(local_settings):
 
     assert client.get(
         "/api/v1/screenings/volume", params={"k": 2.2}
+    ).status_code == 400
+
+
+def test_value_run_and_pct_validation(local_settings):
+    screening.clear_cache()
+    write_market(
+        local_settings,
+        market_rows(
+            CODE,
+            [10.0] * 60,
+            volumes=[10000.0] * 60,
+            turns=[1.0] * 60,
+            pe_ttms=[5.0] * 60,
+        ),
+    )
+    client = make_client(local_settings)
+
+    response = client.get("/api/v1/screenings/value", params={"pct": 20})
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["params"] == {"pct": 20}
+    assert data["items"][0]["evidence"] == "E/P 20.0%，PE 5.0"
+
+    assert client.get(
+        "/api/v1/screenings/value", params={"pct": 25}
     ).status_code == 400
 
 

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import copy
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -23,6 +24,7 @@ from app.storage.parquet_store import MarketDataError, ParquetStore
 TREND = "trend"
 OVERSOLD = "oversold"
 VOLUME = "volume"
+VALUE = "value"
 PRESETS: dict[str, dict] = {
     TREND: {
         "id": TREND,
@@ -78,6 +80,21 @@ PRESETS: dict[str, dict] = {
             }
         ],
     },
+    VALUE: {
+        "id": VALUE,
+        "label": "低估值",
+        "description": "盈利为正，E/P 处于市场低分位",
+        "defaults": {"pct": 20},
+        "params": [
+            {
+                "name": "pct",
+                "label": "分位",
+                "type": "enum",
+                "options": [20, 30],
+                "default": 20,
+            }
+        ],
+    },
 }
 
 MIN_BARS = 60
@@ -88,6 +105,8 @@ VOLUME_WINDOW = 20
 VOLUME_MAX_POSITION = 0.3
 VOLUME_MIN_TURN = 2.0
 LIMIT_TOLERANCE = 0.05
+VALUE_MIN_PE = 3.0
+VALUE_SHELL_QUANTILE = 0.3
 
 
 class ScreeningError(Exception):
@@ -155,6 +174,9 @@ class _Window:
     pct_chg: np.ndarray
     turn: np.ndarray
     back_factor: np.ndarray
+    pe_ttm: np.ndarray
+    pb_mrq: np.ndarray
+    pcf_ncf_ttm: np.ndarray
     is_st: np.ndarray
     dates: np.ndarray
 
@@ -213,6 +235,8 @@ def _normalize_params(
         )
     if preset_id == VOLUME:
         return (_choice_float(params, _param_spec(VOLUME, "k")),)
+    if preset_id == VALUE:
+        return (_choice_int(params, _param_spec(VALUE, "pct")),)
     raise UnknownPreset(f"未知筛选方案：{preset_id}")
 
 
@@ -272,6 +296,8 @@ def _cached_run(
         return _run_oversold(store, trade_date, int(params[0]), float(params[1]))
     if preset_id == VOLUME:
         return _run_volume(store, trade_date, float(params[0]))
+    if preset_id == VALUE:
+        return _run_value(store, trade_date, int(params[0]))
     raise UnknownPreset(f"未知筛选方案：{preset_id}")
 
 
@@ -303,6 +329,9 @@ def _load_window(store: ParquetStore, trade_date: str, lookback: int) -> _Window
         pct_chg=frame["pctChg"].to_numpy(dtype=float),
         turn=frame["turn"].to_numpy(dtype=float),
         back_factor=frame["back_factor"].to_numpy(dtype=float),
+        pe_ttm=frame["peTTM"].to_numpy(dtype=float),
+        pb_mrq=frame["pbMRQ"].to_numpy(dtype=float),
+        pcf_ncf_ttm=frame["pcfNcfTTM"].to_numpy(dtype=float),
         is_st=frame["isST"].to_numpy(),
         dates=frame["date"].to_numpy(),
     )
@@ -526,6 +555,74 @@ def _run_volume(store: ParquetStore, trade_date: str, k: float) -> dict:
         preset=VOLUME,
         params={"k": k},
         ranking={"metric": "volumeRatio", "direction": "desc", "label": "量比"},
+        universe_count=universe_count,
+        items=top,
+        total=total,
+    )
+
+
+def _run_value(store: ParquetStore, trade_date: str, pct: int) -> dict:
+    window = _load_window(store, trade_date, MIN_BARS)
+    universe_count = 0
+    all_caps: list[float] = []
+    candidates: list[tuple[float, float, str, int, int, float, float | None]] = []
+
+    for start, end in zip(window.starts, window.ends):
+        if end - start < MIN_BARS:
+            continue
+        last = end - 1
+        if not _in_universe(window, last, trade_date):
+            continue
+        universe_count += 1
+
+        # 市值门槛按“共享硬过滤后的全市场”算，不能只看估值有效的子集。
+        turn = window.turn[last]
+        market_cap: float | None = None
+        if np.isfinite(turn) and turn > 0:
+            shares = window.volume[last] / (turn / 100)
+            if np.isfinite(shares) and shares > 0:
+                market_cap = float(window.close[last] * shares)
+                all_caps.append(market_cap)
+
+        pe = window.pe_ttm[last]
+        pb = window.pb_mrq[last]
+        pcf = window.pcf_ncf_ttm[last]
+        if not all(np.isfinite(value) for value in (pe, pb, pcf)):
+            continue
+        if pe <= 0 or pb <= 0 or pcf <= 0 or pe < VALUE_MIN_PE:
+            continue
+
+        candidates.append(
+            (
+                1 / pe,
+                -float(window.amount[last]),
+                str(window.codes[start]),
+                start,
+                last,
+                float(pe),
+                market_cap,
+            )
+        )
+
+    cap_cutoff = float(np.quantile(all_caps, VALUE_SHELL_QUANTILE)) if all_caps else None
+    filtered = [
+        row
+        for row in candidates
+        if cap_cutoff is None or row[6] is None or row[6] >= cap_cutoff
+    ]
+    filtered.sort(key=lambda row: (-row[0], row[1], row[2]))
+
+    total = max(1, math.ceil(len(filtered) * pct / 100)) if filtered else 0
+    top: list[dict] = []
+    for ep, _, code, _, last, pe, _ in filtered[: min(total, MAX_ITEMS)]:
+        latest = window.frame.iloc[last].to_dict()
+        top.append(_item(code, latest, f"E/P {ep * 100:.1f}%，PE {pe:.1f}"))
+
+    return _result(
+        trade_date=trade_date,
+        preset=VALUE,
+        params={"pct": pct},
+        ranking={"metric": "ep", "direction": "desc", "label": "E/P"},
         universe_count=universe_count,
         items=top,
         total=total,

@@ -15,6 +15,7 @@ const presetId = ref('trend')
 const n = ref(60)
 const threshold = ref(15)
 const k = ref(2.5)
+const pct = ref(20)
 const loading = ref(false)
 const loadingPresets = ref(false)
 const error = ref('')
@@ -41,9 +42,12 @@ const thresholdOptions = computed(() => {
 })
 const kParam = computed(() => currentPreset.value?.params?.find((param) => param.name === 'k'))
 const kOptions = computed(() => kParam.value?.options || [2, 2.5, 3, 5])
+const pctParam = computed(() => currentPreset.value?.params?.find((param) => param.name === 'pct'))
+const pctOptions = computed(() => pctParam.value?.options || [20, 30])
 const emptyHint = computed(() => {
   if (presetId.value === 'volume') return '可以试着降低量比下限。'
   if (presetId.value === 'oversold') return '可以试着降低回撤阈值。'
+  if (presetId.value === 'value') return '可以试试放宽到 30% 分位。'
   return '可以试着缩短时间窗。'
 })
 const subtitle = computed(() => {
@@ -63,6 +67,7 @@ const rankingText = computed(() => {
   if (!ranking) {
     if (presetId.value === 'volume') return '按量比降序'
     if (presetId.value === 'oversold') return '按回撤幅度降序'
+    if (presetId.value === 'value') return '按 E/P 降序'
     return '按突破幅度升序'
   }
   return `按${ranking.label}${ranking.direction === 'desc' ? '降序' : '升序'}`
@@ -95,6 +100,7 @@ function applyPresetDefaults(preset) {
     preset.params?.find((param) => param.name === 'threshold')?.default ??
     15
   k.value = preset.defaults?.k ?? preset.params?.find((param) => param.name === 'k')?.default ?? 2.5
+  pct.value = preset.defaults?.pct ?? preset.params?.find((param) => param.name === 'pct')?.default ?? 20
 }
 
 async function refresh() {
@@ -108,6 +114,7 @@ async function run() {
   if (nParam.value) params.n = n.value
   if (thresholdParam.value) params.threshold = threshold.value
   if (kParam.value) params.k = k.value
+  if (pctParam.value) params.pct = pct.value
   try {
     result.value = await runScreening(presetId.value, params)
   } catch (err) {
@@ -136,6 +143,11 @@ async function useLooseThreshold() {
 
 async function useLooseK() {
   k.value = kOptions.value[0] ?? 2
+  await run()
+}
+
+async function useLoosePct() {
+  pct.value = pctOptions.value.at(-1) ?? 30
   await run()
 }
 
@@ -193,6 +205,12 @@ onMounted(initialize)
     >
       这是关注度雷达，不代表看多。
     </p>
+    <p
+      v-else-if="presetId === 'value'"
+      class="mb-4 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning"
+    >
+      无行业分类，结果可能偏向金融/地产/建筑。
+    </p>
 
     <Card class="mb-4">
       <CardContent class="flex flex-wrap items-end gap-4 p-5">
@@ -233,6 +251,19 @@ onMounted(initialize)
             <option v-for="option in kOptions" :key="option" :value="option">{{ option }} 倍</option>
           </select>
         </div>
+        <div v-if="pctParam">
+          <label for="screen-pct" class="mb-1 block text-xs text-muted-foreground">
+            {{ pctParam.label || '分位' }}
+          </label>
+          <select
+            id="screen-pct"
+            v-model.number="pct"
+            :disabled="loading"
+            class="h-10 min-w-[120px] rounded-lg border border-input bg-background px-2 text-sm disabled:opacity-60"
+          >
+            <option v-for="option in pctOptions" :key="option" :value="option">前 {{ option }}%</option>
+          </select>
+        </div>
         <Button :disabled="!canRun" @click="run">
           <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
           {{ loading ? '筛选中…' : '开始筛选' }}
@@ -269,6 +300,15 @@ onMounted(initialize)
           @click="useLooseThreshold"
         >
           改用 {{ thresholdOptions[0] }}% 回撤阈值
+        </Button>
+        <Button
+          v-else-if="presetId === 'value' && pct < (pctOptions.at(-1) ?? 30)"
+          variant="outline"
+          size="sm"
+          class="mt-4"
+          @click="useLoosePct"
+        >
+          改用 {{ pctOptions.at(-1) }}% 分位
         </Button>
         <Button
           v-else-if="presetId === 'trend' && n !== 20"

@@ -22,6 +22,7 @@ def run_screening(
     n: str | None = None,
     threshold: str | None = None,
     k: str | None = None,
+    pct: str | None = None,
 ) -> dict:
     params: dict[str, str] = {}
     if n is not None:
@@ -30,6 +31,8 @@ def run_screening(
         params["threshold"] = threshold
     if k is not None:
         params["k"] = k
+    if pct is not None:
+        params["pct"] = pct
     try:
         data = screening.run_preset(
             request.app.state.settings,

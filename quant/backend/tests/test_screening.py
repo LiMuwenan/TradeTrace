@@ -14,6 +14,26 @@ def last_dates(rows: list[dict], count: int) -> list[str]:
     return sorted({row["date"] for row in rows})[-count:]
 
 
+def value_rows(
+    code: str,
+    volume: float,
+    pe: float,
+    *,
+    pb: float = 1.0,
+    pcf: float = 1.0,
+    turn: float = 1.0,
+) -> list[dict]:
+    return market_rows(
+        code,
+        [10.0] * 60,
+        volumes=[volume] * 60,
+        turns=[turn] * 60,
+        pe_ttms=[pe] * 60,
+        pb_mrqs=[pb] * 60,
+        pcf_ncf_ttms=[pcf] * 60,
+    )
+
+
 def test_window_frame_returns_last_n_dates_for_all_codes(local_settings):
     rows = market_rows("sh.600000", [10, 11, 12, 13], back_factor=2.0)
     rows += market_rows("sz.000001", [20, 21, 22, 23])
@@ -402,6 +422,74 @@ def test_volume_k_boundary(local_settings):
     assert at_five["total"] == 0
 
 
+def test_value_ranks_ep_and_excludes_smallest_caps(local_settings):
+    screening.clear_cache()
+    rows = []
+    for index, (volume, pe) in enumerate(
+        [(10000, 5), (9000, 10), (8000, 20), (7000, 25), (6000, 50),
+         (5000, 100), (4000, 200), (3000, 4), (2000, 3), (1000, 4)]
+    ):
+        rows += value_rows(f"sh.{600000 + index:06d}", volume, pe)
+    write_market(local_settings, rows)
+
+    twenty = screening.run_preset(local_settings, "value", {"pct": 20})
+    thirty = screening.run_preset(local_settings, "value", {"pct": 30})
+
+    assert twenty["preset"] == {"id": "value", "label": "低估值"}
+    assert twenty["params"] == {"pct": 20}
+    assert twenty["ranking"] == {"metric": "ep", "direction": "desc", "label": "E/P"}
+    assert twenty["universeCount"] == 10
+    assert twenty["total"] == 2
+    assert [item["code"] for item in twenty["items"]] == ["sh.600000", "sh.600001"]
+    assert twenty["items"][0]["evidence"] == "E/P 20.0%，PE 5.0"
+    assert thirty["total"] == 3
+
+
+def test_value_filters_invalid_valuation_fields(local_settings):
+    screening.clear_cache()
+    rows = []
+    specs = [
+        ("sh.600000", 10000, 5, 1, 1, 1),
+        ("sh.600001", 10000, 0, 1, 1, 1),
+        ("sh.600002", 10000, 2.9, 1, 1, 1),
+        ("sh.600003", 10000, 3.0, 1, 1, 1),
+        ("sh.600004", 10000, 5, 0, 1, 1),
+        ("sh.600005", 10000, 5, 1, 0, 1),
+        ("sh.600006", 10000, 4, 1, 1, 0),
+        ("sh.600007", 10000, -5, 1, 1, 1),
+        ("sh.600008", 10000, 5, -1, 1, 1),
+        ("sh.600009", 10000, 5, 1, -1, 1),
+        ("sh.600010", 10000, 6, 1, 1, 1),
+    ]
+    for code, volume, pe, pb, pcf, turn in specs:
+        rows += value_rows(code, volume, pe, pb=pb, pcf=pcf, turn=turn)
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "value", {"pct": 30})
+
+    assert result["universeCount"] == 11
+    assert result["total"] == 2
+    codes = {item["code"] for item in result["items"]}
+    assert codes == {"sh.600003", "sh.600006"}
+    assert all(code not in codes for code in {"sh.600001", "sh.600002", "sh.600004", "sh.600005"})
+
+
+def test_value_cap_cutoff_uses_full_universe(local_settings):
+    screening.clear_cache()
+    rows = []
+    for index, volume in enumerate([10000, 9000, 8000, 7000, 6000, 5000, 4000]):
+        rows += value_rows(f"sh.{600000 + index:06d}", volume, [5, 10, 20, 25, 50, 100, 3][index])
+    for index, volume in enumerate([3000, 2000, 1000], start=7):
+        rows += value_rows(f"sh.{600000 + index:06d}", volume, 0)
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "value", {"pct": 20})
+
+    assert result["universeCount"] == 10
+    assert result["total"] == 2
+    assert "sh.600006" in {item["code"] for item in result["items"]}
+
+
 def test_trend_truncates_to_100_and_reports_total(local_settings, monkeypatch):
     screening.clear_cache()
     dates = [row["date"] for row in market_rows("sh.600000", [10.0] * 60 + [12.0])]
@@ -426,6 +514,9 @@ def test_trend_truncates_to_100_and_reports_total(local_settings, monkeypatch):
                     "adjHigh": close,
                     "adjLow": close,
                     "back_factor": 1.0,
+                    "peTTM": 10.0,
+                    "pbMRQ": 1.0,
+                    "pcfNcfTTM": 1.0,
                 }
             )
     frame = pd.DataFrame(rows)
