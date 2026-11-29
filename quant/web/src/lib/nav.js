@@ -6,7 +6,7 @@
  * AppShell 各写一份，结果这三个分区只在控制台出现，一进其他页就消失。
  */
 import {
-  Activity, Bell, Database, FileText, Home, LayoutDashboard, ListFilter, RefreshCw, Settings2, Star,
+  Activity, Bell, Database, FileText, Home, LayoutDashboard, ListFilter, RefreshCw, Search, Settings2, Star,
 } from 'lucide-vue-next'
 
 export const NAV_GROUPS = [
@@ -16,6 +16,7 @@ export const NAV_GROUPS = [
       { label: '控制台', icon: LayoutDashboard, to: '/dashboard' },
       { label: '服务状态', icon: Activity, section: 'health' },
       { label: '自选', icon: Star, section: 'watchlist' },
+      { label: '股票筛选', icon: Search, to: '/screen' },
       { label: '数据状态', icon: Database, section: 'data-status' },
       { label: '运行记录', icon: RefreshCw, to: '/pipeline' },
     ],

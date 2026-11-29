@@ -128,6 +128,22 @@ export function fetchRules() {
   return request('/rules')
 }
 
+// --- 股票筛选（03 号票）---------------------------------------------------
+
+export function fetchScreenings() {
+  return request('/screenings')
+}
+
+/** 跑一套筛选方案；params 只放当前方案允许的参数。 */
+export function runScreening(preset, params = {}) {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== null && value !== undefined && value !== '') search.set(key, String(value))
+  }
+  const suffix = search.toString() ? `?${search.toString()}` : ''
+  return request(`/screenings/${encodeURIComponent(preset)}${suffix}`)
+}
+
 export function createRule(payload) {
   return request('/rules', {
     method: 'POST',

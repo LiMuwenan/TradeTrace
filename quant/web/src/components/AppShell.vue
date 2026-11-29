@@ -15,6 +15,7 @@ const PAGE_TITLES = {
   '/dashboard': '控制台',
   '/alerts': '预警',
   '/rules': '规则',
+  '/screen': '股票筛选',
   '/reports': '日报',
   '/pipeline': '运行记录',
   '/settings/notification': '通知设置',
