@@ -3,6 +3,7 @@
 
 口径（05 票 + ADR 0007）：
 - 跨日比较一律使用后复权价（`adjClose`），停牌行不参与窗口；
+- 纯判定在 `signals`，本模块只编排边沿状态、落库与推送；
 - 触发态不落库，由 `rule_state_event` 的最后一条事件推导；
 - 同一交易日重复求值依靠唯一键幂等；
 - 求值结束后同步调用通知（ADR 0008），失败不影响已写入的记录。
@@ -11,13 +12,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from statistics import fmean
-from typing import Iterable
 
 from app.config import Settings
 from app.services.notify import Notifier, NullNotifier
+from app.services.signals import Signal, first_index, signal_at, trading_bars
 from app.storage import notify_store, rule_store
-from app.storage.meta_db import MA_RULE_TYPES, Rule, connect
+from app.storage.meta_db import Rule, connect
 from app.storage.parquet_store import ParquetStore
 from app.storage.schema import normalize_code
 from app.storage.stock_names import StockNameCache
@@ -27,85 +27,11 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class Signal:
-    """某一交易日的判定结果。`value` 是指标值，`price` 是判定所用的后复权价。"""
-
-    satisfied: bool
-    value: float | None
-    threshold: float | None
-    price: float | None
-
-
-@dataclass(frozen=True)
 class Transition:
     index: int
     date: str
     event: str
     signal: Signal
-
-
-def trading_bars(bars: Iterable[dict]) -> list[dict]:
-    """只保留可参与计算的交易日：非停牌且后复权价齐全。"""
-    return [
-        bar
-        for bar in bars
-        if int(bar.get("tradestatus", 1)) == 1 and bar.get("adjClose") is not None
-    ]
-
-
-def first_index(rule: Rule) -> int:
-    """该规则能算出结果的最早下标。回放起点就取这里，不必回溯到数据起点。"""
-    return rule.window - 1 if rule.type in MA_RULE_TYPES else rule.window
-
-
-def signal_at(rule: Rule, bars: list[dict], index: int) -> Signal | None:
-    """计算 `index` 处的判定结果；窗口不足或数据不完整时返回 None。"""
-    if index < 0 or index >= len(bars):
-        return None
-    close = bars[index].get("adjClose")
-    if close is None:
-        return None
-    start = first_index(rule)
-    if index < start:
-        return None
-
-    window = rule.window
-    if rule.type in MA_RULE_TYPES:
-        window_bars = bars[index - window + 1 : index + 1]
-        mean = fmean(bar["adjClose"] for bar in window_bars)
-        return Signal(satisfied=close > mean, value=round(mean, 4), threshold=None, price=close)
-
-    previous = bars[index - window : index]
-    if rule.type == "breakout":
-        highest = max(bar["adjClose"] for bar in previous)
-        return Signal(satisfied=close > highest, value=highest, threshold=None, price=close)
-
-    if rule.type == "oversold":
-        highest = max(bar["adjClose"] for bar in previous)
-        if highest <= 0:
-            return None
-        drop = (highest - close) / highest * 100
-        return Signal(
-            satisfied=drop >= (rule.threshold or 0.0),
-            value=round(drop, 4),
-            threshold=rule.threshold,
-            price=close,
-        )
-
-    if rule.type in ("volume_surge", "volume_shrink"):
-        volumes = [bar.get("volume") for bar in previous]
-        if any(volume is None for volume in volumes):
-            return None
-        average = fmean(volumes)  # type: ignore[arg-type]
-        today = bars[index].get("volume")
-        if average <= 0 or today is None:
-            return None
-        ratio = today / average
-        threshold = rule.threshold or 0.0
-        satisfied = ratio >= threshold if rule.type == "volume_surge" else ratio <= threshold
-        return Signal(satisfied=satisfied, value=round(ratio, 4), threshold=rule.threshold, price=close)
-
-    return None
 
 
 def next_event(state: str | None, signal: Signal) -> str | None:

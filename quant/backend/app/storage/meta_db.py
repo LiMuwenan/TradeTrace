@@ -11,9 +11,8 @@ from zoneinfo import ZoneInfo
 DB_FILENAME = "meta.db"
 
 RULE_TYPES = ("breakout", "oversold", "volume_surge", "volume_shrink", "ma_cross")
-# 规则类型的分类口径只在这里定义一次，校验与求值都从这里取
+# 阈值分类只在这里定义；MA 分类在信号内核（窗口语义属于纯判定）
 THRESHOLD_RULE_TYPES = ("oversold", "volume_surge", "volume_shrink")
-MA_RULE_TYPES = ("ma_cross",)
 SCOPES = ("watchlist", "single")
 
 SCHEMA = """
