@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Loader2, RefreshCw, Search } from 'lucide-vue-next'
-import { fetchScreenings, runScreening } from '../api/client'
+import { fetchScreenings, fetchWatchlist, addToWatchlist, runScreening } from '../api/client'
 import { formatAmount, formatPercent, formatPrice, formatTurn, quoteClass } from '../lib/format'
 import AppShell from './AppShell.vue'
 import Button from './ui/Button.vue'
@@ -20,6 +20,11 @@ const loading = ref(false)
 const loadingPresets = ref(false)
 const error = ref('')
 const result = ref(null)
+const watchlistStatus = ref(new Map())
+const addingCode = ref('')
+const addNotice = ref('')
+const addError = ref('')
+const watchlistError = ref('')
 
 const currentPreset = computed(
   () => presets.value.find((item) => item.id === presetId.value) || { label: '', description: '' }
@@ -127,6 +132,8 @@ async function run() {
 async function selectPreset(preset) {
   if (preset.id === presetId.value) return
   presetId.value = preset.id
+  addNotice.value = ''
+  addError.value = ''
   applyPresetDefaults(preset)
   await run()
 }
@@ -151,12 +158,49 @@ async function useLoosePct() {
   await run()
 }
 
+async function loadWatchlist() {
+  watchlistError.value = ''
+  try {
+    const data = await fetchWatchlist()
+    watchlistStatus.value = new Map(
+      (data.items || []).map((item) => [item.code, 'existing'])
+    )
+  } catch (err) {
+    watchlistError.value = `自选清单加载失败：${err.message}`
+  }
+}
+
+async function addStock(code) {
+  if (addingCode.value || watchlistStatus.value.has(code)) return
+  addingCode.value = code
+  addError.value = ''
+  addNotice.value = ''
+  try {
+    await addToWatchlist(code)
+    watchlistStatus.value = new Map([...watchlistStatus.value, [code, 'added']])
+    addNotice.value = '已加入自选；现有‘全部自选’规则会开始跟踪它'
+  } catch (err) {
+    addError.value = err.message
+  } finally {
+    addingCode.value = ''
+  }
+}
+
+function watchlistButtonText(code) {
+  if (addingCode.value === code) return '加入中…'
+  if (watchlistStatus.value.has(code)) {
+    return watchlistStatus.value.get(code) === 'added' ? '已自选' : '已在自选'
+  }
+  return '加入自选'
+}
+
 function goDetail(code) {
   router.push(`/stocks/${code}`)
 }
 
 async function initialize() {
-  if (await loadPresets()) await run()
+  const [, presetsLoaded] = await Promise.all([loadWatchlist(), loadPresets()])
+  if (presetsLoaded) await run()
 }
 
 onMounted(initialize)
@@ -272,6 +316,28 @@ onMounted(initialize)
       </CardContent>
     </Card>
 
+    <p
+      v-if="watchlistError"
+      class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning"
+    >
+      <span>{{ watchlistError }}</span>
+      <button type="button" class="text-xs underline underline-offset-2" @click="loadWatchlist">
+        重试
+      </button>
+    </p>
+    <p
+      v-if="addNotice"
+      class="mb-3 rounded-lg border border-success bg-success-soft px-3 py-2 text-sm text-success"
+    >
+      {{ addNotice }}
+    </p>
+    <p
+      v-if="addError"
+      class="mb-3 rounded-lg border border-destructive bg-background px-3 py-2 text-sm text-destructive"
+    >
+      {{ addError }}
+    </p>
+
     <Card v-if="(loading || loadingPresets) && !result">
       <CardContent class="space-y-3 p-5">
         <div v-for="index in 6" :key="index" class="h-9 animate-pulse rounded bg-secondary" />
@@ -324,7 +390,7 @@ onMounted(initialize)
 
     <Card v-else-if="result">
       <div class="overflow-x-auto">
-        <table class="w-full min-w-[880px] text-sm">
+        <table class="w-full min-w-[980px] text-sm">
           <thead class="border-b bg-secondary/50 text-xs text-muted-foreground">
             <tr>
               <th class="px-4 py-2.5 text-left font-medium">代码</th>
@@ -334,6 +400,7 @@ onMounted(initialize)
               <th class="px-4 py-2.5 text-right font-medium">成交额</th>
               <th class="px-4 py-2.5 text-right font-medium">换手率</th>
               <th class="px-4 py-2.5 text-left font-medium">命中依据</th>
+              <th class="px-4 py-2.5 text-right font-medium">加入自选</th>
             </tr>
           </thead>
           <tbody>
@@ -352,6 +419,16 @@ onMounted(initialize)
               <td class="px-4 py-3 text-right font-mono">{{ formatAmount(item.amount) }}</td>
               <td class="px-4 py-3 text-right font-mono">{{ formatTurn(item.turn) }}</td>
               <td class="px-4 py-3 text-xs text-muted-foreground">{{ item.evidence }}</td>
+              <td class="px-4 py-3 text-right">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  :disabled="watchlistStatus.has(item.code) || addingCode !== ''"
+                  @click.stop="addStock(item.code)"
+                >
+                  {{ watchlistButtonText(item.code) }}
+                </Button>
+              </td>
             </tr>
           </tbody>
         </table>
