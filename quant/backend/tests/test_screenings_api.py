@@ -29,15 +29,16 @@ def seed(settings) -> None:
     write_market(settings, rows)
 
 
-def test_metadata_lists_trend_and_oversold_presets(local_settings):
+def test_metadata_lists_trend_oversold_and_volume_presets(local_settings):
     response = make_client(local_settings).get("/api/v1/screenings")
 
     assert response.status_code == 200
     items = response.json()["data"]["items"]
-    assert [item["id"] for item in items] == ["trend", "oversold"]
+    assert [item["id"] for item in items] == ["trend", "oversold", "volume"]
     assert items[0]["defaults"] == {"n": 60}
     assert items[0]["params"][0]["options"] == [20, 60]
     assert items[1]["defaults"] == {"n": 20, "threshold": 15}
+    assert items[2]["defaults"] == {"k": 2.5}
 
 
 def test_trend_run_returns_items_with_names(local_settings):
@@ -84,6 +85,34 @@ def test_oversold_run_and_threshold_validation(local_settings):
     ).status_code == 400
     assert client.get(
         "/api/v1/screenings/oversold", params={"n": 30, "threshold": 15}
+    ).status_code == 400
+
+
+def test_volume_run_and_k_validation(local_settings):
+    screening.clear_cache()
+    base = [20.0] * 60
+    write_market(
+        local_settings,
+        market_rows(
+            CODE,
+            base + [10.0],
+            opens=base + [9.8],
+            volumes=[1000.0] * 60 + [3000.0],
+            turns=[1.0] * 60 + [3.0],
+            pct_chgs=[0.0] * 60 + [2.0],
+        ),
+    )
+    client = make_client(local_settings)
+
+    response = client.get("/api/v1/screenings/volume", params={"k": 2.5})
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["params"] == {"k": 2.5}
+    assert data["items"][0]["evidence"] == "量比 3.0，换手 3.0%"
+
+    assert client.get(
+        "/api/v1/screenings/volume", params={"k": 2.2}
     ).status_code == 400
 
 

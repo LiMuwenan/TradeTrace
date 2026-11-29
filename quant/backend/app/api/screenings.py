@@ -17,13 +17,19 @@ def list_screenings() -> dict:
 
 @router.get("/screenings/{preset}")
 def run_screening(
-    request: Request, preset: str, n: str | None = None, threshold: str | None = None
+    request: Request,
+    preset: str,
+    n: str | None = None,
+    threshold: str | None = None,
+    k: str | None = None,
 ) -> dict:
     params: dict[str, str] = {}
     if n is not None:
         params["n"] = n
     if threshold is not None:
         params["threshold"] = threshold
+    if k is not None:
+        params["k"] = k
     try:
         data = screening.run_preset(
             request.app.state.settings,

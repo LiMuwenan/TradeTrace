@@ -77,8 +77,9 @@ class ParquetStore:
     def window_frame(self, end_date: str, lookback: int) -> pd.DataFrame:
         """取截至 `end_date` 的最近 `lookback` 个交易日、全市场标的的窗口数据。
 
-        返回列包含原始 OHLCV/估值字段与派生的后复权价 `adjClose/adjHigh/adjLow`。
-        SQL 只留在 storage 层；调用方拿 DataFrame，不关心分区与列名。
+        返回列包含原始 OHLCV/估值字段、`back_factor` 与派生的后复权价
+        `adjClose/adjHigh/adjLow`。SQL 只留在 storage 层；调用方拿 DataFrame，
+        不关心分区与列名。
         """
         if lookback < 1:
             raise ValueError("lookback 必须 >= 1")
@@ -102,6 +103,7 @@ class ParquetStore:
             )
             SELECT b.code, b.date, b.open, b.high, b.low, b.close, b.volume, b.amount,
                    b.turn, b.pctChg, b.isST, b.tradestatus, b.peTTM, b.pbMRQ, b.pcfNcfTTM,
+                   b.back_factor,
                    b.close * b.back_factor AS adjClose,
                    b.high * b.back_factor AS adjHigh,
                    b.low * b.back_factor AS adjLow

@@ -14,6 +14,7 @@ const presets = ref([])
 const presetId = ref('trend')
 const n = ref(60)
 const threshold = ref(15)
+const k = ref(2.5)
 const loading = ref(false)
 const loadingPresets = ref(false)
 const error = ref('')
@@ -22,9 +23,8 @@ const result = ref(null)
 const currentPreset = computed(
   () => presets.value.find((item) => item.id === presetId.value) || { label: '', description: '' }
 )
-const nOptions = computed(
-  () => currentPreset.value?.params?.find((param) => param.name === 'n')?.options || [20, 60]
-)
+const nParam = computed(() => currentPreset.value?.params?.find((param) => param.name === 'n'))
+const nOptions = computed(() => nParam.value?.options || [20, 60])
 const thresholdParam = computed(() =>
   currentPreset.value?.params?.find((param) => param.name === 'threshold')
 )
@@ -39,9 +39,13 @@ const thresholdOptions = computed(() => {
   for (let value = min; value <= max; value += step) values.push(value)
   return values
 })
-const emptyHint = computed(() =>
-  presetId.value === 'oversold' ? '可以试着降低回撤阈值。' : '可以试着缩短时间窗。'
-)
+const kParam = computed(() => currentPreset.value?.params?.find((param) => param.name === 'k'))
+const kOptions = computed(() => kParam.value?.options || [2, 2.5, 3, 5])
+const emptyHint = computed(() => {
+  if (presetId.value === 'volume') return '可以试着降低量比下限。'
+  if (presetId.value === 'oversold') return '可以试着降低回撤阈值。'
+  return '可以试着缩短时间窗。'
+})
 const subtitle = computed(() => {
   if (!result.value) return '按当日收盘数据筛选'
   return `共 ${result.value.total} 只 · 数据日期 ${result.value.tradeDate}`
@@ -56,7 +60,11 @@ const universeText = computed(() =>
 )
 const rankingText = computed(() => {
   const ranking = result.value?.ranking
-  if (!ranking) return presetId.value === 'oversold' ? '按回撤幅度降序' : '按突破幅度升序'
+  if (!ranking) {
+    if (presetId.value === 'volume') return '按量比降序'
+    if (presetId.value === 'oversold') return '按回撤幅度降序'
+    return '按突破幅度升序'
+  }
   return `按${ranking.label}${ranking.direction === 'desc' ? '降序' : '升序'}`
 })
 const canRun = computed(() => !loading.value && !loadingPresets.value)
@@ -86,6 +94,7 @@ function applyPresetDefaults(preset) {
     preset.defaults?.threshold ??
     preset.params?.find((param) => param.name === 'threshold')?.default ??
     15
+  k.value = preset.defaults?.k ?? preset.params?.find((param) => param.name === 'k')?.default ?? 2.5
 }
 
 async function refresh() {
@@ -95,8 +104,10 @@ async function refresh() {
 async function run() {
   loading.value = true
   error.value = ''
-  const params = { n: n.value }
+  const params = {}
+  if (nParam.value) params.n = n.value
   if (thresholdParam.value) params.threshold = threshold.value
+  if (kParam.value) params.k = k.value
   try {
     result.value = await runScreening(presetId.value, params)
   } catch (err) {
@@ -120,6 +131,11 @@ async function useShortWindow() {
 
 async function useLooseThreshold() {
   threshold.value = thresholdOptions.value[0] ?? 10
+  await run()
+}
+
+async function useLooseK() {
+  k.value = kOptions.value[0] ?? 2
   await run()
 }
 
@@ -171,10 +187,16 @@ onMounted(initialize)
       </button>
     </div>
     <p class="mb-4 text-sm text-muted-foreground">{{ currentPreset.description }}</p>
+    <p
+      v-if="presetId === 'volume'"
+      class="mb-4 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning"
+    >
+      这是关注度雷达，不代表看多。
+    </p>
 
     <Card class="mb-4">
       <CardContent class="flex flex-wrap items-end gap-4 p-5">
-        <div>
+        <div v-if="nParam">
           <label for="screen-n" class="mb-1 block text-xs text-muted-foreground">时间窗（交易日）</label>
           <select
             id="screen-n"
@@ -198,6 +220,19 @@ onMounted(initialize)
             <option v-for="option in thresholdOptions" :key="option" :value="option">{{ option }}%</option>
           </select>
         </div>
+        <div v-if="kParam">
+          <label for="screen-k" class="mb-1 block text-xs text-muted-foreground">
+            {{ kParam.label || '量比下限' }}
+          </label>
+          <select
+            id="screen-k"
+            v-model.number="k"
+            :disabled="loading"
+            class="h-10 min-w-[120px] rounded-lg border border-input bg-background px-2 text-sm disabled:opacity-60"
+          >
+            <option v-for="option in kOptions" :key="option" :value="option">{{ option }} 倍</option>
+          </select>
+        </div>
         <Button :disabled="!canRun" @click="run">
           <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
           {{ loading ? '筛选中…' : '开始筛选' }}
@@ -218,7 +253,16 @@ onMounted(initialize)
         <p class="mt-3 text-sm font-medium">今天没有股票满足这套条件</p>
         <p class="mt-1 text-sm text-muted-foreground">{{ emptyHint }}</p>
         <Button
-          v-if="presetId === 'oversold' && threshold > (thresholdOptions[0] ?? 10)"
+          v-if="presetId === 'volume' && k > (kOptions[0] ?? 2)"
+          variant="outline"
+          size="sm"
+          class="mt-4"
+          @click="useLooseK"
+        >
+          改用 {{ kOptions[0] }} 倍量比
+        </Button>
+        <Button
+          v-else-if="presetId === 'oversold' && threshold > (thresholdOptions[0] ?? 10)"
           variant="outline"
           size="sm"
           class="mt-4"
@@ -227,7 +271,7 @@ onMounted(initialize)
           改用 {{ thresholdOptions[0] }}% 回撤阈值
         </Button>
         <Button
-          v-else-if="presetId !== 'oversold' && n !== 20"
+          v-else-if="presetId === 'trend' && n !== 20"
           variant="outline"
           size="sm"
           class="mt-4"

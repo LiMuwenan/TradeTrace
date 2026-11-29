@@ -59,6 +59,8 @@ def market_rows(
     amounts: list[float] | None = None,
     opens: list[float] | None = None,
     pct_chgs: list[float] | None = None,
+    turns: list[float] | None = None,
+    back_factors: list[float] | None = None,
     turn: float = 1.0,
     back_factor: float = 1.0,
     is_st: int = 0,
@@ -82,7 +84,7 @@ def market_rows(
                 "volume": 1000.0 if volumes is None else volumes[index],
                 "amount": 100_000_000.0 if amounts is None else amounts[index],
                 "adjustflag": 3,
-                "turn": turn,
+                "turn": turn if turns is None else turns[index],
                 "tradestatus": tradestatus,
                 "pctChg": 0.0 if pct_chgs is None else pct_chgs[index],
                 "peTTM": 10.0,
@@ -90,7 +92,7 @@ def market_rows(
                 "psTTM": 1.0,
                 "pcfNcfTTM": 1.0,
                 "isST": is_st,
-                "back_factor": back_factor,
+                "back_factor": back_factor if back_factors is None else back_factors[index],
             }
         )
         day += timedelta(days=1)

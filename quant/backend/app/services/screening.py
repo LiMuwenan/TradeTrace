@@ -22,6 +22,7 @@ from app.storage.parquet_store import MarketDataError, ParquetStore
 
 TREND = "trend"
 OVERSOLD = "oversold"
+VOLUME = "volume"
 PRESETS: dict[str, dict] = {
     TREND: {
         "id": TREND,
@@ -62,12 +63,31 @@ PRESETS: dict[str, dict] = {
             },
         ],
     },
+    VOLUME: {
+        "id": VOLUME,
+        "label": "放量异动",
+        "description": "今天关注度突变，位置不高",
+        "defaults": {"k": 2.5},
+        "params": [
+            {
+                "name": "k",
+                "label": "量比下限",
+                "type": "enum",
+                "options": [2, 2.5, 3, 5],
+                "default": 2.5,
+            }
+        ],
+    },
 }
 
 MIN_BARS = 60
 MIN_AMOUNT = 50_000_000.0
 MIN_CLOSE = 2.0
 MAX_ITEMS = 100
+VOLUME_WINDOW = 20
+VOLUME_MAX_POSITION = 0.3
+VOLUME_MIN_TURN = 2.0
+LIMIT_TOLERANCE = 0.05
 
 
 class ScreeningError(Exception):
@@ -112,9 +132,9 @@ class _OversoldRule:
 class _VolumeRule:
     """量比复用共享内核的 volume_surge 分支，避免选股另写一套均量逻辑。"""
 
-    type: str = "volume_surge"
     window: int = 5
     threshold: float = 1.0
+    type: str = "volume_surge"
 
 
 @dataclass(frozen=True)
@@ -126,11 +146,15 @@ class _Window:
     starts: np.ndarray
     ends: np.ndarray
     adj: np.ndarray
+    adj_high: np.ndarray
+    adj_low: np.ndarray
     volume: np.ndarray
     amount: np.ndarray
     close: np.ndarray
     open: np.ndarray
     pct_chg: np.ndarray
+    turn: np.ndarray
+    back_factor: np.ndarray
     is_st: np.ndarray
     dates: np.ndarray
 
@@ -187,6 +211,8 @@ def _normalize_params(
             _choice_int(params, _param_spec(OVERSOLD, "n")),
             _threshold(params, _param_spec(OVERSOLD, "threshold")),
         )
+    if preset_id == VOLUME:
+        return (_choice_float(params, _param_spec(VOLUME, "k")),)
     raise UnknownPreset(f"未知筛选方案：{preset_id}")
 
 
@@ -207,6 +233,17 @@ def _choice_int(params: dict[str, Any] | None, spec: dict) -> int:
 
 def _choice_message(spec: dict) -> str:
     return f"{spec['label']}应为 {' 或 '.join(str(value) for value in spec['options'])}"
+
+
+def _choice_float(params: dict[str, Any] | None, spec: dict) -> float:
+    raw = (params or {}).get(spec["name"], spec["default"])
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise InvalidScreenParam(_choice_message(spec)) from exc
+    if value not in spec["options"]:
+        raise InvalidScreenParam(_choice_message(spec))
+    return value
 
 
 def _threshold(params: dict[str, Any] | None, spec: dict) -> float:
@@ -233,6 +270,8 @@ def _cached_run(
         return _run_trend(store, trade_date, int(params[0]))
     if preset_id == OVERSOLD:
         return _run_oversold(store, trade_date, int(params[0]), float(params[1]))
+    if preset_id == VOLUME:
+        return _run_volume(store, trade_date, float(params[0]))
     raise UnknownPreset(f"未知筛选方案：{preset_id}")
 
 
@@ -255,11 +294,15 @@ def _load_window(store: ParquetStore, trade_date: str, lookback: int) -> _Window
         starts=np.r_[0, changes],
         ends=np.r_[changes, len(codes)],
         adj=frame["adjClose"].to_numpy(dtype=float),
+        adj_high=frame["adjHigh"].to_numpy(dtype=float),
+        adj_low=frame["adjLow"].to_numpy(dtype=float),
         volume=frame["volume"].to_numpy(dtype=float),
         amount=frame["amount"].to_numpy(dtype=float),
         close=frame["close"].to_numpy(dtype=float),
         open=frame["open"].to_numpy(dtype=float),
         pct_chg=frame["pctChg"].to_numpy(dtype=float),
+        turn=frame["turn"].to_numpy(dtype=float),
+        back_factor=frame["back_factor"].to_numpy(dtype=float),
         is_st=frame["isST"].to_numpy(),
         dates=frame["date"].to_numpy(),
     )
@@ -416,6 +459,88 @@ def _run_oversold(
         items=top,
         total=total,
     )
+
+
+def _run_volume(store: ParquetStore, trade_date: str, k: float) -> dict:
+    window = _load_window(store, trade_date, max(MIN_BARS, VOLUME_WINDOW))
+    rule = _VolumeRule(threshold=k)
+    hits: list[tuple[float, float, str, int, int]] = []
+    universe_count = 0
+
+    for start, end in zip(window.starts, window.ends):
+        if end - start < MIN_BARS:
+            continue
+        last = end - 1
+        if not _in_universe(window, last, trade_date):
+            continue
+        universe_count += 1
+
+        code = str(window.codes[start])
+        pct_chg = window.pct_chg[last]
+        if not np.isfinite(pct_chg) or pct_chg <= 0:
+            continue
+        if _is_limit_move(code, pct_chg):
+            continue
+        if last > start and np.isfinite(window.back_factor[last]) and np.isfinite(
+            window.back_factor[last - 1]
+        ):
+            if abs(window.back_factor[last] - window.back_factor[last - 1]) > 1e-9:
+                continue
+
+        turn = window.turn[last]
+        if not np.isfinite(turn) or turn < VOLUME_MIN_TURN:
+            continue
+
+        low = window.adj_low[max(start, end - VOLUME_WINDOW) : end].min()
+        high = window.adj_high[max(start, end - VOLUME_WINDOW) : end].max()
+        if not np.isfinite(low) or not np.isfinite(high) or high <= low:
+            continue
+        position = (window.adj[last] - low) / (high - low)
+        if position > VOLUME_MAX_POSITION:
+            continue
+
+        average = window.volume[end - 6 : end - 1].mean()
+        if not np.isfinite(average) or average <= 0:
+            continue
+        ratio = window.volume[last] / average
+        if ratio < k:
+            continue
+        hits.append((ratio, -float(window.amount[last]), code, start, end))
+
+    hits.sort(key=lambda row: (-row[0], row[1], row[2]))
+    total = len(hits)
+    top: list[dict] = []
+    for _, _, code, start, end in hits[:MAX_ITEMS]:
+        bars = trading_bars(window.frame.iloc[start:end].to_dict("records"))
+        signal = signal_at(rule, bars, len(bars) - 1)
+        if signal is None or not signal.satisfied or signal.value is None:
+            continue
+        latest = bars[-1]
+        turn = _number(latest.get("turn"))
+        if turn is None:
+            continue
+        top.append(_item(code, latest, f"量比 {signal.value:.1f}，换手 {turn:.1f}%"))
+
+    return _result(
+        trade_date=trade_date,
+        preset=VOLUME,
+        params={"k": k},
+        ranking={"metric": "volumeRatio", "direction": "desc", "label": "量比"},
+        universe_count=universe_count,
+        items=top,
+        total=total,
+    )
+
+
+def _is_limit_move(code: str, pct_chg: float) -> bool:
+    # ST 已在硬过滤剔除；这里只按板块限幅判断，阈值集中在本函数。
+    if code.startswith("bj."):
+        limit = 30.0
+    elif code.startswith(("sh.688", "sz.300", "sz.301")):
+        limit = 20.0
+    else:
+        limit = 10.0
+    return abs(pct_chg) >= limit - LIMIT_TOLERANCE
 
 
 def _result(

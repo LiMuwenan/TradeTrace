@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""股票筛选：横截面窗口读取与趋势突破方案。"""
+"""股票筛选：横截面窗口读取、趋势/超跌/放量方案与缓存。"""
 from __future__ import annotations
 
 import pandas as pd
@@ -235,6 +235,173 @@ def test_oversold_tie_breaks_by_amount_then_code(local_settings):
     assert [item["code"] for item in result["items"]] == ["sz.000001", "sh.600000"]
 
 
+def test_volume_preset_filters_low_position_and_rank_by_ratio(local_settings):
+    screening.clear_cache()
+    base = [20.0] * 60
+    rows = market_rows(
+        "sh.600000",
+        base + [10.0],
+        opens=base + [9.8],
+        volumes=[1000.0] * 60 + [3000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [2.0],
+    )
+    rows += market_rows(
+        "sz.000001",
+        base + [10.0],
+        opens=base + [9.8],
+        volumes=[1000.0] * 60 + [2000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [2.0],
+    )
+    rows += market_rows(
+        "sz.000002",
+        [10.0] * 60 + [20.0],
+        opens=[10.0] * 60 + [19.8],
+        volumes=[1000.0] * 60 + [3000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [2.0],
+    )
+    rows += market_rows(
+        "sz.000003",
+        base + [10.0],
+        opens=base + [9.8],
+        volumes=[1000.0] * 60 + [3000.0],
+        turns=[1.0] * 60 + [1.99],
+        pct_chgs=[0.0] * 60 + [2.0],
+    )
+    rows += market_rows(
+        "sz.000004",
+        base + [10.0],
+        opens=base + [9.8],
+        volumes=[1000.0] * 60 + [3000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [10.0],
+    )
+    rows += market_rows(
+        "sz.000005",
+        base + [5.0],
+        opens=base + [4.9],
+        volumes=[1000.0] * 60 + [3000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [2.0],
+        back_factors=[1.0] * 60 + [2.0],
+    )
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "volume", {"k": 2.5})
+
+    assert result["preset"] == {"id": "volume", "label": "放量异动"}
+    assert result["params"] == {"k": 2.5}
+    assert result["ranking"] == {"metric": "volumeRatio", "direction": "desc", "label": "量比"}
+    assert result["universeCount"] == 6
+    assert result["total"] == 1
+    assert result["items"][0]["code"] == "sh.600000"
+    assert result["items"][0]["evidence"] == "量比 3.0，换手 3.0%"
+    assert screening.run_preset(local_settings, "volume", {"k": 3})["total"] == 1
+
+
+def test_volume_position_boundary_at_30_percent(local_settings):
+    screening.clear_cache()
+    prices = [20.0] * 42 + [10.0] * 18 + [13.0]
+    rows = market_rows(
+        "sh.600000",
+        prices,
+        volumes=[1000.0] * 60 + [3000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [2.0],
+    )
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "volume", {"k": 2.5})
+
+    assert result["total"] == 1
+
+
+def test_volume_keeps_10_percent_move_on_chinext(local_settings):
+    screening.clear_cache()
+    base = [20.0] * 60
+    rows = market_rows(
+        "sz.300001",
+        base + [10.0],
+        opens=base + [9.8],
+        volumes=[1000.0] * 60 + [3000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [10.0],
+    )
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "volume", {"k": 2.5})
+
+    assert result["total"] == 1
+
+
+def test_volume_tie_breaks_by_amount(local_settings):
+    screening.clear_cache()
+    base = [20.0] * 60
+    rows = market_rows(
+        "sh.600000",
+        base + [10.0],
+        opens=base + [9.8],
+        volumes=[1000.0] * 60 + [3000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [2.0],
+        amounts=[100_000_000.0] * 61,
+    )
+    rows += market_rows(
+        "sz.000001",
+        base + [10.0],
+        opens=base + [9.8],
+        volumes=[1000.0] * 60 + [3000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [2.0],
+        amounts=[200_000_000.0] * 61,
+    )
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "volume", {"k": 2.5})
+
+    assert [item["code"] for item in result["items"]] == ["sz.000001", "sh.600000"]
+
+
+def test_volume_keeps_non_limit_9_9_percent_on_main_board(local_settings):
+    screening.clear_cache()
+    base = [20.0] * 60
+    rows = market_rows(
+        "sh.600000",
+        base + [10.0],
+        opens=base + [9.8],
+        volumes=[1000.0] * 60 + [3000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [9.9],
+    )
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "volume", {"k": 2.5})
+
+    assert result["total"] == 1
+
+
+def test_volume_k_boundary(local_settings):
+    screening.clear_cache()
+    base = [20.0] * 60
+    rows = market_rows(
+        "sh.600000",
+        base + [10.0],
+        opens=base + [9.8],
+        volumes=[1000.0] * 60 + [2000.0],
+        turns=[1.0] * 60 + [3.0],
+        pct_chgs=[0.0] * 60 + [2.0],
+    )
+    write_market(local_settings, rows)
+
+    at_two = screening.run_preset(local_settings, "volume", {"k": 2})
+    at_five = screening.run_preset(local_settings, "volume", {"k": 5})
+
+    assert at_two["total"] == 1
+    assert at_five["total"] == 0
+
+
 def test_trend_truncates_to_100_and_reports_total(local_settings, monkeypatch):
     screening.clear_cache()
     dates = [row["date"] for row in market_rows("sh.600000", [10.0] * 60 + [12.0])]
@@ -256,6 +423,9 @@ def test_trend_truncates_to_100_and_reports_total(local_settings, monkeypatch):
                     "isST": 0,
                     "tradestatus": 1,
                     "adjClose": close,
+                    "adjHigh": close,
+                    "adjLow": close,
+                    "back_factor": 1.0,
                 }
             )
     frame = pd.DataFrame(rows)
