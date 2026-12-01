@@ -8,6 +8,8 @@ blocked_by: [01]
 
 # 筛选预设「均线到线」
 
+> **本票已由 `.scratch/ma-position/issues/04-screening-ma-touch.md` 取代**，口径以 `docs/specs/2026-12-01-quant-ma-position-snapshot.md` 为准。本文件保留为决策期记录，不再更新。
+
 ## 问题
 
 `/ma` 页只服务已在自选里的票（位置读数）。「从全市场捞刚碰到某条均线的票」是**发现**，属于筛选的职责（ADR 0013）。按 ADR 0014 决策 5，在 `app/services/screening.py` 加第五个预设，不新增服务、不新增表。

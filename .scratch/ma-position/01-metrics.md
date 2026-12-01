@@ -1,7 +1,7 @@
 ---
 id: 01
 title: 均线位置的指标口径
-status: doing
+status: done
 type: decision
 blocked_by: []
 ---
@@ -99,4 +99,4 @@ deltaPp = 今日 deviationPct - 昨日 deviationPct    // 单位 pp（百分点�
 
 ## Resolution
 
-（待实现后回填：落地文件、与 `signals.py` 的复用边界）
+口径已定稿并收进 `docs/specs/2026-12-01-quant-ma-position-snapshot.md`（Implementation Decisions 的「指标口径」与「触及判定」两节），实现落在 `.scratch/ma-position/issues/01-single-stock-ma-readings.md`；落地文件与 `signals.py` 的复用边界在实现完成后回填。

@@ -8,6 +8,9 @@ blocked_by: [01]
 
 # 均线快照的交付与验收
 
+> **本票已由 `.scratch/ma-position/issues/` 下的实现票取代**（`02-ma-positions-page.md`、`03-daily-report-ma-touch.md`），口径以 `docs/specs/2026-12-01-quant-ma-position-snapshot.md` 为准。本文件保留为决策期记录，不再更新。
+> 注：本文「当日无数据返回 503」与仓库现状不符，spec 已改为「该日无行情 → 404」，详见 spec 的 Further Notes。
+
 ## 交付面
 
 ### 1. 服务与接口（只读）
