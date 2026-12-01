@@ -257,3 +257,40 @@ def test_alignment_covers_bull_bear_and_mixed(local_settings):
 
     # 递减：MA5 3 < MA20 10.5 < MA60 30.5；先平后涨再跳水：MA5 5 < MA20 16.25，但 MA20 > MA60 13.75
     assert alignment == {"sh.600001": "bear", "sh.600002": "mixed"}
+
+
+def test_streak_days_is_not_truncated_to_two_days_on_ma60(local_settings):
+    """连续同侧天数要能数到「第十几、几十天」，不能因窗口只够两天近似停在一两天。
+
+    一段阴跌（每日收盘都在均线下方）之后转成每天涨 5 分的上行、走了 60 个交易日：
+    三条均线的连续同侧天数都应是 60。只取 61 根时 MA60 只有最后两天能算出均线，
+    于是 60 天会被显示成 1 天。
+    """
+    ma_position.clear_cache()
+    decline = [round(10.0 - 0.01 * index, 2) for index in range(60)]
+    rally = [round(10.0 + 0.05 * index, 2) for index in range(60)]
+    write_market(local_settings, market_rows(CODE, decline + rally))
+
+    mas = mas_of(snapshot(local_settings)["items"][0])
+
+    assert mas[5]["streakDays"] == 60
+    assert mas[20]["streakDays"] == 60
+    assert mas[60]["streakDays"] == 60
+    assert mas[60]["closeSide"] == "above"
+
+
+def test_ma60_at_exactly_sixty_bars_is_a_boundary_case(local_settings):
+    """60 根恰好够算当日 MA60，但不够算昨日 MA60。
+
+    均线本身有值（不是数据不足），只是「较昨日变化」与跳空判定用不上；这与筛选侧
+    「只有 60 根查 MA60 直接跳过」的差别由 spec 的 MIN_BARS 说明，不是两套口径。
+    """
+    ma_position.clear_cache()
+    write_market(local_settings, market_rows(CODE, [10.0] * 60))
+
+    mas = mas_of(snapshot(local_settings)["items"][0])
+
+    assert mas[60]["ma"] == 10.0
+    assert mas[60]["deviationPct"] == 0.0
+    assert mas[60]["deltaPp"] is None
+    assert mas[60]["streakDays"] == 1

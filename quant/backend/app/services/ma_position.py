@@ -30,8 +30,11 @@ from app.storage.watchlist_store import KIND_STOCK, load_watchlist
 
 # 短中长各一条；不加 MA10 / MA30
 MA_WINDOWS = (5, 20, 60)
-# 60 根算 MA60，多取 1 根算昨日均线——跳空穿越要靠「昨收 vs 昨日均线」判方向
-LOOKBACK_BARS = max(MA_WINDOWS) + 1
+# 窗口取 60 + 60 根：算当日读数只要「60 根 MA60 + 1 根昨日均线」，但连续同侧天数要逐日
+# 回看「那一天的均线」，而每一天都得凑够 window 个样本。只读 61 根时 MA60 的连续天数最多
+# 数到 2 天——「站上第 30 天」会显示成「站上第 2 天」，比不给这个数更糟。
+STREAK_DAYS_CAP = 60
+LOOKBACK_BARS = max(MA_WINDOWS) + STREAK_DAYS_CAP
 
 CLOSE_ABOVE = "above"
 CLOSE_BELOW = "below"
@@ -266,7 +269,10 @@ def _delta_pp(deviation: float, previous_ma: float | None, previous_close: float
 
 
 def _streak_days(adj: np.ndarray, moving: list[float | None], above: bool) -> int | None:
-    """从当日往回数收盘位于同一侧的交易日数；停牌行已不在窗口里，方向翻转即停。"""
+    """从当日往回数收盘位于同一侧的交易日数；停牌行已不在窗口里，方向翻转即停。
+
+    上限由窗口决定：MA5 最多数 116 天、MA20 101 天、MA60 61 天（见 `LOOKBACK_BARS`）。
+    """
     count = 0
     for index in range(len(adj) - 1, -1, -1):
         ma = moving[index]
