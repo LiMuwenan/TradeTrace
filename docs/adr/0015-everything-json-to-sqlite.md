@@ -61,7 +61,7 @@
 **新增的负担**
 
 - 迁移代码要长期留在代码里：老用户的旧 JSON 可能在任何一次升级后的第一次启动时出现。
-- 二进制上传下载的可行性必须先验证：现有 `webdav.ts` 是文本 PUT + GET 回读逐字节比对，改成二进制后回读比对需要换成长度 + 哈希。React Native 的网络层对二进制 body 的支持与 `expo-file-system` 的上传能力必须按 SDK 58 文档核实，不能凭记忆写。
+- 二进制上传下载的可行性必须先验证：现有 `webdav.ts` 是文本 PUT + GET 回读逐字节比对，改成二进制后回读比对需要换成长度 + 哈希。React Native 的网络层对二进制 body 的支持与 `expo-file-system` 的上传能力必须按 SDK 58 文档核实，不能凭记忆写。**（2026-12-01 已核实：`expo-file-system` 的 `File.upload()` 支持 `httpMethod: 'PUT'` 且默认 `uploadType: BINARY_CONTENT`，`File.digest('SHA-256')` 可直接对文件内容求哈希，本决策维持不变。详见 `.scratch/everything-sqlite/research/2026-12-01-expo-sdk58-api.md`。）**
 - 增量写入的正确性依赖「不可变更新」这个前提：`state.ts` 里未变更的实体必须保持同一个对象引用（现在确实如此），否则 diff 会退化成全量比较。
 
 **遗留风险**
