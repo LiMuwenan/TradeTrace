@@ -360,21 +360,45 @@ describe('applyChangeSet：只写变化的行', () => {
     db.close()
   })
 
-  it('2000 条流水时新增一笔只发 2 条语句（1 条写入 + 1 条 meta）', async () => {
-    const state = bigState(2000)
+  it('写入语句数与数据总量无关：100 条与 10000 条都是 2 条', async () => {
+    const counts: number[] = []
+
+    for (const rows of [100, 10000]) {
+      const state = bigState(rows)
+      const db = await freshDb()
+      await importFullState(db, state)
+
+      const next = addTransaction(
+        state,
+        { stockId: 'stk-1', date: '2026-12-01', price: 12, shares: 300, commission: 2, type: '买入' },
+        NOW,
+      )
+      const { db: wrapped, statements } = counting(db)
+      await applyChangeSet(wrapped, diffState(state, next))
+
+      expect(await countRows(db, 'transactions')).toBe(next.transactions.length)
+      counts.push(statements())
+      db.close()
+    }
+
+    // 两个规模下的语句条数必须相同——这就是「写入量不随数据总量增长」
+    expect(counts).toEqual([2, 2])
+  })
+
+  it('同一变更集连跑两次结果相同（第二次 delete 只是影响 0 行）', async () => {
+    const state = sampleState()
     const db = await freshDb()
     await importFullState(db, state)
 
-    const next = addTransaction(
-      state,
-      { stockId: 'stk-1', date: '2026-12-01', price: 12, shares: 300, commission: 2, type: '买入' },
-      NOW,
-    )
-    const { db: wrapped, statements } = counting(db)
-    await applyChangeSet(wrapped, diffState(state, next))
+    const next: TradeState = { ...state, revision: state.revision + 1, tTrades: [] }
+    const change = diffState(state, next)
 
-    // 关键断言：语句条数与库里的 2000 行无关
-    expect(statements()).toBe(2)
+    await applyChangeSet(db, change)
+    const afterFirst = await countRows(db, 't_trades')
+    await applyChangeSet(db, change)
+
+    expect(afterFirst).toBe(0)
+    expect(await countRows(db, 't_trades')).toBe(0)
     expect(await countRows(db, 'transactions')).toBe(next.transactions.length)
     db.close()
   })

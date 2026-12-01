@@ -11,8 +11,6 @@ import type { Account, Stock, TradeState, TransactionTrade, TTrade } from '../ty
  * 成本因此落在「变更条数」上，而不是「数据总量」上。
  */
 
-export type TableName = 'accounts' | 'stocks' | 'transactions' | 'tTrades'
-
 export interface CollectionChange<T> {
   inserts: T[]
   updates: T[]
@@ -28,52 +26,67 @@ export interface TradeChangeSet {
   tTrades: CollectionChange<TTrade>
 }
 
-/** 逐字段比较时看哪些键。新增字段必须补进来，否则该字段的修改会被静默漏掉 */
-const ACCOUNT_FIELDS = ['id', 'name', 'createdAt', 'updatedAt', 'deletedAt', 'legacyId'] as const
-const STOCK_FIELDS = [
-  'id',
-  'accountId',
-  'name',
-  'code',
-  'createdAt',
-  'updatedAt',
-  'deletedAt',
-  'legacyId',
-] as const
-const TRANSACTION_FIELDS = [
-  'id',
-  'stockId',
-  'date',
-  'time',
-  'price',
-  'shares',
-  'commission',
-  'type',
-  'dividend',
-  'source',
-  'sourceRef',
-  'dedupeKey',
-  'expectedRange',
-  'expectedBuyLow',
-  'expectedBuyHigh',
-  'expectedSellLow',
-  'expectedSellHigh',
-  'note',
-  'createdAt',
-  'updatedAt',
-  'deletedAt',
-  'legacyId',
-] as const
-const TTRADE_FIELDS = [
-  'id',
-  'buyTransactionId',
-  'sellTransactionId',
-  'shares',
-  'createdAt',
-  'updatedAt',
-  'deletedAt',
-  'legacyId',
-] as const
+/**
+ * 逐字段比较时看哪些键。
+ *
+ * 用 `Record<keyof T, true>` 而不是字符串数组，是为了让「接口加了字段却忘了加进来」
+ * 变成一个**编译错误**而不是静默漏更新。
+ */
+const ACCOUNT_FIELDS: Record<keyof Account, true> = {
+  id: true,
+  name: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+  legacyId: true,
+}
+
+const STOCK_FIELDS: Record<keyof Stock, true> = {
+  id: true,
+  accountId: true,
+  name: true,
+  code: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+  legacyId: true,
+}
+
+const TRANSACTION_FIELDS: Record<keyof TransactionTrade, true> = {
+  id: true,
+  stockId: true,
+  date: true,
+  time: true,
+  price: true,
+  shares: true,
+  commission: true,
+  type: true,
+  dividend: true,
+  source: true,
+  sourceRef: true,
+  dedupeKey: true,
+  expectedRange: true,
+  expectedBuyLow: true,
+  expectedBuyHigh: true,
+  expectedSellLow: true,
+  expectedSellHigh: true,
+  note: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+  legacyId: true,
+}
+
+const TTRADE_FIELDS: Record<keyof TTrade, true> = {
+  id: true,
+  buyTransactionId: true,
+  sellTransactionId: true,
+  shares: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+  legacyId: true,
+}
 
 /** 去掉值为 `undefined` 的键，让 `{ note: undefined }` 与 `{}` 判等 */
 function definedKeys(value: object): string[] {
@@ -85,6 +98,10 @@ function definedKeys(value: object): string[] {
 /**
  * 结构化判等。`sourceRef` 是对象，不能用 `===`；同时要让 `undefined` 与「键不存在」等价，
  * 否则映射层的 NULL↔undefined 往返会制造假变更。
+ *
+ * 适用范围就是实体字段的实际类型：字符串、数字、布尔、`undefined`、以及 `sourceRef`
+ * 这类普通对象。**不处理** `Date`（本仓库所有时间都是 ISO 字符串）与 `NaN`
+ * （价格/股数都经过映射层的有限数校验，到不了这里）。
  */
 function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true
@@ -101,18 +118,22 @@ function sameValue(a: unknown, b: unknown): boolean {
   )
 }
 
-function sameFields(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
-  fields: readonly string[],
+function sameFields<T extends object>(
+  before: T,
+  after: T,
+  fields: Record<keyof T, true>,
 ): boolean {
-  return fields.every((field) => sameValue(before[field], after[field]))
+  const record = before as Record<string, unknown>
+  const other = after as Record<string, unknown>
+  return (Object.keys(fields) as (keyof T & string)[]).every((field) =>
+    sameValue(record[field], other[field]),
+  )
 }
 
 function diffCollection<T extends { id: string }>(
   prev: T[],
   next: T[],
-  fields: readonly string[],
+  fields: Record<keyof T, true>,
 ): CollectionChange<T> {
   const change: CollectionChange<T> = { inserts: [], updates: [], deletes: [] }
 

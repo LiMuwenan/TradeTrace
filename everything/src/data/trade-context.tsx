@@ -1,9 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
-import { commitTradeState, openStore, seedPersistedState } from './db/store'
-import type { Db } from './db/types'
-import { loadState } from './repository'
+import { bootstrapStore, commitTradeState } from './db/store'
 import * as mutations from './state'
 import { createEmptyState } from './types'
 import type { Stock, TradeState, TransactionInput, TransactionTrade, TTrade } from './types'
@@ -52,20 +50,17 @@ export function TradeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let alive = true
     void (async () => {
-      let db: Db | null = null
       try {
-        db = await openStore()
+        // 单飞：StrictMode 下 effect 会跑两次，不能并发去打开库和导入数据
+        const { state: loaded } = await bootstrapStore()
+        if (!alive) return
+        stateRef.current = loaded
+        setState(loaded)
       } catch (error) {
-        // 库打不开就降级为只读旧数据：让用户还能看到东西，但本轮改动不会落盘
-        console.warn('[TradeTrace] 数据库打开失败，本次以只读模式加载旧数据', error)
+        // 加载彻底失败时也要放行，否则界面永远停在空白加载态
+        console.warn('[TradeTrace] 启动加载失败，以空状态继续', error)
       }
-      const loaded = await loadState(db)
-      if (!alive) return
-      // 只有确认库里已有这份数据时才建立增量写的基线，否则第一次写入要整份重写
-      if (loaded.persisted) seedPersistedState(loaded.state)
-      stateRef.current = loaded.state
-      setState(loaded.state)
-      setReady(true)
+      if (alive) setReady(true)
     })()
     return () => {
       alive = false

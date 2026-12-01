@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { addTransaction, deleteStock, deleteTransaction, updateStock } from '../state'
+import {
+  addAccount,
+  addTTrade,
+  addTransaction,
+  deleteStock,
+  deleteTransaction,
+  updateStock,
+} from '../state'
 import type { TradeState } from '../types'
 import { diffState, isNoopChange } from './diff'
 import { sampleState } from './fixtures'
@@ -98,6 +105,34 @@ describe('diffState：改动落在哪张表', () => {
     expect(change.transactions.updates.map((item) => item.id).sort()).toEqual(['tx-1', 'tx-2'])
     // tt-1 关联了 tx-1，应被写墓碑
     expect(change.tTrades.updates.map((item) => item.id)).toEqual(['tt-1'])
+  })
+
+  it('加账户只产生 1 条 insert', () => {
+    const state = sampleState()
+    const next = addAccount(state, '新账户', NOW)
+
+    const change = diffState(state, next)
+
+    expect(change.accounts.inserts).toHaveLength(1)
+    expect(change.accounts.inserts[0]?.name).toBe('新账户')
+    expect(change.stocks.inserts).toHaveLength(0)
+    expect(change.transactions.inserts).toHaveLength(0)
+  })
+
+  it('加做T只产生 1 条 insert', () => {
+    const state = sampleState()
+    const next = addTTrade(
+      state,
+      { buyTransactionId: 'tx-1', sellTransactionId: 'tx-3', shares: 20 },
+      NOW,
+    )
+
+    const change = diffState(state, next)
+
+    expect(change.tTrades.inserts).toHaveLength(1)
+    expect(change.tTrades.inserts[0]?.shares).toBe(20)
+    expect(change.transactions.inserts).toHaveLength(0)
+    expect(change.transactions.updates).toHaveLength(0)
   })
 
   it('实体从 state 里消失时产生 delete', () => {

@@ -71,7 +71,9 @@ export async function applyChangeSet(db: Db, change: TradeChangeSet): Promise<vo
   )
 }
 
-async function deleteMany(db: Db, table: string, ids: string[]): Promise<void> {
+type SqlTable = 'accounts' | 'stocks' | 'transactions' | 't_trades'
+
+async function deleteMany(db: Db, table: SqlTable, ids: string[]): Promise<void> {
   for (const id of ids) {
     await db.runAsync(`DELETE FROM ${table} WHERE id = ?`, [id])
   }
@@ -90,10 +92,7 @@ async function upsertAll<T>(
   toParams: (item: T) => SqlParam[],
   change: CollectionChange<T>,
 ): Promise<void> {
-  for (const item of change.inserts) {
-    await db.runAsync(upsertSql, toParams(item))
-  }
-  for (const item of change.updates) {
+  for (const item of [...change.inserts, ...change.updates]) {
     await db.runAsync(upsertSql, toParams(item))
   }
 }

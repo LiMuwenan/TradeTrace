@@ -1,4 +1,7 @@
+import type { LoadStateResult } from '../repository'
+import { loadState } from '../repository'
 import type { TradeState } from '../types'
+import type { Db } from './types'
 import { diffState, isNoopChange } from './diff'
 import { getDatabase } from './expo'
 import { applyChangeSet, writeTradeState } from './persist'
@@ -29,6 +32,40 @@ export function seedPersistedState(state: TradeState): void {
 
 const enqueue = createWriteQueue()
 
+let booting: Promise<LoadStateResult> | null = null
+
+/**
+ * 启动加载：单飞，保证同一时刻只有一次「打开库 + 读库 / 导入」在跑。
+ *
+ * 为什么必须单飞：`withForeignKeysDisabled` 改的是**连接级** PRAGMA，而它在事务之外切换。
+ * 两个加载并发时，先结束的那个会在另一个的事务中途把外键重新打开，导致整批写入失败。
+ * React StrictMode 下 effect 会挂载两次，这个场景是真会发生的。
+ */
+export function bootstrapStore(): Promise<LoadStateResult> {
+  if (!booting) {
+    booting = doBootstrap().catch((error: unknown) => {
+      booting = null
+      throw error
+    })
+  }
+  return booting
+}
+
+async function doBootstrap(): Promise<LoadStateResult> {
+  let db: Db | null = null
+  try {
+    db = await getDatabase()
+  } catch (error) {
+    // 库打不开就降级为只读旧数据：让用户还能看到东西，但本轮改动不会落盘
+    console.warn('[TradeTrace] 数据库打开失败，本次以只读模式加载旧数据', error)
+  }
+
+  const result = await loadState(db)
+  // 只有确认库里已有这份数据时才建立增量写的基线，否则第一次写入要整份重写
+  if (result.persisted) seedPersistedState(result.state)
+  return result
+}
+
 /**
  * 提交一次业务变更。失败只告警不抛错——调用点在页面动作里，抛出去会变成未捕获异常。
  */
@@ -52,4 +89,14 @@ export function commitTradeState(next: TradeState): Promise<void> {
   }).catch((error: unknown) => {
     console.warn('[TradeTrace] 数据写入失败', error)
   })
+}
+
+/**
+ * 等待队列排空。
+ *
+ * 同步上传或替换库文件之前必须 await，否则队列里还没落盘的变更会被覆盖掉。
+ * 不加这个能力，「读库文件上传」拿到的就是旧内容。
+ */
+export function flushWrites(): Promise<void> {
+  return enqueue(async () => {})
 }
