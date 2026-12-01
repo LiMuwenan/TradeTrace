@@ -55,9 +55,30 @@ async function writeAll(db: Db, state: TradeState): Promise<void> {
   await db.runAsync(UPSERT_META, [state.deviceId, state.revision, state.updatedAt] as SqlParam[])
 }
 
+/**
+ * 关外键执行一段写入，结束后恢复。
+ *
+ * 为什么全量写入必须关外键（两个原因叠加）：
+ * 1. 历史数据可能有孤儿行（`stocks.account_id` 指向已不存在的账户），导入时放行是「不阻塞
+ *    用户升级」的前提。
+ * 2. SQLite 对 `ON CONFLICT(id) DO UPDATE` **即使外键列的值没变也会重新校验外键**——
+ *    意味着只要库里有一行孤儿，之后每一次全量重写都会失败（已实测复现）。
+ *
+ * 代价是写入路径失去外键兜底，改由导入时的 `countOrphans` 做数据质量报告。
+ * ticket 03 把写入改成增量后，未被改动的孤儿行不再进 UPDATE，届时可以恢复强制。
+ */
+async function withForeignKeysDisabled(db: Db, work: () => Promise<void>): Promise<void> {
+  await db.execAsync('PRAGMA foreign_keys = OFF')
+  try {
+    await work()
+  } finally {
+    await db.execAsync('PRAGMA foreign_keys = ON')
+  }
+}
+
 /** 影子库阶段的写入入口：单事务内把整份 state 覆盖进库。任一语句失败则整批回滚 */
 export async function mirrorState(db: Db, state: TradeState): Promise<void> {
-  await db.withTransactionAsync(() => writeAll(db, state))
+  await withForeignKeysDisabled(db, () => db.withTransactionAsync(() => writeAll(db, state)))
 }
 
 export interface OrphanSummary {
@@ -97,18 +118,13 @@ export async function countOrphans(db: Db): Promise<OrphanSummary> {
 }
 
 /**
- * 首次导入：关闭外键 → 单事务全量写入 → 恢复外键 → 报孤儿数。
+ * 首次导入：关外键 → 单事务全量写入 → 恢复外键 → 报孤儿数。
  *
- * `PRAGMA foreign_keys` 在事务内无效，所以必须在事务外切换。
- * 回滚时也要恢复，故用 `finally`。
+ * `PRAGMA foreign_keys` 在事务内无效，所以必须在事务外切换；
+ * 回滚时也要恢复，故由 `withForeignKeysDisabled` 用 `finally` 保证。
  */
 export async function importFullState(db: Db, state: TradeState): Promise<OrphanSummary> {
-  await db.execAsync('PRAGMA foreign_keys = OFF')
-  try {
-    await db.withTransactionAsync(() => writeAll(db, state))
-  } finally {
-    await db.execAsync('PRAGMA foreign_keys = ON')
-  }
+  await withForeignKeysDisabled(db, () => db.withTransactionAsync(() => writeAll(db, state)))
   return countOrphans(db)
 }
 

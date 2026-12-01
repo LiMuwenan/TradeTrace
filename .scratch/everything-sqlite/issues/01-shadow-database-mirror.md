@@ -53,10 +53,13 @@
 
 **新依赖**：`expo-sqlite@58.0.18`（`npx expo install` 安装，config plugin 被自动写入 `app.json`）。
 
-**实现时补的两个判断**
+**实现时补的三个判断（其中一个是被 review 抓出来的真 bug）**
 
-1. **空状态不建库**。旧 JSON 损坏时 `loadState` 返回空状态，若照写就会凭空产生 `meta` 行——等于伪造「已迁移」，让后续「损坏就不覆盖」的 fail-closed 保护失效。`mirror.ts` 因此判空即跳过。墓碑机制保证「用户删光数据」不会让集合变空，判空是安全的。
-2. **枚举列读回时校验而不是断言**。`type` / `source` 用 `parseKind` / `parseSource` 显式窄化，脏数据报错而非静默变成任意字符串。`requiredNumber` 也显式拦 `null` / `''`——`Number(null)` 是 0，不拦就会把缺失价格写成 0（这条是被用例抓出来的）。
+1. **`ON CONFLICT DO UPDATE` 会重新校验外键——这是真 bug，已复现并修**。孤儿行导入时靠关外键放行，但之后每次全量重写都在 UPDATE 路径上触发 `FOREIGN KEY constraint failed`（**值没变也报错**，已用 `node:sqlite` 实测确认），异常被 `mirror.ts` 的 catch 吞掉，影子库从此永久停摆——恰好违背票面「不阻塞」的要求。修法是把全量写入同样放进「关外键」区间，并补了回归用例。代价：写入路径失去外键兜底，改由导入时的 `countOrphans` 报数；票 03 改成增量写后，未改动的孤儿行不再进 UPDATE，届时可恢复强制。
+2. **空状态不写库，但建库照常**。旧 JSON 损坏时 `loadState` 返回空状态，若照写就会凭空产生 `meta` 行——等于伪造「已迁移」，让后续 fail-closed 保护失效。改成「建库建表总是执行（`user_version` 落到 1），但没有数据就不写」，既满足票面第 1 条又不伪造标记。墓碑机制保证「用户删光数据」不会让集合变空，判空是安全的。
+3. **`Number(null) === 0`**，映射层原本会把缺失的价格静默变成 0。已改为显式拦 `null` / `''` 并报错，由用例守护。顺带把 `type` / `source` 的读回从断言改成显式窄化校验，脏数据报错而非静默变成任意字符串。
+
+**代码组织上的两处收敛**：四类实体的公共尾部字段（`deletedAt` / `legacyId`）抽成 `applyOptionalFields`，避免每张表抄一遍；两个测试文件各自重复的「数行数 / 读 user_version」抽到 `test-helpers.ts`。
 
 **顺带引入、留给 03 收口**：`mirror.ts` 里已有一条 promise 队列用于写入串行化。ticket 03 会把这套机制下沉到持久化层，届时删掉这里的临时版本。
 

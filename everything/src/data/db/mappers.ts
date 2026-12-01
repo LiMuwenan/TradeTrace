@@ -1,5 +1,5 @@
 import type { SqlParam } from './types'
-import type { Account, SourceRef, Stock, TransactionTrade, TTrade } from '../types'
+import type { Account, EntityMeta, SourceRef, Stock, TransactionTrade, TTrade } from '../types'
 
 /**
  * 行 ↔ 实体的双向映射。
@@ -68,9 +68,10 @@ export const TTRADE_COLUMNS = [
   'legacy_id',
 ] as const
 
-/** 必填文本：库里是 NOT NULL，null 只可能来自代码 bug，按空串兜住而不是抛错打断整批写入 */
-function requiredText(value: unknown): string {
-  return typeof value === 'string' ? value : value == null ? '' : String(value)
+/** 必填文本：库里是 NOT NULL，读到 null 说明数据被外部改坏了，报错而不是兜成空串 */
+function requiredText(value: unknown, column: string): string {
+  if (typeof value !== 'string') throw new Error(`列 ${column} 缺失或不是文本：${String(value)}`)
+  return value
 }
 
 /** 可选文本：`NULL` → `undefined` */
@@ -145,6 +146,15 @@ function sourceRefFromJson(value: unknown): SourceRef | undefined {
   }
 }
 
+/** 四类实体的公共尾部字段，统一在这里收口，避免每张表抄一遍 */
+function applyOptionalFields<T extends EntityMeta>(row: Row, entity: T): T {
+  const deletedAt = optionalText(row.deleted_at)
+  if (deletedAt !== undefined) entity.deletedAt = deletedAt
+  const legacyId = optionalInteger(row.legacy_id)
+  if (legacyId !== undefined) entity.legacyId = legacyId
+  return entity
+}
+
 export function accountParams(account: Account): SqlParam[] {
   return [
     account.id,
@@ -158,16 +168,12 @@ export function accountParams(account: Account): SqlParam[] {
 
 export function accountFromRow(row: Row): Account {
   const account: Account = {
-    id: requiredText(row.id),
-    name: requiredText(row.name),
-    createdAt: requiredText(row.created_at),
-    updatedAt: requiredText(row.updated_at),
+    id: requiredText(row.id, 'id'),
+    name: requiredText(row.name, 'name'),
+    createdAt: requiredText(row.created_at, 'created_at'),
+    updatedAt: requiredText(row.updated_at, 'updated_at'),
   }
-  const deletedAt = optionalText(row.deleted_at)
-  if (deletedAt !== undefined) account.deletedAt = deletedAt
-  const legacyId = optionalInteger(row.legacy_id)
-  if (legacyId !== undefined) account.legacyId = legacyId
-  return account
+  return applyOptionalFields(row, account)
 }
 
 export function stockParams(stock: Stock): SqlParam[] {
@@ -185,18 +191,14 @@ export function stockParams(stock: Stock): SqlParam[] {
 
 export function stockFromRow(row: Row): Stock {
   const stock: Stock = {
-    id: requiredText(row.id),
-    accountId: requiredText(row.account_id),
-    name: requiredText(row.name),
-    code: requiredText(row.code),
-    createdAt: requiredText(row.created_at),
-    updatedAt: requiredText(row.updated_at),
+    id: requiredText(row.id, 'id'),
+    accountId: requiredText(row.account_id, 'account_id'),
+    name: requiredText(row.name, 'name'),
+    code: requiredText(row.code, 'code'),
+    createdAt: requiredText(row.created_at, 'created_at'),
+    updatedAt: requiredText(row.updated_at, 'updated_at'),
   }
-  const deletedAt = optionalText(row.deleted_at)
-  if (deletedAt !== undefined) stock.deletedAt = deletedAt
-  const legacyId = optionalInteger(row.legacy_id)
-  if (legacyId !== undefined) stock.legacyId = legacyId
-  return stock
+  return applyOptionalFields(row, stock)
 }
 
 export function transactionParams(trade: TransactionTrade): SqlParam[] {
@@ -228,17 +230,17 @@ export function transactionParams(trade: TransactionTrade): SqlParam[] {
 
 export function transactionFromRow(row: Row): TransactionTrade {
   const trade: TransactionTrade = {
-    id: requiredText(row.id),
-    stockId: requiredText(row.stock_id),
-    date: requiredText(row.date),
+    id: requiredText(row.id, 'id'),
+    stockId: requiredText(row.stock_id, 'stock_id'),
+    date: requiredText(row.date, 'date'),
     price: requiredNumber(row.price, 'price'),
     shares: requiredNumber(row.shares, 'shares'),
     commission: requiredNumber(row.commission, 'commission'),
     type: parseKind(row.type),
     source: parseSource(row.source),
-    dedupeKey: requiredText(row.dedupe_key),
-    createdAt: requiredText(row.created_at),
-    updatedAt: requiredText(row.updated_at),
+    dedupeKey: requiredText(row.dedupe_key, 'dedupe_key'),
+    createdAt: requiredText(row.created_at, 'created_at'),
+    updatedAt: requiredText(row.updated_at, 'updated_at'),
   }
   const time = optionalText(row.time)
   if (time !== undefined) trade.time = time
@@ -258,11 +260,7 @@ export function transactionFromRow(row: Row): TransactionTrade {
   if (expectedSellHigh !== undefined) trade.expectedSellHigh = expectedSellHigh
   const note = optionalText(row.note)
   if (note !== undefined) trade.note = note
-  const deletedAt = optionalText(row.deleted_at)
-  if (deletedAt !== undefined) trade.deletedAt = deletedAt
-  const legacyId = optionalInteger(row.legacy_id)
-  if (legacyId !== undefined) trade.legacyId = legacyId
-  return trade
+  return applyOptionalFields(row, trade)
 }
 
 export function tTradeParams(tTrade: TTrade): SqlParam[] {
@@ -280,16 +278,12 @@ export function tTradeParams(tTrade: TTrade): SqlParam[] {
 
 export function tTradeFromRow(row: Row): TTrade {
   const tTrade: TTrade = {
-    id: requiredText(row.id),
-    buyTransactionId: requiredText(row.buy_transaction_id),
-    sellTransactionId: requiredText(row.sell_transaction_id),
+    id: requiredText(row.id, 'id'),
+    buyTransactionId: requiredText(row.buy_transaction_id, 'buy_transaction_id'),
+    sellTransactionId: requiredText(row.sell_transaction_id, 'sell_transaction_id'),
     shares: requiredNumber(row.shares, 'shares'),
-    createdAt: requiredText(row.created_at),
-    updatedAt: requiredText(row.updated_at),
+    createdAt: requiredText(row.created_at, 'created_at'),
+    updatedAt: requiredText(row.updated_at, 'updated_at'),
   }
-  const deletedAt = optionalText(row.deleted_at)
-  if (deletedAt !== undefined) tTrade.deletedAt = deletedAt
-  const legacyId = optionalInteger(row.legacy_id)
-  if (legacyId !== undefined) tTrade.legacyId = legacyId
-  return tTrade
+  return applyOptionalFields(row, tTrade)
 }

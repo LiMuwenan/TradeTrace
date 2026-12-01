@@ -6,27 +6,19 @@ import { transactionParams } from './mappers'
 import { openNodeDatabase } from './node-adapter'
 import { UPSERT_TRANSACTION, importFullState } from './persist'
 import { SCHEMA_VERSION, ensureSchema } from './schema'
-
-async function userVersion(db: Awaited<ReturnType<typeof openNodeDatabase>>): Promise<number> {
-  const rows = await db.getAllAsync<{ user_version: number }>('PRAGMA user_version')
-  return rows[0]?.user_version ?? 0
-}
-
-async function tableCount(db: Awaited<ReturnType<typeof openNodeDatabase>>, table: string) {
-  const rows = await db.getAllAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)
-  return rows[0]?.n ?? 0
-}
+import { countRows, readUserVersion } from './test-helpers'
 
 describe('ensureSchema', () => {
   it('建表并把 user_version 推进到当前版本', async () => {
     const db = openNodeDatabase()
-    expect(await userVersion(db)).toBe(0)
+    expect(await readUserVersion(db)).toBe(0)
 
     await ensureSchema(db)
 
-    expect(await userVersion(db)).toBe(SCHEMA_VERSION)
-    for (const table of ['meta', 'accounts', 'stocks', 'transactions', 't_trades']) {
-      expect(await tableCount(db, table)).toBe(0)
+    expect(await readUserVersion(db)).toBe(SCHEMA_VERSION)
+    const tables = ['meta', 'accounts', 'stocks', 'transactions', 't_trades'] as const
+    for (const table of tables) {
+      expect(await countRows(db, table)).toBe(0)
     }
     db.close()
   })
@@ -35,7 +27,7 @@ describe('ensureSchema', () => {
     const db = openNodeDatabase()
     await ensureSchema(db)
     await ensureSchema(db)
-    expect(await userVersion(db)).toBe(SCHEMA_VERSION)
+    expect(await readUserVersion(db)).toBe(SCHEMA_VERSION)
     db.close()
   })
 
@@ -51,7 +43,7 @@ describe('ensureSchema', () => {
 
     await ensureSchema(db)
 
-    expect(await tableCount(db, 'accounts')).toBe(1)
+    expect(await countRows(db, 'accounts')).toBe(1)
     db.close()
   })
 
@@ -59,6 +51,7 @@ describe('ensureSchema', () => {
     const db = openNodeDatabase()
     await ensureSchema(db)
     await importFullState(db, sampleState())
+    // 故意构造类型系统不允许的非法数据，验证库层的 CHECK 是真的在拦
     const trade = { ...sampleState().transactions[0], id: 'tx-bad-type', type: '转账' }
     await expect(
       db.runAsync(UPSERT_TRANSACTION, transactionParams(trade as unknown as TransactionTrade)),

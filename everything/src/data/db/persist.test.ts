@@ -2,32 +2,19 @@ import { describe, expect, it } from 'vitest'
 
 import type { TradeState } from '../types'
 import { sampleState } from './fixtures'
-import { openNodeDatabase } from './node-adapter'
 import { countOrphans, importFullState, importIfEmpty, mirrorState } from './persist'
-import { ensureSchema } from './schema'
+import { countRows, freshDb } from './test-helpers'
 
-type NodeDb = ReturnType<typeof openNodeDatabase>
-
-/** 与生产一致：先建表再写入（`getDatabase()` 里做的就是这件事） */
-async function freshDb(): Promise<NodeDb> {
-  const db = openNodeDatabase()
-  await ensureSchema(db)
-  return db
-}
-
-async function count(db: NodeDb, table: string): Promise<number> {
-  const rows = await db.getAllAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)
-  return rows[0]?.n ?? 0
-}
-
-async function readMeta(db: NodeDb): Promise<{ device_id: string; revision: number } | undefined> {
+async function readMeta(
+  db: Awaited<ReturnType<typeof freshDb>>,
+): Promise<{ device_id: string; revision: number } | undefined> {
   const rows = await db.getAllAsync<{ device_id: string; revision: number }>(
     'SELECT device_id, revision FROM meta WHERE id = 1',
   )
   return rows[0]
 }
 
-async function imported(): Promise<NodeDb> {
+async function imported() {
   const db = await freshDb()
   await importFullState(db, sampleState())
   return db
@@ -39,11 +26,11 @@ describe('importFullState', () => {
     const db = await freshDb()
     await importFullState(db, state)
 
-    expect(await count(db, 'accounts')).toBe(state.accounts.length)
-    expect(await count(db, 'stocks')).toBe(state.stocks.length)
-    expect(await count(db, 'transactions')).toBe(state.transactions.length)
-    expect(await count(db, 't_trades')).toBe(state.tTrades.length)
-    expect(await count(db, 'meta')).toBe(1)
+    expect(await countRows(db, 'accounts')).toBe(state.accounts.length)
+    expect(await countRows(db, 'stocks')).toBe(state.stocks.length)
+    expect(await countRows(db, 'transactions')).toBe(state.transactions.length)
+    expect(await countRows(db, 't_trades')).toBe(state.tTrades.length)
+    expect(await countRows(db, 'meta')).toBe(1)
 
     const meta = await readMeta(db)
     expect(meta?.device_id).toBe(state.deviceId)
@@ -56,8 +43,8 @@ describe('importFullState', () => {
     const db = await imported()
     await importFullState(db, state)
 
-    expect(await count(db, 'transactions')).toBe(state.transactions.length)
-    expect(await count(db, 'meta')).toBe(1)
+    expect(await countRows(db, 'transactions')).toBe(state.transactions.length)
+    expect(await countRows(db, 'meta')).toBe(1)
     db.close()
   })
 
@@ -81,7 +68,7 @@ describe('importFullState', () => {
     const db = await freshDb()
     const summary = await importFullState(db, orphan)
 
-    expect(await count(db, 'stocks')).toBe(orphan.stocks.length)
+    expect(await countRows(db, 'stocks')).toBe(orphan.stocks.length)
     expect(summary.stocks).toBe(1)
     expect(summary.transactions).toBe(0)
     db.close()
@@ -94,10 +81,10 @@ describe('importIfEmpty', () => {
     const state = sampleState()
 
     expect(await importIfEmpty(db, state)).not.toBeNull()
-    expect(await count(db, 'transactions')).toBe(state.transactions.length)
+    expect(await countRows(db, 'transactions')).toBe(state.transactions.length)
 
     expect(await importIfEmpty(db, state)).toBeNull()
-    expect(await count(db, 'transactions')).toBe(state.transactions.length)
+    expect(await countRows(db, 'transactions')).toBe(state.transactions.length)
     db.close()
   })
 
@@ -111,7 +98,7 @@ describe('importIfEmpty', () => {
     await db.execAsync('PRAGMA foreign_keys = ON')
 
     expect(await importIfEmpty(db, state)).toBeNull()
-    expect(await count(db, 'accounts')).toBe(0)
+    expect(await countRows(db, 'accounts')).toBe(0)
     db.close()
   })
 })
@@ -124,8 +111,8 @@ describe('mirrorState', () => {
     await mirrorState(db, state)
     await mirrorState(db, state)
 
-    expect(await count(db, 'transactions')).toBe(state.transactions.length)
-    expect(await count(db, 'meta')).toBe(1)
+    expect(await countRows(db, 'transactions')).toBe(state.transactions.length)
+    expect(await countRows(db, 'meta')).toBe(1)
     db.close()
   })
 
@@ -162,7 +149,7 @@ describe('mirrorState', () => {
     expect(tombstone[0]?.deleted_at).toBe('2026-11-04T00:00:00.000Z')
 
     expect((await readMeta(db))?.revision).toBe(8)
-    expect(await count(db, 'accounts')).toBe(next.accounts.length)
+    expect(await countRows(db, 'accounts')).toBe(next.accounts.length)
     db.close()
   })
 
@@ -177,10 +164,10 @@ describe('mirrorState', () => {
 
     await expect(mirrorState(db, broken)).rejects.toThrow(/CHECK/i)
 
-    expect(await count(db, 'accounts')).toBe(0)
-    expect(await count(db, 'stocks')).toBe(0)
-    expect(await count(db, 'transactions')).toBe(0)
-    expect(await count(db, 'meta')).toBe(0)
+    expect(await countRows(db, 'accounts')).toBe(0)
+    expect(await countRows(db, 'stocks')).toBe(0)
+    expect(await countRows(db, 'transactions')).toBe(0)
+    expect(await countRows(db, 'meta')).toBe(0)
     db.close()
   })
 })
@@ -206,7 +193,47 @@ describe('countOrphans', () => {
 
     const summary = await countOrphans(db)
     expect(summary.tTrades).toBe(1)
-    expect(await count(db, 't_trades')).toBe(state.tTrades.length + 1)
+    expect(await countRows(db, 't_trades')).toBe(state.tTrades.length + 1)
+    db.close()
+  })
+})
+
+describe('孤儿行与写入外键策略', () => {
+  const orphanStock = {
+    id: 'stk-orphan',
+    accountId: 'acc-missing',
+    name: '孤儿股票',
+    code: '000001',
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  }
+
+  it('库里有孤儿行时，后续全量写入不会因外键失败（回归：ON CONFLICT 也会校验外键）', async () => {
+    const state: TradeState = {
+      ...sampleState(),
+      stocks: [...sampleState().stocks, orphanStock],
+    }
+    const db = await freshDb()
+    await importFullState(db, state)
+
+    await expect(mirrorState(db, state)).resolves.toBeUndefined()
+    await expect(mirrorState(db, state)).resolves.toBeUndefined()
+
+    expect(await countRows(db, 'stocks')).toBe(state.stocks.length)
+    db.close()
+  })
+
+  it('写入结束后外键恢复强制：再插孤儿行会被拒绝', async () => {
+    const db = await freshDb()
+    await importFullState(db, sampleState())
+    await mirrorState(db, sampleState())
+
+    await expect(
+      db.runAsync(
+        'INSERT INTO t_trades (id, buy_transaction_id, sell_transaction_id, shares, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        ['tt-x', 'tx-missing', 'tx-3', 1, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'],
+      ),
+    ).rejects.toThrow(/FOREIGN KEY/i)
     db.close()
   })
 })
