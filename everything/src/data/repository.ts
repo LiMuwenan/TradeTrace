@@ -1,9 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
+import { readTradeState } from './db/load'
+import { importFullState, writeTradeState } from './db/persist'
+import { ensureSchema } from './db/schema'
+import type { Db } from './db/types'
 import { detectStateVersion, normalizeState } from './migrate'
-import { loadRawState, saveRawState } from './storage'
-import { createDeviceId, loadSyncConfig } from './sync-config'
 import type { MergeConflict } from './merge'
+import { loadLegacyRaw, markLegacyMigrated } from './storage'
+import { createDeviceId, loadSyncConfig } from './sync-config'
 import { createEmptyState } from './types'
 import type { TradeState } from './types'
 
@@ -36,39 +40,64 @@ function isConflictEntry(value: unknown): value is ConflictLogEntry {
 }
 
 /**
- * 加载 → 迁移/校验 → 必要时写回 v2。
- * 数据损坏或版本无法识别时只返回空状态且不写盘，避免覆盖仍可能恢复的原始数据。
+ * 加载 → 必要时从旧 JSON 迁移 → 返回 `TradeState`。
+ *
+ * 1. 库里有 `meta` → 直接读库（常态，旧 JSON 连碰都不碰）。
+ * 2. 库为空 → 读旧 JSON：损坏或版本无法识别时**返回空状态、不写库、不改名**，
+ *    把原始数据原封不动留给人工恢复，下次启动继续重试。
+ * 3. 旧 JSON 正常 → 单事务导入 → 成功后给旧键改名留档。
+ *
+ * `db` 为 `null` 表示数据库打不开：退回「只读旧 JSON」的降级模式，
+ * 让用户至少还能看到数据，但这一轮的任何改动都不会落盘。
  */
-export async function loadState(): Promise<TradeState> {
+export async function loadState(db: Db | null): Promise<TradeState> {
   const config = await loadSyncConfig()
   const deviceId = config.deviceId || createDeviceId()
   const now = nowIso()
-  const raw = await loadRawState()
+
+  if (db) {
+    await ensureSchema(db)
+    const stored = await readTradeState(db)
+    if (stored) {
+      if (stored.deviceId === deviceId) return stored
+      // 本机同步配置被重置但库还在：沿用库里的数据，把设备 ID 换回本机
+      const patched: TradeState = {
+        ...stored,
+        deviceId,
+        revision: stored.revision + 1,
+        updatedAt: now,
+      }
+      await writeTradeState(db, patched)
+      return patched
+    }
+  }
+
+  const raw = await loadLegacyRaw()
 
   if (raw.status === 'corrupt') {
-    console.warn('[TradeTrace] 本地数据无法解析，已跳过写盘以免覆盖原始数据')
+    console.warn('[TradeTrace] 旧数据无法解析，已跳过导入以免覆盖原始数据')
     return createEmptyState(deviceId, now)
   }
 
-  const data = raw.status === 'ok' ? raw.data : null
-  const version = detectStateVersion(data)
+  const version = detectStateVersion(raw.status === 'ok' ? raw.data : null)
   if (raw.status === 'ok' && version === null) {
-    console.warn('[TradeTrace] 本地数据版本无法识别，已跳过写盘以免覆盖原始数据')
+    console.warn('[TradeTrace] 旧数据版本无法识别，已跳过导入以免覆盖原始数据')
     return createEmptyState(deviceId, now)
   }
 
-  const state = normalizeState(data, deviceId, now)
-  const record = isRecord(data) ? data : null
-  const needsWrite =
-    raw.status === 'empty' ||
-    version === 1 ||
-    (version === 2 && (!record || record.deviceId !== state.deviceId))
-  if (needsWrite) await saveRawState(state)
-  return state
-}
+  const state = normalizeState(raw.status === 'ok' ? raw.data : null, deviceId, now)
+  if (!db) return state
 
-export async function saveState(state: TradeState): Promise<void> {
-  await saveRawState(state)
+  try {
+    await importFullState(db, state)
+  } catch (error) {
+    // 导入失败：事务已回滚、库仍是空的；本次先用内存里这份数据，下次启动重试
+    console.warn('[TradeTrace] 旧数据导入失败，本次仅在内存中使用', error)
+    return state
+  }
+
+  if (raw.status === 'ok') await markLegacyMigrated(raw.key)
+  return state
 }
 
 export async function loadConflictLog(): Promise<ConflictLogEntry[]> {

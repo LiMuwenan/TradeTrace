@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { TradeState } from '../types'
 import { sampleState } from './fixtures'
-import { countOrphans, importFullState, importIfEmpty, mirrorState } from './persist'
+import { countOrphans, importFullState, importIfEmpty, writeTradeState } from './persist'
 import { countRows, freshDb } from './test-helpers'
 
 async function readMeta(
@@ -103,13 +103,13 @@ describe('importIfEmpty', () => {
   })
 })
 
-describe('mirrorState', () => {
+describe('writeTradeState', () => {
   it('幂等：整份重复写两次，行数与内容都不变', async () => {
     const state = sampleState()
     const db = await imported()
 
-    await mirrorState(db, state)
-    await mirrorState(db, state)
+    await writeTradeState(db, state)
+    await writeTradeState(db, state)
 
     expect(await countRows(db, 'transactions')).toBe(state.transactions.length)
     expect(await countRows(db, 'meta')).toBe(1)
@@ -134,7 +134,7 @@ describe('mirrorState', () => {
       ),
     }
 
-    await mirrorState(db, next)
+    await writeTradeState(db, next)
 
     const account = await db.getAllAsync<{ name: string }>(
       'SELECT name FROM accounts WHERE id = ?',
@@ -162,7 +162,7 @@ describe('mirrorState', () => {
       transactions: [{ ...state.transactions[0], type: '转账' as never }],
     }
 
-    await expect(mirrorState(db, broken)).rejects.toThrow(/CHECK/i)
+    await expect(writeTradeState(db, broken)).rejects.toThrow(/CHECK/i)
 
     expect(await countRows(db, 'accounts')).toBe(0)
     expect(await countRows(db, 'stocks')).toBe(0)
@@ -216,8 +216,8 @@ describe('孤儿行与写入外键策略', () => {
     const db = await freshDb()
     await importFullState(db, state)
 
-    await expect(mirrorState(db, state)).resolves.toBeUndefined()
-    await expect(mirrorState(db, state)).resolves.toBeUndefined()
+    await expect(writeTradeState(db, state)).resolves.toBeUndefined()
+    await expect(writeTradeState(db, state)).resolves.toBeUndefined()
 
     expect(await countRows(db, 'stocks')).toBe(state.stocks.length)
     db.close()
@@ -226,7 +226,7 @@ describe('孤儿行与写入外键策略', () => {
   it('写入结束后外键恢复强制：再插孤儿行会被拒绝', async () => {
     const db = await freshDb()
     await importFullState(db, sampleState())
-    await mirrorState(db, sampleState())
+    await writeTradeState(db, sampleState())
 
     await expect(
       db.runAsync(

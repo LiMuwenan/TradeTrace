@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
-import { mirrorTradeState } from './db/mirror'
-import { loadState, saveState } from './repository'
+import { commitTradeState, openStore } from './db/store'
+import type { Db } from './db/types'
+import { loadState } from './repository'
 import * as mutations from './state'
 import { createEmptyState } from './types'
 import type { Stock, TradeState, TransactionInput, TransactionTrade, TTrade } from './types'
@@ -38,13 +39,19 @@ export function TradeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let alive = true
-    loadState().then((loaded) => {
+    void (async () => {
+      let db: Db | null = null
+      try {
+        db = await openStore()
+      } catch (error) {
+        // 库打不开就降级为只读旧数据：让用户还能看到东西，但本轮改动不会落盘
+        console.warn('[TradeTrace] 数据库打开失败，本次以只读模式加载旧数据', error)
+      }
+      const loaded = await loadState(db)
       if (!alive) return
       setState(loaded)
       setReady(true)
-      // 影子库：把当前数据镜像进 SQLite。读取仍走 JSON，写库失败不影响 App
-      void mirrorTradeState(loaded)
-    })
+    })()
     return () => {
       alive = false
     }
@@ -53,8 +60,7 @@ export function TradeProvider({ children }: { children: ReactNode }) {
   const commit = useCallback((mutate: (current: TradeState, now: string) => TradeState) => {
     setState((current) => {
       const next = mutate(current, nowIso())
-      void saveState(next)
-      void mirrorTradeState(next)
+      void commitTradeState(next)
       return next
     })
   }, [])
@@ -83,8 +89,7 @@ export function TradeProvider({ children }: { children: ReactNode }) {
         commit((s, now) => mutations.deleteTTradesBySell(s, sellId, now)),
       replaceState: (next) => {
         setState(next)
-        void saveState(next)
-        void mirrorTradeState(next)
+        void commitTradeState(next)
       },
     }),
     [commit],

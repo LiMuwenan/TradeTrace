@@ -76,8 +76,8 @@ async function withForeignKeysDisabled(db: Db, work: () => Promise<void>): Promi
   }
 }
 
-/** 影子库阶段的写入入口：单事务内把整份 state 覆盖进库。任一语句失败则整批回滚 */
-export async function mirrorState(db: Db, state: TradeState): Promise<void> {
+/** 写入入口：单事务内把整份 state 覆盖进库。任一语句失败则整批回滚 */
+export async function writeTradeState(db: Db, state: TradeState): Promise<void> {
   await withForeignKeysDisabled(db, () => db.withTransactionAsync(() => writeAll(db, state)))
 }
 
