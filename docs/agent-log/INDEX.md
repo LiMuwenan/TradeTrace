@@ -2,6 +2,7 @@
 
 | 日期 | 主题 | 会话 | 状态 | 文件 |
 | --- | --- | --- | --- | --- |
+| 2026-12-01 | 均线位置每日快照 | a5ca56b7-0226-4000-bfd3-85aa16a8357d | active | [链接](./2026-12-01-ma-position-snapshot.md) |
 | 2026-11-27 | quant 指数支持与复权口径切换 | 49d12792-8043-44d3-8ee4-4da5612f102d | active | [链接](./2026-11-27-quant-index-and-adjust-basis.md) |
 | 2026-10-24 | 交易复盘产品规划与同花顺OCR选型 |  | active | [链接](./2026-10-24-tradetrace-planning-ocr.md) |
 
