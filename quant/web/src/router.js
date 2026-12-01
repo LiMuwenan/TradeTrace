@@ -6,6 +6,7 @@ import AlertDetailPage from './components/AlertDetailPage.vue'
 import NotificationSettingsPage from './components/NotificationSettingsPage.vue'
 import RulesPage from './components/RulesPage.vue'
 import ScreeningPage from './components/ScreeningPage.vue'
+import MaPositionsPage from './components/MaPositionsPage.vue'
 import ReportsPage from './components/ReportsPage.vue'
 import ReportDetailPage from './components/ReportDetailPage.vue'
 import PipelineRunsPage from './components/PipelineRunsPage.vue'
@@ -23,6 +24,7 @@ const routes = [
   { path: '/alerts/:id(\\d+)', name: 'alert-detail', component: AlertDetailPage, props: true },
   { path: '/rules', name: 'rules', component: RulesPage },
   { path: '/screen', name: 'screen', component: ScreeningPage },
+  { path: '/ma', name: 'ma-positions', component: MaPositionsPage },
   { path: '/stocks/:code', name: 'stock-detail', component: StockDetailPage, props: true },
   { path: '/reports', name: 'reports', component: ReportsPage },
   { path: '/reports/:date(\\d{4}-\\d{2}-\\d{2})', name: 'report-detail', component: ReportDetailPage, props: true },
