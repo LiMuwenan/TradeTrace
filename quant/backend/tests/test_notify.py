@@ -412,3 +412,134 @@ def test_usage_follows_latest_attempt_date(local_settings):
     data = make_client(local_settings).get("/api/v1/settings/notification").json()["data"]
 
     assert data["usage"]["date"] == "2026-06-12"
+
+
+# --- 日报「均线到线」区块（03 号票，Seam 2：纯文本函数） -------------------
+
+
+def ma_touch(
+    window: int,
+    touch_type: str,
+    *,
+    deviation: float = 0.8,
+    streak: int | None = 3,
+    side: str = "above",
+) -> dict:
+    return {
+        "window": window,
+        "touchType": touch_type,
+        "deviationPct": deviation,
+        "closeSide": side,
+        "streakDays": streak,
+    }
+
+
+def ma_item(code: str, name: str, touches: list[dict]) -> dict:
+    return {"code": code, "name": name, "close": 12.3, "touches": touches}
+
+
+def ma_report(items: list[dict]) -> dict:
+    """一份含「均线到线」区块的日报产物（其余段落为空，隔离断言）。"""
+    return {
+        "tradeDate": "2026-06-11",
+        "dataDate": "2026-06-11",
+        "triggers": [],
+        "nearMisses": [],
+        "watchlistSummary": {"total": 1, "up": 1, "down": 0, "flat": 0, "suspended": 0},
+        "maPositions": {"tradeDate": "2026-06-11", "items": items},
+    }
+
+
+@pytest.mark.parametrize(
+    "touch_type, label",
+    [
+        ("cross_up", "上穿"),
+        ("cross_down", "下穿"),
+        ("touch_up", "上探未过"),
+        ("touch_down", "下探回升"),
+    ],
+)
+def test_report_text_names_each_ma_touch_direction(touch_type, label):
+    text = notify.report_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, touch_type)])]))
+
+    assert f"MA20 {label}" in text
+    # 四态各带方向，不能退化成笼统的「触及」
+    assert "触及" not in text
+
+
+def test_report_text_merges_parallel_moving_averages_into_one_line():
+    text = notify.report_text(
+        ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "cross_up"), ma_touch(5, "cross_up")])])
+    )
+
+    line = next(item for item in text.splitlines() if CODE in item)
+    assert "MA5、MA20 上穿" in line
+    # 同一只票只占一行
+    assert text.count(CODE) == 1
+
+
+def test_report_text_keeps_directions_apart_for_one_stock():
+    text = notify.report_text(
+        ma_report(
+            [ma_item(CODE, "浦发银行", [ma_touch(5, "touch_down"), ma_touch(20, "cross_up")])]
+        )
+    )
+
+    line = next(item for item in text.splitlines() if CODE in item)
+    assert "MA5 下探回升" in line
+    assert "MA20 上穿" in line
+
+
+def test_report_text_caps_ma_lines_at_twenty_and_points_to_web():
+    items = [
+        ma_item(f"sh.60{index:04d}", "股票", [ma_touch(20, "cross_up")]) for index in range(25)
+    ]
+
+    text = notify.report_text(ma_report(items))
+
+    assert text.count("\n- sh.60") == notify.REPORT_MAX_ITEMS
+    assert "另有 5 条，见 Web" in text
+
+
+def test_report_text_says_no_ma_touch_in_a_single_line():
+    text = notify.report_text(ma_report([]))
+
+    assert "今日无到线" in text
+    # 「暂无数据」会被读成投递失败或数据缺失
+    assert "暂无数据" not in text
+
+
+def test_report_text_ma_line_carries_deviation_and_streak_side():
+    above = notify.report_text(
+        ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "touch_down", streak=3)])])
+    )
+    below = notify.report_text(
+        ma_report(
+            [
+                ma_item(
+                    CODE,
+                    "浦发银行",
+                    [ma_touch(20, "touch_up", deviation=-0.8, streak=1, side="below")],
+                )
+            ]
+        )
+    )
+
+    assert "收盘 +0.80%（连续 3 天在上方）" in above
+    assert "收盘 -0.80%（连续 1 天在下方）" in below
+
+
+def test_report_text_ma_section_has_count_and_disclaimer():
+    text = notify.report_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "cross_up")])]))
+
+    assert "均线到线（1 条）" in text
+    assert "2026-06-11" in text
+    assert "不构成投资建议" in text
+
+
+@pytest.mark.parametrize("touch_type", ["cross_up", "cross_down", "touch_up", "touch_down"])
+def test_ma_touch_wording_states_facts_only(touch_type):
+    text = notify.report_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, touch_type)])]))
+
+    for banned in ("支撑", "压力", "买点", "有效突破"):
+        assert banned not in text

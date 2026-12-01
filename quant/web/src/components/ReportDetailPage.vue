@@ -21,6 +21,42 @@ const error = ref('')
 
 const report = computed(() => data.value?.report || null)
 const summary = computed(() => report.value?.watchlistSummary || null)
+const maPositions = computed(() => report.value?.maPositions?.items || [])
+
+// 四态方向词与推送正文同源（notify.TOUCH_LABELS），不写笼统的「触及」
+const MA_TOUCH_LABELS = {
+  cross_up: '上穿',
+  cross_down: '下穿',
+  touch_up: '上探未过',
+  touch_down: '下探回升',
+}
+
+/** 一只票一行：`MA5、MA20 下探回升，收盘 +0.80%（连续 3 天在上方）`。 */
+function maTouchText(item) {
+  const touches = [...(item.touches || [])]
+    .filter((touch) => MA_TOUCH_LABELS[touch.touchType])
+    .sort((left, right) => (left.window || 0) - (right.window || 0))
+  if (!touches.length) return '—'
+
+  const groups = []
+  for (const touch of touches) {
+    const label = MA_TOUCH_LABELS[touch.touchType]
+    const name = `MA${touch.window}`
+    const last = groups[groups.length - 1]
+    if (last && last.label === label) last.names.push(name)
+    else groups.push({ label, names: [name] })
+  }
+  const body = groups.map((group) => `${group.names.join('、')} ${group.label}`).join('、')
+
+  const first = touches[0]
+  if (first.deviationPct === null || first.deviationPct === undefined) return body
+  const deviation = Number(first.deviationPct)
+  let detail = `，收盘 ${deviation >= 0 ? '+' : ''}${deviation.toFixed(2)}%`
+  if (first.streakDays) {
+    detail += `（连续 ${first.streakDays} 天在${first.closeSide === 'above' ? '上方' : '下方'}）`
+  }
+  return `${body}${detail}`
+}
 
 async function load() {
   loading.value = true
@@ -105,6 +141,22 @@ onMounted(load)
             </li>
           </ul>
           <p v-else class="text-sm text-muted-foreground">没有接近阈值的标的。</p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>均线到线（{{ maPositions.length }}）</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ul v-if="maPositions.length" class="divide-y">
+            <li v-for="item in maPositions" :key="item.code" class="flex flex-wrap items-center gap-3 py-2.5 text-sm first:pt-0 last:pb-0">
+              <span class="w-24 font-mono text-xs text-muted-foreground">{{ item.code }}</span>
+              <span class="min-w-[90px] flex-1 truncate">{{ item.name || '—' }}</span>
+              <span class="font-mono">{{ maTouchText(item) }}</span>
+            </li>
+          </ul>
+          <p v-else class="text-sm text-muted-foreground">今日无到线。</p>
         </CardContent>
       </Card>
 

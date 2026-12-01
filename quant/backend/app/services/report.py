@@ -11,7 +11,8 @@ import json
 import logging
 
 from app.config import Settings
-from app.services import rule_eval
+from app.services import ma_position, rule_eval
+from app.services.signals import TOUCH_NONE
 from app.storage.meta_db import connect, now_iso
 from app.storage.parquet_store import ParquetStore
 from app.storage.report_store import (
@@ -112,7 +113,8 @@ def build_content(settings: Settings, trade_date: str) -> dict:
     finally:
         conn.close()
 
-    watchlist_codes = [entry.code for entry in load_watchlist(settings.meta_dir)]
+    watchlist_entries = load_watchlist(settings.meta_dir)
+    watchlist_codes = [entry.code for entry in watchlist_entries]
     # 指定单只的规则可能不在自选里，也算它的序列，否则「接近阈值」会漏
     scope_cache: dict[str, list[str]] = {}
     targets: list[str] = list(watchlist_codes)
@@ -126,6 +128,10 @@ def build_content(settings: Settings, trade_date: str) -> dict:
         code: rule_eval.trading_bars(store.series(code, None, trade_date)) for code in targets
     }
 
+    # 名称字典来自全市场清单；缓存缺失时退回自选里用户看到的名字，不编造
+    ma_names = {entry.code: entry.name for entry in watchlist_entries if entry.name}
+    ma_names.update(names)
+
     return {
         "tradeDate": trade_date,
         "dataDate": trade_date,
@@ -133,6 +139,7 @@ def build_content(settings: Settings, trade_date: str) -> dict:
         "triggers": [_alert_item(row, names) for row in alerts],
         "nearMisses": _near_misses(rules, series, watchlist_codes, trade_date, names),
         "watchlistSummary": _watchlist_summary(series, watchlist_codes, trade_date),
+        "maPositions": _ma_positions(settings, trade_date, ma_names),
         "disclaimer": DISCLAIMER,
     }
 
@@ -226,6 +233,51 @@ def _near_misses(
                 }
             )
     return items
+
+
+def _ma_positions(settings: Settings, trade_date: str, names: dict[str, str]) -> dict:
+    """日报的「均线到线」区块：只收当日 `touchType != none` 的自选股票。
+
+    判据是纯事件，**不设阈值、不读任何配置项**（ADR 0014）：到线天然稀疏，不靠人为压噪。
+    同一只票碰了两条均线时收在同一个条目的 `touches` 里，由文本函数并成一行。
+    快照服务不可用时（当日无行情、行情文件不可读）留空并记日志——日报的其余段落照常生成，
+    不能因为这一段让整份日报投递失败。
+    """
+    try:
+        data = ma_position.snapshot(settings, trade_date, names=names)
+    except ma_position.MaPositionError as exc:
+        logger.warning("均线到线区块不可用：%s（%s）", trade_date, exc)
+        return {"tradeDate": trade_date, "items": []}
+
+    items: list[dict] = []
+    for item in data["items"]:
+        touches = [
+            {
+                "window": row["window"],
+                "touchType": row["touchType"],
+                "deviationPct": _float_or_none(row["deviationPct"]),
+                "closeSide": row["closeSide"],
+                "streakDays": row["streakDays"],
+            }
+            for row in item["mas"]
+            if row["touchType"] not in (None, TOUCH_NONE)
+        ]
+        if not touches:
+            continue
+        items.append(
+            {
+                "code": item["code"],
+                "name": item["name"],
+                "close": item["close"],
+                "touches": touches,
+            }
+        )
+    return {"tradeDate": data["tradeDate"], "items": items}
+
+
+def _float_or_none(value: object) -> float | None:
+    """快照里的偏离是 numpy 标量，产物统一转成原生 float 再落库。"""
+    return None if value is None else float(value)
 
 
 def _watchlist_summary(
