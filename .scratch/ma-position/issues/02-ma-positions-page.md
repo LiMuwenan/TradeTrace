@@ -6,7 +6,7 @@
 
 数据复用上一片的快照接口（不带 `code` 的那条路径），不新增第二套响应形状。
 
-来源：`docs/specs/2026-12-01-quant-ma-position-snapshot.md`、ADR 0014。
+来源：`quant/docs/specs/2026-12-01-quant-ma-position-snapshot.md`、ADR 0014。
 
 **Blocked by:** 01 — 单只股票的均线位置读数
 
@@ -25,7 +25,7 @@
 
 ## 备注（2026-12-01）
 
-- 验收记录与截图：`docs/reports/2026-12-01-ma-positions-acceptance.md`、`docs/reports/2026-12-01-ma-positions-page/`。
+- 验收记录与截图：`quant/docs/reports/2026-12-01-ma-positions-acceptance.md`、`quant/docs/reports/2026-12-01-ma-positions-page/`。
 - 页面只读 01 号票的 `GET /api/v1/ma-positions`（不带 `code`），不改快照口径、不动日报与筛选。
 - 排序、空态判定、涨跌色全在前端本地做；服务端不固化顺序（spec「快照服务与接口」）。
 - 触及标记的视觉规则：实心三角 = 穿、空心三角 = 探，上/下由朝向与 `--up` / `--down` 区分，并带 `title` / `aria-label`。

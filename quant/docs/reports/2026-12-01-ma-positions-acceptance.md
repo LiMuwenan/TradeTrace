@@ -2,7 +2,7 @@
 
 - 日期：2026-12-01
 - 范围：ticket 02（`/ma` 页面：表格、排序、三种空态、点行进详情），复用 01 号票的快照接口
-- 截图目录：`docs/reports/2026-12-01-ma-positions-page/`
+- 截图目录：`quant/docs/reports/2026-12-01-ma-positions-page/`
 
 ## 1. 环境与数据
 

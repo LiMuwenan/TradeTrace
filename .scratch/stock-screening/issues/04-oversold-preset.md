@@ -1,6 +1,6 @@
 # 04: 超跌反弹预设
 
-**Spec:** `docs/specs/2026-11-28-quant-stock-screening.md`
+**Spec:** `quant/docs/specs/2026-11-28-quant-stock-screening.md`
 
 **What to build:** 在 03 的页面上新增「超跌反弹」方案，端到端可用：用户切换 Tab、调整 N 与回撤阈值，看到按回撤幅度排序的候选。
 

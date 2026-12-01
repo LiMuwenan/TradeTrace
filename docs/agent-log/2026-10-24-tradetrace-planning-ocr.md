@@ -10,6 +10,8 @@ related_issues: []
 
 # 交易复盘产品规划与同花顺OCR选型
 
+> **路径迁移注记（2026-12-01）**：本文为历史记录，正文保留原样。文中 `everything/docs/` 顶层文档现已迁至 `everything/docs/product/`；`lianghua/` 项目已删除。
+
 ## 背景
 
 本次对话围绕 TradeTrace 仓库的产品与技术规划展开。仓库包含两个子项目：`lianghua`（Python + FastAPI 行情数据平台）与 `everything`（React Native + Web 交易记录客户端）。目标是为后续四项工作做规划：对接行情后端、图片识别导入交易记录、交易行为分析、复盘报告。

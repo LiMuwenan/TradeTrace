@@ -12,7 +12,7 @@ blocked_by: []
 
 一份可评审、可直接交给 `zh-to-spec` 的选股功能 spec：产品定位（发现候选 → 加入自选 → 现有规则跟踪）、四套预置方案及其默认条件/阈值、模块边界与复用方式、计算与数据访问策略、API 与页面交互、验收与测试口径。
 
-实现代码不在本 map 范围。map 完成时交给 `zh-to-spec`，产出 `docs/specs/2026-11-28-quant-stock-screening.md`，再按 spec 拆实现票。
+实现代码不在本 map 范围。map 完成时交给 `zh-to-spec`，产出 `quant/docs/specs/2026-11-28-quant-stock-screening.md`，再按 spec 拆实现票。
 
 ## Notes
 
@@ -34,7 +34,7 @@ blocked_by: []
 - [选股页面交互与加入自选](09-page-ux.md)：工作区侧栏 `/screen`；四方案 Tab + 参数行 + 100 行表格；显式「开始筛选」；URL query 保持条件；0/少量/上千条状态矩阵；加入自选行保留并提示规则覆盖。
 - [选股 API 与持久化](08-api-and-persistence.md)：`GET /screenings` 元数据 + `GET /screenings/{preset}` 运行；GET + query 参数；统一响应含 total/returned/truncated/ranking；400/404/503；LRU 缓存；不建表。
 - [验收与测试口径](10-acceptance.md)：两层 seam + 页面人工清单；CI 只跑合成 fixture；缓存用 monkeypatch 验命中断言；性能只出报告，不作验收门槛。
-- [把决策收束成选股 spec](11-spec-handoff.md)：产出 `docs/specs/2026-11-28-quant-stock-screening.md`，覆盖四套方案、硬过滤、排序、API、页面状态、测试 seam 与数据陷阱。
+- [把决策收束成选股 spec](11-spec-handoff.md)：产出 `quant/docs/specs/2026-11-28-quant-stock-screening.md`，覆盖四套方案、硬过滤、排序、API、页面状态、测试 seam 与数据陷阱。
 - [四类预置选股方案的规则研究](04-screening-rules-research.md)：低估值有较强实证但须用 E/P 并排除最小 30% 市值；突破用收盘价 + 量比 ≥1.0；超跌存在期限错配；放量只能当“关注度雷达”。
 
 ## Not yet specified

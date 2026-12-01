@@ -1,6 +1,6 @@
 # 07: 加入自选与规则覆盖提示
 
-**Spec:** `docs/specs/2026-11-28-quant-stock-screening.md`（术语与边界、前端页面）
+**Spec:** `quant/docs/specs/2026-11-28-quant-stock-screening.md`（术语与边界、前端页面）
 
 **What to build:** 候选行可以单只加入自选；打开页面就能看出哪些已在自选；加入成功后行保留，并明确提示现有“全部自选”规则会开始跟踪它。
 

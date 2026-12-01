@@ -61,7 +61,7 @@ TMP=<workspace>/.workbuddy/tmp/pytest TEMP=<same> TMPDIR=<same> \
 
 ## 5. 页面状态矩阵
 
-截图目录：`docs/reports/stock-screening-2026-11-29/`。
+截图目录：`quant/docs/reports/stock-screening-2026-11-29/`。
 
 | 状态 | 验证方式 | 结果 | 截图 |
 |---|---|---|---|

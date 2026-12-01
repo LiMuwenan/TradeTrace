@@ -1,6 +1,6 @@
 # 09: 验收与性能报告
 
-**Spec:** `docs/specs/2026-11-28-quant-stock-screening.md`（Testing Decisions、Further Notes）
+**Spec:** `quant/docs/specs/2026-11-28-quant-stock-screening.md`（Testing Decisions、Further Notes）
 
 **What to build:** 把整条链路验一遍，产出可评审的验收记录与性能报告。不新增功能。
 
@@ -17,7 +17,7 @@
 
 ## 验收记录（2026-11-29）
 
-完整报告与截图：`docs/reports/2026-11-29-stock-screening-acceptance.md`、`docs/reports/stock-screening-2026-11-29/`。
+完整报告与截图：`quant/docs/reports/2026-11-29-stock-screening-acceptance.md`、`quant/docs/reports/stock-screening-2026-11-29/`。
 
 - **测试**：完整 `pytest -q` **320 passed, 1 warning in 64.89s**。首次直接跑也全绿，但 pytest 临时目录清理触发批量删除保护；把 `TMP/TEMP/TMPDIR` 指向工作区后拿到正式汇总。既有规则/预警/自选/详情/数据状态回归均包含在内，未新增数据库迁移，`alert_rule` / `rule_state_event` 未改。
 - **真实数据**：2026-11-27，全量 18,730,444 行 / 5,566 只 / 1.16 GB。默认参数命中：趋势 49、超跌 1,341、放量 3、低估值 244。

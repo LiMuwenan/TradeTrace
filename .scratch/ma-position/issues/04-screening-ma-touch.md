@@ -6,7 +6,7 @@
 
 方向语义对齐四态：`up` = `cross_up` 或 `touch_up`，`down` = `cross_down` 或 `touch_down`。不用「收盘落在哪一侧」定义方向，那是 `closeSide` 的职责，混用会把「下探回升」错判成向上。
 
-来源：`docs/specs/2026-12-01-quant-ma-position-snapshot.md`、ADR 0013、ADR 0014。
+来源：`quant/docs/specs/2026-12-01-quant-ma-position-snapshot.md`、ADR 0013、ADR 0014。
 
 **Blocked by:** 01 — 单只股票的均线位置读数
 

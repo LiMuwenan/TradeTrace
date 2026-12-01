@@ -2,7 +2,7 @@
 
 - 日期：2026-12-01
 - 范围：`GET /api/v1/ma-positions`（01 / 02 号票）与筛选预设 `ma_touch`（04 号票）
-- 依据：`docs/specs/2026-12-01-quant-ma-position-snapshot.md`（Further Notes · 性能）
+- 依据：`quant/docs/specs/2026-12-01-quant-ma-position-snapshot.md`（Further Notes · 性能）
 - 性能只出报告，**不作为验收门槛**
 
 ## 1. 环境

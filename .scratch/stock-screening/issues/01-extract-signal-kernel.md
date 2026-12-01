@@ -1,6 +1,6 @@
 # 01: 提取共享信号内核
 
-**Spec:** `docs/specs/2026-11-28-quant-stock-screening.md`（模块边界、数据与口径）
+**Spec:** `quant/docs/specs/2026-11-28-quant-stock-screening.md`（模块边界、数据与口径）
 
 **What to build:** 把规则求值里的纯信号函数提取为共享内核，让后续股票筛选与规则预警使用同一套判定口径。用户不可见；这是 prefactor，必须先完成。
 

@@ -1,6 +1,6 @@
 # 03: 趋势突破前端页
 
-**Spec:** `docs/specs/2026-11-28-quant-stock-screening.md`
+**Spec:** `quant/docs/specs/2026-11-28-quant-stock-screening.md`
 
 **What to build:** 用户第一次能在 Web 上打开「股票筛选」页，看到趋势突破候选并改 N 重新筛选。把 02 的 API 接到页面上，完成第一个用户可见的垂直切片。
 

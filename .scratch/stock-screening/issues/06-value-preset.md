@@ -1,6 +1,6 @@
 # 06: 低估值预设
 
-**Spec:** `docs/specs/2026-11-28-quant-stock-screening.md`
+**Spec:** `quant/docs/specs/2026-11-28-quant-stock-screening.md`
 
 **What to build:** 新增「低估值」方案，端到端可用：用户调整分位 20/30，看到按 E/P 排序、盈利为正且排除壳价值的候选，并看到行业偏斜提示。
 

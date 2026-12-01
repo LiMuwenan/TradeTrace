@@ -1,6 +1,6 @@
 # 05: 放量异动预设
 
-**Spec:** `docs/specs/2026-11-28-quant-stock-screening.md`
+**Spec:** `quant/docs/specs/2026-11-28-quant-stock-screening.md`
 
 **What to build:** 新增「放量异动」方案，端到端可用：用户调整量比 k，看到“放量上涨 + 低位”的候选，并明确理解它是关注度雷达而不是看多信号。
 

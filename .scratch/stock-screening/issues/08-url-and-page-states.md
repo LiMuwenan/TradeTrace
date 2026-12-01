@@ -1,6 +1,6 @@
 # 08: URL 状态与页面状态矩阵
 
-**Spec:** `docs/specs/2026-11-28-quant-stock-screening.md`（前端页面、页面状态）
+**Spec:** `quant/docs/specs/2026-11-28-quant-stock-screening.md`（前端页面、页面状态）
 
 **What to build:** 方案与参数可分享、可刷新复原；页面在 0 命中、少量命中、大量命中、无数据、请求失败、参数非法等状态下都给出明确反馈；结果表支持本地排序与恢复。
 

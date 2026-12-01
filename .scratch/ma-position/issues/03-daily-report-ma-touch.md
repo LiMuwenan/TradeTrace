@@ -6,7 +6,7 @@
 
 **推送不新增路径**：并入现有日报那一条，事件 id 为空，按 ADR 0009 不占每日 50 条预警额度。不得为这份快照单独发第二条通知。
 
-来源：`docs/specs/2026-12-01-quant-ma-position-snapshot.md`、ADR 0014、ADR 0009。
+来源：`quant/docs/specs/2026-12-01-quant-ma-position-snapshot.md`、ADR 0014、ADR 0009。
 
 **Blocked by:** 01 — 单只股票的均线位置读数
 

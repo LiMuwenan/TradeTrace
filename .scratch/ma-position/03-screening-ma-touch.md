@@ -8,6 +8,8 @@ blocked_by: [01]
 
 # 筛选预设「均线到线」
 
+> **路径迁移注记（2026-12-01）**：本票为决策期记录，正文保留原样。文中口径文档现位于 `quant/docs/specs/`，验收材料位于 `quant/docs/reports/`。
+
 > **本票已由 `.scratch/ma-position/issues/04-screening-ma-touch.md` 取代**，口径以 `docs/specs/2026-12-01-quant-ma-position-snapshot.md` 为准。本文件保留为决策期记录，不再更新。
 
 ## 问题

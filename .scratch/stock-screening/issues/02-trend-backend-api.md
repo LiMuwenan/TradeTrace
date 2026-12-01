@@ -1,6 +1,6 @@
 # 02: 趋势突破后端 API
 
-**Spec:** `docs/specs/2026-11-28-quant-stock-screening.md`
+**Spec:** `quant/docs/specs/2026-11-28-quant-stock-screening.md`
 
 **What to build:** 打通“全市场横截面读取 → 筛选 service → HTTP API”的后端链路。只实现趋势突破方案，但共享硬过滤、排序、100 条截断、命中依据、缓存和错误码一次到位。完成后可用 curl 独立验证，但还没有用户可见页面。
 

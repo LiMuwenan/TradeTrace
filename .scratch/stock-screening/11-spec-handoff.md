@@ -16,7 +16,7 @@ blocked_by: [02, 03, 05, 06, 07, 08, 09, 10]
 
 ## Resolution（2026-11-28）
 
-spec 已写入 `docs/specs/2026-11-28-quant-stock-screening.md`，按 `zh-to-spec` 模板包含 Problem Statement / Solution / User Stories / Implementation Decisions / Testing Decisions / Out of Scope / Further Notes。
+spec 已写入 `quant/docs/specs/2026-11-28-quant-stock-screening.md`，按 `zh-to-spec` 模板包含 Problem Statement / Solution / User Stories / Implementation Decisions / Testing Decisions / Out of Scope / Further Notes。
 
 - 前置 01–10 全部关闭，本票未新增访谈。
 - 四套方案、硬过滤、排序、API、页面状态、测试 seam、性能报告与数据陷阱均已收进 spec。
@@ -24,7 +24,7 @@ spec 已写入 `docs/specs/2026-11-28-quant-stock-screening.md`，按 `zh-to-spe
 
 ## 交付
 
-`docs/specs/2026-11-28-quant-stock-screening.md`，用 `zh-to-spec` 的模板：
+`quant/docs/specs/2026-11-28-quant-stock-screening.md`，用 `zh-to-spec` 的模板：
 
 - Problem Statement / Solution / User Stories
 - Implementation Decisions：模块边界、数据访问、API、页面、持久化
