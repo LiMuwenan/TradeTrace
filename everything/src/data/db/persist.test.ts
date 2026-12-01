@@ -153,6 +153,24 @@ describe('writeTradeState', () => {
     db.close()
   })
 
+  it('state 里消失的实体会从库中删掉，库与 state 保持一致', async () => {
+    const state = sampleState()
+    const db = await imported()
+    expect(await countRows(db, 't_trades')).toBe(1)
+
+    const next: TradeState = {
+      ...state,
+      transactions: state.transactions.slice(0, 1),
+      tTrades: [],
+    }
+    await writeTradeState(db, next)
+
+    expect(await countRows(db, 'transactions')).toBe(1)
+    expect(await countRows(db, 't_trades')).toBe(0)
+    expect(await countRows(db, 'accounts')).toBe(next.accounts.length)
+    db.close()
+  })
+
   it('中途失败时整批回滚，库内不出现半更新', async () => {
     const state = sampleState()
     const db = await freshDb()

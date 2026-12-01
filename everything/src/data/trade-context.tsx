@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { commitTradeState, openStore } from './db/store'
@@ -36,6 +36,18 @@ const TradeContext = createContext<TradeContextValue | null>(null)
 export function TradeProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<TradeState>(createEmptyState)
   const [ready, setReady] = useState(false)
+  /**
+   * 与 `state` 同步的引用，用来在 `setState` 的 updater **之外**算出下一份状态。
+   * 写盘副作用绝不能放在 updater 里：React 会重放或丢弃 updater，
+   * 那样库里的内容就可能和界面不是同一份。
+   */
+  const stateRef = useRef<TradeState>(state)
+
+  const replace = useCallback((next: TradeState) => {
+    stateRef.current = next
+    setState(next)
+    void commitTradeState(next)
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -49,6 +61,7 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       }
       const loaded = await loadState(db)
       if (!alive) return
+      stateRef.current = loaded
       setState(loaded)
       setReady(true)
     })()
@@ -57,13 +70,12 @@ export function TradeProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const commit = useCallback((mutate: (current: TradeState, now: string) => TradeState) => {
-    setState((current) => {
-      const next = mutate(current, nowIso())
-      void commitTradeState(next)
-      return next
-    })
-  }, [])
+  const commit = useCallback(
+    (mutate: (current: TradeState, now: string) => TradeState) => {
+      replace(mutate(stateRef.current, nowIso()))
+    },
+    [replace],
+  )
 
   const actions = useMemo<TradeActions>(
     () => ({
@@ -87,10 +99,7 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       removeTTrade: (ttradeId) => commit((s, now) => mutations.deleteTTrade(s, ttradeId, now)),
       removeTTradesBySell: (sellId) =>
         commit((s, now) => mutations.deleteTTradesBySell(s, sellId, now)),
-      replaceState: (next) => {
-        setState(next)
-        void commitTradeState(next)
-      },
+      replaceState: replace,
     }),
     [commit],
   )

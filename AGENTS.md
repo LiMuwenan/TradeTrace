@@ -15,7 +15,7 @@
   - 禁止直接读写对方的数据库（如 `lianghua/data/meta.db`）、行情文件、`outputs/` 目录或日志；
   - 禁止在对方仓库内放置本方代码，或在 `everything/` 中内嵌 Python 脚本。
 - **数据所有权清晰**：行情、策略、回测结果归 `lianghua`；账户、交易、做T、收益记录归 `everything`。需要另一方的数据时，通过接口请求，不做本地镜像复制。
-- **当前阶段尚未对接**：`everything` 先保持本地存储（`storage.ts` 为唯一预留替换点），未完成协议约定前不得在页面里直接发起后端请求。
+- **当前阶段尚未对接**：`everything` 先保持本地存储（SQLite 经 `db/` 层读写，`repository.loadState` 与 `db/store.commitTradeState` 是唯一预留替换点），未完成协议约定前不得在页面里直接发起后端请求。
 
 ## 2. 先约定协议，再开发功能
 

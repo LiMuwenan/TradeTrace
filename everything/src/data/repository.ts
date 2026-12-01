@@ -89,9 +89,15 @@ export async function loadState(db: Db | null): Promise<TradeState> {
   if (!db) return state
 
   try {
-    await importFullState(db, state)
+    const orphans = await importFullState(db, state)
+    // 孤儿行不影响页面（账户页从账户出发遍历股票），如实报数即可，不删除、不阻塞启动
+    if (orphans.stocks + orphans.transactions + orphans.tTrades > 0) {
+      console.warn('[TradeTrace] 旧数据迁移完成，存在悬空外键', orphans)
+    }
   } catch (error) {
-    // 导入失败：事务已回滚、库仍是空的；本次先用内存里这份数据，下次启动重试
+    // 导入失败：事务已回滚、库仍是空的、旧键也没改名，下次启动会重试。
+    // 本次先把内存里这份数据交给界面——总比让用户打开就看到空列表好，
+    // 代价是这一轮的改动无法落盘（写库同样会失败）。
     console.warn('[TradeTrace] 旧数据导入失败，本次仅在内存中使用', error)
     return state
   }

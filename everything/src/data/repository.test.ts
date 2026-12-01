@@ -153,16 +153,24 @@ describe('loadState：以库为真相源', () => {
     db.close()
   })
 
-  it('库已有数据时完全忽略旧键', async () => {
+  it('库里的业务表被清空后，旧键被重新塞回来也不会复活数据', async () => {
     const db = await freshDb()
     store.set(STATE_KEY, JSON.stringify(v2Payload()))
     await loadState(db)
 
-    // 用户清空业务数据后，旧键若被重新塞回来也不该复活
-    store.set(STATE_KEY, JSON.stringify({ ...v2Payload(), transactions: [] }))
+    // 造「用户清空了业务数据、但 meta 还在」的场景
+    await db.execAsync('PRAGMA foreign_keys = OFF')
+    for (const table of ['t_trades', 'transactions', 'stocks', 'accounts'] as const) {
+      await db.execAsync(`DELETE FROM ${table}`)
+    }
+    await db.execAsync('PRAGMA foreign_keys = ON')
+    store.set(STATE_KEY, JSON.stringify(v2Payload()))
+
     const again = await loadState(db)
 
-    expect(again.transactions).toHaveLength(1)
+    expect(again.transactions).toEqual([])
+    expect(again.accounts).toEqual([])
+    expect((await readStoredMeta(db)) !== null).toBe(true)
     db.close()
   })
 

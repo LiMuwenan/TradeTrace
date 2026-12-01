@@ -53,6 +53,31 @@ async function writeAll(db: Db, state: TradeState): Promise<void> {
     await db.runAsync(UPSERT_TTRADE, tTradeParams(tTrade))
   }
   await db.runAsync(UPSERT_META, [state.deviceId, state.revision, state.updatedAt] as SqlParam[])
+  await pruneMissing(db, state)
+}
+
+/**
+ * 删除库里存在但 state 里已经没有的行。
+ *
+ * 墓碑机制下业务删除只是写 `deletedAt`，不会让实体消失；但 `replaceState`
+ * （同步下载后整体替换）会让整批实体凭空少掉。不做清理的话这些行会留在库里，
+ * 下次读库又被读回来——「库是真相源」就不成立了。
+ *
+ * 子表先于父表删除，避免外键报错。
+ */
+async function pruneMissing(db: Db, state: TradeState): Promise<void> {
+  const plan: [string, Set<string>][] = [
+    ['t_trades', new Set(state.tTrades.map((item) => item.id))],
+    ['transactions', new Set(state.transactions.map((item) => item.id))],
+    ['stocks', new Set(state.stocks.map((item) => item.id))],
+    ['accounts', new Set(state.accounts.map((item) => item.id))],
+  ]
+  for (const [table, keep] of plan) {
+    const rows = await db.getAllAsync<{ id: string }>(`SELECT id FROM ${table}`)
+    for (const row of rows) {
+      if (!keep.has(row.id)) await db.runAsync(`DELETE FROM ${table} WHERE id = ?`, [row.id])
+    }
+  }
 }
 
 /**

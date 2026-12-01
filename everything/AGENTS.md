@@ -48,7 +48,8 @@ everything/
 │   │   ├── types.ts         # Account/Stock/TransactionTrade/TTrade/TradeState
 │   │   ├── stats.ts         # 收益统计口径（唯一权威实现）
 │   │   ├── state.ts         # 增删改与级联删除（纯函数）
-│   │   ├── storage.ts       # AsyncStorage 持久化（未来接 lianghua 的唯一替换点）
+│   │   ├── storage.ts       # 旧 JSON 的只读入口 + 迁移后改名留档（不再是日常读写路径）
+│   │   ├── db/              # SQLite 存储层（唯一真相源）
 │   │   ├── trade-context.tsx# React Context + 持久化
 │   │   ├── sync-config.ts   # 坚果云配置（设备 ID、账号、应用密码）
 │   │   ├── webdav.ts        # WebDAV PUT/GET/MKCOL 客户端
@@ -66,7 +67,7 @@ everything/
 - **只有 `src/app/` 下的文件是路由**，组件、hooks、工具一律放在 `src/app/` 之外。
 - 路径别名 `@/*` 指向 `src/*`。
 - 统计逻辑只能写在 `src/data/stats.ts`，页面只负责展示，不得在页面里另行计算收益。
-- 数据读写统一走 `TradeProvider` 的 `actions`，页面不要直接调用 `storage.ts`。
+- 数据读写统一走 `TradeProvider` 的 `actions`，页面不要直接调用 `storage.ts` 或 `db/`。
 
 ## AI 规划文档与执行文档
 
@@ -101,7 +102,7 @@ AI 产生的规划文档与执行文档**统一存放在本项目的 `docs/` 目
 - 依赖新增一律用 `npx.cmd expo install`；能用 Expo 官方模块就不要引第三方库。
 - 不手工创建或编辑 `android/`、`ios/` 目录（由 CNG 生成），原生配置改 `app.json`。
 - 密码管理等旧功能已移除，不要恢复；坚果云同步必须保留，且不得把应用密码写入同步文件。
-- 暂不接 lianghua 后端；若需预留，只能通过 `storage.ts` 抽象层，不得在页面里直接发请求。
+- 暂不接 lianghua 后端；若需预留，只能通过 `db/` 存储层抽象，不得在页面里直接发请求。
 - 面向用户的文案与代码注释使用中文。
 
 ## 测试标准
