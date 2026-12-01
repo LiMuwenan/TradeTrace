@@ -67,6 +67,18 @@ export function searchStocks(keyword) {
   return request(`/stocks/search?q=${encodeURIComponent(keyword)}`)
 }
 
+/**
+ * 均线位置快照（01 号票）：`code` 给了就只算这一只，不要求已加自选；
+ * 不给则按自选里的股票算。`date` 缺省取库内最近已入库交易日。
+ */
+export function fetchMaPositions({ code, date } = {}) {
+  const params = new URLSearchParams()
+  if (code) params.set('code', code)
+  if (date) params.set('date', date)
+  const suffix = params.toString() ? `?${params.toString()}` : ''
+  return request(`/ma-positions${suffix}`)
+}
+
 /** 个股详情：日 K 与均线，`range` 为 3m / 1y / all，`adjust` 为 back（后复权）/ raw（不复权）（04 号票）。 */
 export function fetchStockDetail(code, range = '1y', adjust = 'back') {
   const params = new URLSearchParams({ range })

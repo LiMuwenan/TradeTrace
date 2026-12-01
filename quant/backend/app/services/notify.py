@@ -254,6 +254,7 @@ def report_text(report: dict) -> str:
     lines.extend(_report_items(triggers))
     lines.extend(["", f"接近阈值（{len(near)} 条）"])
     lines.extend(_report_items(near))
+    lines.extend(["", *_ma_section(report.get("maPositions") or {})])
     lines.extend(
         [
             "",
@@ -269,6 +270,14 @@ def report_text(report: dict) -> str:
 
 REPORT_MAX_ITEMS = 20
 
+# 触及四态的方向词：不写笼统的「触及」，也不暗示能还原盘中先后顺序（日线只有 OHLC）
+TOUCH_LABELS = {
+    "cross_up": "上穿",
+    "cross_down": "下穿",
+    "touch_up": "上探未过",
+    "touch_down": "下探回升",
+}
+
 
 def _report_items(items: list[dict]) -> list[str]:
     if not items:
@@ -277,6 +286,68 @@ def _report_items(items: list[dict]) -> list[str]:
     if len(items) > REPORT_MAX_ITEMS:
         lines.append(f"- 另有 {len(items) - REPORT_MAX_ITEMS} 条，见 Web 日报")
     return lines
+
+
+def _ma_section(block: dict) -> list[str]:
+    """「均线到线」段落：标题 + 正文。
+
+    数据不可用与「今日无到线」必须分开说：前者是算不出来，后者是算过了一条都没有。
+    把前者写成后者等于对用户撒谎——用户据此判断的是「手上这几只今天真的没碰到线」。
+    """
+    if block.get("unavailable"):
+        return ["均线到线（数据不可用）", "- 均线数据不可用，本次日报未能计算到线"]
+    items = block.get("items") or []
+    return [f"均线到线（{len(items)} 条）", *_ma_lines(items)]
+
+
+def _ma_lines(items: list[dict]) -> list[str]:
+    """「均线到线」段落：每只票一行，上限与「触发 / 接近阈值」两段一致。"""
+    if not items:
+        # 无到线不是数据缺失，不能用「暂无数据」——那会被读成投递失败
+        return ["- 今日无到线"]
+    lines = [f"- {_ma_line(item)}" for item in items[:REPORT_MAX_ITEMS]]
+    if len(items) > REPORT_MAX_ITEMS:
+        lines.append(f"- 另有 {len(items) - REPORT_MAX_ITEMS} 条，见 Web")
+    return lines
+
+
+def _ma_line(item: dict) -> str:
+    """`sh.600000 浦发银行 · MA20 下探回升，收盘 +0.8%（连续 3 天在上方）`。
+
+    同一标的的多条均线并成一段（`MA5、MA20 下探回升`）；方向不同则各自成段，
+    均线名按窗口从小到大排。
+    """
+    touches = sorted(
+        (touch for touch in item.get("touches") or [] if touch.get("touchType") in TOUCH_LABELS),
+        key=lambda touch: touch.get("window") or 0,
+    )
+    head = f"{item.get('code', '')} {item.get('name') or ''}".strip()
+    if not touches:
+        return head
+
+    groups: list[tuple[str, list[str]]] = []
+    for touch in touches:
+        label = TOUCH_LABELS[str(touch["touchType"])]
+        name = f"MA{touch.get('window')}"
+        if groups and groups[-1][0] == label:
+            groups[-1][1].append(name)
+        else:
+            groups.append((label, [name]))
+    body = "、".join(f"{'、'.join(names)} {label}" for label, names in groups)
+    return f"{head} · {body}{_ma_detail(touches[0])}"
+
+
+def _ma_detail(touch: dict) -> str:
+    """紧跟方向词的收盘偏离与连续同侧天数；缺数时宁可不说，也不给 0。"""
+    deviation = touch.get("deviationPct")
+    if deviation is None:
+        return ""
+    detail = f"，收盘 {float(deviation):+.2f}%"
+    streak = touch.get("streakDays")
+    if streak:
+        side = "上方" if touch.get("closeSide") == "above" else "下方"
+        detail += f"（连续 {int(streak)} 天在{side}）"
+    return detail
 
 
 def _trigger_line(item: dict) -> str:

@@ -12,12 +12,21 @@
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from statistics import fmean
 from typing import Iterable, Protocol
 
 # MA 类规则的窗口起点与其它规则不同（含当日），分类口径跟信号内核放在一起
 MA_RULE_TYPES = ("ma_cross",)
+
+# 触及类型：盘中与均线的关系及方向。四态带方向，加一个「未发生关系」的 none
+TOUCH_CROSS_UP = "cross_up"
+TOUCH_CROSS_DOWN = "cross_down"
+TOUCH_UP = "touch_up"
+TOUCH_DOWN = "touch_down"
+TOUCH_NONE = "none"
+TOUCH_TYPES = (TOUCH_CROSS_UP, TOUCH_CROSS_DOWN, TOUCH_UP, TOUCH_DOWN, TOUCH_NONE)
 
 
 class RuleLike(Protocol):
@@ -50,6 +59,60 @@ def trading_bars(bars: Iterable[dict]) -> list[dict]:
 def first_index(rule: RuleLike) -> int:
     """该规则能算出结果的最早下标。回放起点就取这里，不必回溯到数据起点。"""
     return rule.window - 1 if rule.type in MA_RULE_TYPES else rule.window
+
+
+def touch_type(
+    *,
+    adj_open: float | None,
+    adj_high: float | None,
+    adj_low: float | None,
+    adj_close: float | None,
+    ma: float | None,
+    prev_adj_close: float | None,
+    prev_ma: float | None,
+) -> str | None:
+    """当日盘中与某条均线的关系及方向（均线位置的唯一口径，ADR 0014）。
+
+    入参是当日后复权开高低收、当日与昨日均线值，外加昨收（跳空判方向要用）。
+    返回四态之一或 `none`；均线或开盘价不可用（非有限、均线 ≤ 0）时返回 `None`，
+    调用方据此把该条均线整体按「数据不足」处理——「算不出来」不能说成「今天没到线」。
+
+    两种互斥情形，缺一必漏：
+
+    - 振幅盖住均线（`adjLow ≤ ma ≤ adjHigh`）：方向由**当日开盘价所在侧**决定。
+      只有 OHLC 时开盘价是唯一的出发侧锚点，用昨收会把跳空的日子判反。
+    - 整个振幅在一侧：只可能是跳空穿越，方向回退到「昨收 vs 昨日均线」。
+
+    已知上限：日线只有 OHLC，无法还原盘中先后顺序。同日先跌破、再拉回、又上穿
+    只能记为 `cross_up`，本函数不声称能还原路径。
+    """
+    if any(value is None or not math.isfinite(value) for value in (adj_open, adj_high, adj_low, adj_close, ma)):
+        return None
+    if ma <= 0:
+        return None
+
+    if adj_low <= ma <= adj_high:
+        if adj_open <= ma and adj_close > ma:
+            return TOUCH_CROSS_UP
+        if adj_open >= ma and adj_close < ma:
+            return TOUCH_CROSS_DOWN
+        if adj_close < ma:
+            return TOUCH_UP
+        if adj_close > ma:
+            return TOUCH_DOWN
+        # 收盘恰好落在均线上：开在上方是「下探回升」，开在下方是「上探未过」
+        return TOUCH_DOWN if adj_open > ma else TOUCH_UP
+
+    # 昨收或昨日均线不可用时判不出跳空方向，只能记「未发生关系」，不臆造方向
+    if prev_adj_close is None or prev_ma is None:
+        return TOUCH_NONE
+    if not math.isfinite(prev_adj_close) or not math.isfinite(prev_ma) or prev_ma <= 0:
+        return TOUCH_NONE
+    if prev_adj_close <= prev_ma and adj_close > ma:
+        return TOUCH_CROSS_UP
+    if prev_adj_close >= prev_ma and adj_close < ma:
+        return TOUCH_CROSS_DOWN
+    return TOUCH_NONE
 
 
 def signal_at(rule: RuleLike, bars: list[dict], index: int) -> Signal | None:

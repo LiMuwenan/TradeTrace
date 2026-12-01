@@ -13,10 +13,9 @@ const route = useRoute()
 const router = useRouter()
 const presets = ref([])
 const presetId = ref('trend')
-const n = ref(60)
-const threshold = ref(15)
-const k = ref(2.5)
-const pct = ref(20)
+// 参数值按 name 存放，控件由后端元数据的 params 驱动，加方案不必再加一套 ref/校验/URL 复原
+const DEFAULT_PARAMS = { n: 60, threshold: 15, k: 2.5, pct: 20, window: 20, side: 'any' }
+const paramValues = ref({ ...DEFAULT_PARAMS })
 const loading = ref(false)
 const loadingPresets = ref(false)
 const error = ref('')
@@ -45,31 +44,83 @@ const SORT_LABELS = {
 const currentPreset = computed(
   () => presets.value.find((item) => item.id === presetId.value) || { label: '', description: '' }
 )
-const nParam = computed(() => currentPreset.value?.params?.find((param) => param.name === 'n'))
-const nOptions = computed(() => nParam.value?.options || [20, 60])
-const thresholdParam = computed(() =>
-  currentPreset.value?.params?.find((param) => param.name === 'threshold')
-)
-const thresholdOptions = computed(() => {
-  const param = thresholdParam.value
-  if (!param) return []
-  if (param.options) return param.options
-  const min = param.min ?? 10
-  const max = param.max ?? 30
-  const step = param.step ?? 5
+const presetParams = computed(() => currentPreset.value?.params || [])
+
+// 各参数的展示单位：数字参数拼前后缀，字符串参数（方向）给中文名
+const PARAM_UNITS = {
+  n: { suffix: ' 日' },
+  threshold: { suffix: '%' },
+  k: { suffix: ' 倍' },
+  pct: { prefix: '前 ', suffix: '%' },
+  window: { prefix: 'MA' },
+  side: { options: { any: '任一', up: '上穿', down: '下穿' } },
+}
+
+function paramSpec(name) {
+  return presetParams.value.find((param) => param.name === name)
+}
+
+function paramOptions(spec) {
+  if (!spec) return []
+  if (spec.options) return spec.options
+  const min = spec.min ?? 10
+  const max = spec.max ?? 30
+  const step = spec.step ?? 5
   const values = []
   for (let value = min; value <= max; value += step) values.push(value)
   return values
-})
-const kParam = computed(() => currentPreset.value?.params?.find((param) => param.name === 'k'))
-const kOptions = computed(() => kParam.value?.options || [2, 2.5, 3, 5])
-const pctParam = computed(() => currentPreset.value?.params?.find((param) => param.name === 'pct'))
-const pctOptions = computed(() => pctParam.value?.options || [20, 30])
+}
+
+function optionText(spec, option) {
+  const unit = PARAM_UNITS[spec.name] || {}
+  if (unit.options) return unit.options[option] ?? String(option)
+  return `${unit.prefix ?? ''}${option}${unit.suffix ?? ''}`
+}
+
+function paramProblem(spec) {
+  const options = paramOptions(spec)
+  const value = paramValues.value[spec.name]
+  if (spec.type === 'number') {
+    const numeric = Number(value)
+    const min = spec.min ?? 10
+    const max = spec.max ?? 30
+    if (!Number.isFinite(numeric) || numeric < min || numeric > max) {
+      return `${spec.label}应为 ${min}–${max}%`
+    }
+    return ''
+  }
+  const accepted = options.some((option) =>
+    typeof option === 'number' ? Number(option) === Number(value) : option === value
+  )
+  if (accepted) return ''
+  return `${spec.label}应为 ${options.map((option) => optionText(spec, option)).join(' 或 ')}`
+}
+
+function parseParam(spec, raw) {
+  const options = paramOptions(spec)
+  if (spec.type === 'number') {
+    const value = Number(raw)
+    const min = spec.min ?? 10
+    const max = spec.max ?? 30
+    return Number.isFinite(value) && value >= min && value <= max ? value : undefined
+  }
+  if (typeof spec.default === 'number') {
+    const value = Number(raw)
+    return Number.isInteger(value) && options.includes(value) ? value : undefined
+  }
+  const value = String(raw)
+  return options.includes(value) ? value : undefined
+}
+
+const thresholdOptions = computed(() => paramOptions(paramSpec('threshold')))
+const kOptions = computed(() => paramOptions(paramSpec('k')))
+const pctOptions = computed(() => paramOptions(paramSpec('pct')))
 
 const emptyHint = computed(() => {
   if (presetId.value === 'volume') return '可以试着降低量比下限。'
   if (presetId.value === 'oversold') return '可以试着降低回撤阈值。'
   if (presetId.value === 'value') return '可以试试放宽到 30% 分位。'
+  if (presetId.value === 'ma_touch') return '可以切到「任一」方向，或换一条更短的均线。'
   return '可以试着缩短时间窗。'
 })
 const subtitle = computed(() => {
@@ -93,9 +144,11 @@ const rankingText = computed(() => {
     if (presetId.value === 'volume') return '按量比降序'
     if (presetId.value === 'oversold') return '按回撤幅度降序'
     if (presetId.value === 'value') return '按 E/P 降序'
+    if (presetId.value === 'ma_touch') return '按贴近均线升序，收盘站上优先'
     return '按突破幅度升序'
   }
-  return `按${ranking.label}${ranking.direction === 'desc' ? '降序' : '升序'}`
+  const order = `按${ranking.label}${ranking.direction === 'desc' ? '降序' : '升序'}`
+  return ranking.note ? `${order}，${ranking.note}` : order
 })
 const sortSummary = computed(() =>
   sortKey.value
@@ -152,30 +205,14 @@ function queryValue(value) {
 }
 
 function validateParams() {
-  const problems = []
-  if (nParam.value && !nOptions.value.includes(Number(n.value))) {
-    problems.push(`时间窗应为 ${nOptions.value.join(' 或 ')}`)
-  }
-  if (thresholdParam.value) {
-    const value = Number(threshold.value)
-    const min = thresholdParam.value.min ?? 10
-    const max = thresholdParam.value.max ?? 30
-    if (!Number.isFinite(value) || value < min || value > max) {
-      problems.push(`回撤阈值应为 ${min}–${max}%`)
-    }
-  }
-  if (kParam.value && !kOptions.value.includes(Number(k.value))) {
-    problems.push(`量比下限应为 ${kOptions.value.join('、')}`)
-  }
-  if (pctParam.value && !pctOptions.value.includes(Number(pct.value))) {
-    problems.push(`分位应为 ${pctOptions.value.join(' 或 ')}%`)
-  }
-  return problems.join('；')
+  return presetParams.value
+    .map((spec) => paramProblem(spec))
+    .filter(Boolean)
+    .join('；')
 }
 
 function _applyQueryState() {
   const requested = queryValue(route.query.preset)
-  const separator = '；'
   if (requested && !presets.value.some((item) => item.id === requested)) {
     paramError.value = `未知筛选方案：${requested}`
     return false
@@ -190,38 +227,16 @@ function _applyQueryState() {
   applyPresetDefaults(preset)
   const problems = []
 
-  const rawN = queryValue(route.query.n)
-  if (nParam.value && rawN !== undefined) {
-    const value = Number(rawN)
-    if (Number.isInteger(value) && nOptions.value.includes(value)) n.value = value
-    else problems.push(`时间窗应为 ${nOptions.value.join(' 或 ')}`)
-  }
-
-  const rawThreshold = queryValue(route.query.threshold)
-  if (thresholdParam.value && rawThreshold !== undefined) {
-    const value = Number(rawThreshold)
-    const min = thresholdParam.value.min ?? 10
-    const max = thresholdParam.value.max ?? 30
-    if (Number.isFinite(value) && value >= min && value <= max) threshold.value = value
-    else problems.push(`回撤阈值应为 ${min}–${max}%`)
-  }
-
-  const rawK = queryValue(route.query.k)
-  if (kParam.value && rawK !== undefined) {
-    const value = Number(rawK)
-    if (kOptions.value.includes(value)) k.value = value
-    else problems.push(`量比下限应为 ${kOptions.value.join('、')}`)
-  }
-
-  const rawPct = queryValue(route.query.pct)
-  if (pctParam.value && rawPct !== undefined) {
-    const value = Number(rawPct)
-    if (pctOptions.value.includes(value)) pct.value = value
-    else problems.push(`分位应为 ${pctOptions.value.join(' 或 ')}%`)
+  for (const spec of presetParams.value) {
+    const raw = queryValue(route.query[spec.name])
+    if (raw === undefined) continue
+    const parsed = parseParam(spec, raw)
+    if (parsed === undefined) problems.push(paramProblem(spec) || `${spec.label}取值无效`)
+    else paramValues.value[spec.name] = parsed
   }
 
   if (problems.length) {
-    paramError.value = problems.join(separator)
+    paramError.value = problems.join('；')
     return false
   }
   paramError.value = ''
@@ -239,10 +254,9 @@ function applyQueryState() {
 
 function stateQuery() {
   const query = { preset: presetId.value }
-  if (nParam.value) query.n = String(n.value)
-  if (thresholdParam.value) query.threshold = String(threshold.value)
-  if (kParam.value) query.k = String(k.value)
-  if (pctParam.value) query.pct = String(pct.value)
+  for (const spec of presetParams.value) {
+    query[spec.name] = String(paramValues.value[spec.name])
+  }
   return query
 }
 
@@ -281,13 +295,11 @@ async function loadPresets() {
 }
 
 function applyPresetDefaults(preset) {
-  n.value = preset.defaults?.n ?? preset.params?.find((param) => param.name === 'n')?.default ?? 60
-  threshold.value =
-    preset.defaults?.threshold ??
-    preset.params?.find((param) => param.name === 'threshold')?.default ??
-    15
-  k.value = preset.defaults?.k ?? preset.params?.find((param) => param.name === 'k')?.default ?? 2.5
-  pct.value = preset.defaults?.pct ?? preset.params?.find((param) => param.name === 'pct')?.default ?? 20
+  const next = { ...DEFAULT_PARAMS }
+  for (const spec of preset.params || []) {
+    next[spec.name] = preset.defaults?.[spec.name] ?? spec.default ?? next[spec.name]
+  }
+  paramValues.value = next
 }
 
 async function refresh() {
@@ -306,10 +318,7 @@ async function run() {
   error.value = ''
   syncUrl()
   const params = {}
-  if (nParam.value) params.n = n.value
-  if (thresholdParam.value) params.threshold = threshold.value
-  if (kParam.value) params.k = k.value
-  if (pctParam.value) params.pct = pct.value
+  for (const spec of presetParams.value) params[spec.name] = paramValues.value[spec.name]
   try {
     result.value = await runScreening(presetId.value, params)
     resetSort()
@@ -336,22 +345,27 @@ async function selectPreset(preset) {
 }
 
 async function useShortWindow() {
-  n.value = 20
+  paramValues.value.n = 20
   await run()
 }
 
 async function useLooseThreshold() {
-  threshold.value = thresholdOptions.value[0] ?? 10
+  paramValues.value.threshold = thresholdOptions.value[0] ?? 10
   await run()
 }
 
 async function useLooseK() {
-  k.value = kOptions.value[0] ?? 2
+  paramValues.value.k = kOptions.value[0] ?? 2
   await run()
 }
 
 async function useLoosePct() {
-  pct.value = pctOptions.value.at(-1) ?? 30
+  paramValues.value.pct = pctOptions.value.at(-1) ?? 30
+  await run()
+}
+
+async function useAnySide() {
+  paramValues.value.side = 'any'
   await run()
 }
 
@@ -472,54 +486,19 @@ onMounted(initialize)
 
     <Card class="mb-4">
       <CardContent class="flex flex-wrap items-end gap-4 p-5">
-        <div v-if="nParam">
-          <label for="screen-n" class="mb-1 block text-xs text-muted-foreground">时间窗（交易日）</label>
-          <select
-            id="screen-n"
-            v-model.number="n"
-            :disabled="loading"
-            class="h-10 min-w-[120px] rounded-lg border border-input bg-background px-2 text-sm disabled:opacity-60"
-          >
-            <option v-for="option in nOptions" :key="option" :value="option">{{ option }} 日</option>
-          </select>
-        </div>
-        <div v-if="thresholdParam">
-          <label for="screen-threshold" class="mb-1 block text-xs text-muted-foreground">
-            {{ thresholdParam.label || '回撤阈值' }}
+        <div v-for="spec in presetParams" :key="spec.name">
+          <label :for="`screen-${spec.name}`" class="mb-1 block text-xs text-muted-foreground">
+            {{ spec.label }}
           </label>
           <select
-            id="screen-threshold"
-            v-model.number="threshold"
+            :id="`screen-${spec.name}`"
+            v-model="paramValues[spec.name]"
             :disabled="loading"
             class="h-10 min-w-[120px] rounded-lg border border-input bg-background px-2 text-sm disabled:opacity-60"
           >
-            <option v-for="option in thresholdOptions" :key="option" :value="option">{{ option }}%</option>
-          </select>
-        </div>
-        <div v-if="kParam">
-          <label for="screen-k" class="mb-1 block text-xs text-muted-foreground">
-            {{ kParam.label || '量比下限' }}
-          </label>
-          <select
-            id="screen-k"
-            v-model.number="k"
-            :disabled="loading"
-            class="h-10 min-w-[120px] rounded-lg border border-input bg-background px-2 text-sm disabled:opacity-60"
-          >
-            <option v-for="option in kOptions" :key="option" :value="option">{{ option }} 倍</option>
-          </select>
-        </div>
-        <div v-if="pctParam">
-          <label for="screen-pct" class="mb-1 block text-xs text-muted-foreground">
-            {{ pctParam.label || '分位' }}
-          </label>
-          <select
-            id="screen-pct"
-            v-model.number="pct"
-            :disabled="loading"
-            class="h-10 min-w-[120px] rounded-lg border border-input bg-background px-2 text-sm disabled:opacity-60"
-          >
-            <option v-for="option in pctOptions" :key="option" :value="option">前 {{ option }}%</option>
+            <option v-for="option in paramOptions(spec)" :key="option" :value="option">
+              {{ optionText(spec, option) }}
+            </option>
           </select>
         </div>
         <Button :disabled="!canRun" @click="run">
@@ -578,7 +557,7 @@ onMounted(initialize)
         <p class="mt-3 text-sm font-medium">今天没有股票满足这套条件</p>
         <p class="mt-1 text-sm text-muted-foreground">{{ emptyHint }}</p>
         <Button
-          v-if="presetId === 'volume' && k > (kOptions[0] ?? 2)"
+          v-if="presetId === 'volume' && paramValues.k > (kOptions[0] ?? 2)"
           variant="outline"
           size="sm"
           class="mt-4"
@@ -587,7 +566,7 @@ onMounted(initialize)
           改用 {{ kOptions[0] }} 倍量比
         </Button>
         <Button
-          v-else-if="presetId === 'oversold' && threshold > (thresholdOptions[0] ?? 10)"
+          v-else-if="presetId === 'oversold' && paramValues.threshold > (thresholdOptions[0] ?? 10)"
           variant="outline"
           size="sm"
           class="mt-4"
@@ -596,7 +575,7 @@ onMounted(initialize)
           改用 {{ thresholdOptions[0] }}% 回撤阈值
         </Button>
         <Button
-          v-else-if="presetId === 'value' && pct < (pctOptions.at(-1) ?? 30)"
+          v-else-if="presetId === 'value' && paramValues.pct < (pctOptions.at(-1) ?? 30)"
           variant="outline"
           size="sm"
           class="mt-4"
@@ -605,7 +584,16 @@ onMounted(initialize)
           改用 {{ pctOptions.at(-1) }}% 分位
         </Button>
         <Button
-          v-else-if="presetId === 'trend' && n !== 20"
+          v-else-if="presetId === 'ma_touch' && paramValues.side !== 'any'"
+          variant="outline"
+          size="sm"
+          class="mt-4"
+          @click="useAnySide"
+        >
+          改用任一方向
+        </Button>
+        <Button
+          v-else-if="presetId === 'trend' && paramValues.n !== 20"
           variant="outline"
           size="sm"
           class="mt-4"
