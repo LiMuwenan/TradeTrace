@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { Loader2, RefreshCw, Star } from 'lucide-vue-next'
 import { fetchMaPositions, fetchWatchlist } from '../api/client'
 import { formatPrice } from '../lib/format'
+import { ALIGN_LABELS, ALIGN_TONE, TOUCH_MARKS } from '../lib/ma'
 import { cn } from '../lib/utils'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
@@ -21,26 +22,7 @@ import CardContent from './ui/CardContent.vue'
 const WINDOWS = [5, 20, 60]
 // 默认参考 MA20：最常用的一条，打开页面就有最有信息量的顺序
 const DEFAULT_WINDOW = 20
-const ALIGN_LABELS = {
-  bull: '多头排列',
-  bear: '空头排列',
-  mixed: '纠缠',
-}
-const ALIGN_TONES = {
-  bull: 'text-up',
-  bear: 'text-down',
-  mixed: 'text-muted-foreground',
-}
-/**
- * 四种触及标记必须一眼可分，不能只用一个「触碰」图标：
- * 实心三角 = 穿（失守/拿下），空心三角 = 探（碰到又回去了）；上三角朝上、下三角朝下。
- */
-const TOUCH_MARKS = {
-  cross_up: { text: '▲穿', label: '上穿', tone: 'text-up', chip: 'bg-up/10' },
-  touch_up: { text: '△探', label: '上探未过', tone: 'text-up', chip: 'bg-up/10' },
-  cross_down: { text: '▼穿', label: '下穿', tone: 'text-down', chip: 'bg-down/10' },
-  touch_down: { text: '▽探', label: '下探回升', tone: 'text-down', chip: 'bg-down/10' },
-}
+// 触及标记与排列状态的词表在 `lib/ma.js`：与详情卡片、日报详情页共用一份，四态不会各写一套
 
 const router = useRouter()
 const snapshot = ref(null)
@@ -163,7 +145,7 @@ function alignmentText(item) {
 }
 
 function alignmentTone(item) {
-  return ALIGN_TONES[item.alignment] ?? 'text-muted-foreground'
+  return ALIGN_TONE[item.alignment] ?? 'text-muted-foreground'
 }
 
 /** 连续同侧天数取 MA20 这一条：表里只占一列，说明写在表头与提示里。 */

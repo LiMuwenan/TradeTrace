@@ -8,6 +8,7 @@ import { DataZoomComponent, GridComponent, MarkLineComponent, TitleComponent, To
 import { CanvasRenderer } from 'echarts/renderers'
 import { fetchMaPositions, fetchStockDetail } from '../api/client'
 import { PANEL_DEFS, buildLayout, tooltipHtml, twoDecimals } from '../lib/indicators'
+import { ALIGN_LABELS, TOUCH_LABELS, TOUCH_TONE } from '../lib/ma'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
@@ -61,26 +62,7 @@ const error = ref('')
 const chartEl = ref(null)
 
 // 均线位置读数（01 号票）：与 /ma 页共用同一份快照接口，卡片里只是多带了 code
-const MA_TOUCH_LABELS = {
-  cross_up: '上穿',
-  cross_down: '下穿',
-  touch_up: '上探未过',
-  touch_down: '下探回升',
-  none: '未到线',
-}
-const ALIGN_LABELS = {
-  bull: '多头排列',
-  bear: '空头排列',
-  mixed: '纠缠',
-}
-// 方向色按 A 股口径：向上（上穿 / 上探）用 --up，向下用 --down
-const MA_TOUCH_CLASSES = {
-  cross_up: 'text-up',
-  touch_up: 'text-up',
-  cross_down: 'text-down',
-  touch_down: 'text-down',
-  none: 'text-muted-foreground',
-}
+// 方向词与配色在 `lib/ma.js`：与 /ma 表、日报详情页共用一份，四态不会各写一套
 const maSnapshot = ref(null)
 const maLoading = ref(false)
 const maError = ref('')
@@ -289,7 +271,7 @@ function deviationClass(row) {
 
 function touchText(row) {
   if (row?.ma === null || row?.ma === undefined) return '—'
-  return MA_TOUCH_LABELS[row?.touchType] ?? '—'
+  return TOUCH_LABELS[row?.touchType] ?? '未到线'
 }
 
 function streakText(row) {
@@ -482,7 +464,7 @@ onBeforeUnmount(() => {
                 {{ deviationText(row) }}
               </td>
               <td class="py-2 pl-6">
-                <span :class="MA_TOUCH_CLASSES[row.touchType] ?? 'text-muted-foreground'">
+                <span :class="TOUCH_TONE[row.touchType] ?? 'text-muted-foreground'">
                   {{ touchText(row) }}
                 </span>
                 <span v-if="row.ma === null" class="ml-2 text-xs text-muted-foreground">

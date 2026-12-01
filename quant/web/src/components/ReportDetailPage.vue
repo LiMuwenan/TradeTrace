@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Loader2 } from 'lucide-vue-next'
 import { fetchReport } from '../api/client'
 import { metricText } from '../lib/alertFormat'
+import { TOUCH_LABELS } from '../lib/ma'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
@@ -25,24 +26,16 @@ const maPositions = computed(() => report.value?.maPositions?.items || [])
 // 快照不可用时不能显示「今日无到线」：那是「算过了，一条都没有」，与「算不出来」是两件事
 const maUnavailable = computed(() => Boolean(report.value?.maPositions?.unavailable))
 
-// 四态方向词与推送正文同源（notify.TOUCH_LABELS），不写笼统的「触及」
-const MA_TOUCH_LABELS = {
-  cross_up: '上穿',
-  cross_down: '下穿',
-  touch_up: '上探未过',
-  touch_down: '下探回升',
-}
-
 /** 一只票一行：`MA5、MA20 下探回升，收盘 +0.80%（连续 3 天在上方）`。 */
 function maTouchText(item) {
   const touches = [...(item.touches || [])]
-    .filter((touch) => MA_TOUCH_LABELS[touch.touchType])
+    .filter((touch) => TOUCH_LABELS[touch.touchType])
     .sort((left, right) => (left.window || 0) - (right.window || 0))
   if (!touches.length) return '—'
 
   const groups = []
   for (const touch of touches) {
-    const label = MA_TOUCH_LABELS[touch.touchType]
+    const label = TOUCH_LABELS[touch.touchType]
     const name = `MA${touch.window}`
     const last = groups[groups.length - 1]
     if (last && last.label === label) last.names.push(name)
