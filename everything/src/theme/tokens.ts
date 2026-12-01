@@ -1,5 +1,3 @@
-import { Platform } from 'react-native'
-
 /** 设计变量：暖白底 + 墨色文字 + A股红涨绿跌语义 */
 export const colors = {
   bg: '#F4F2EC',
@@ -47,7 +45,7 @@ export const typography = {
   caption: { fontSize: 12, fontWeight: '400' as const },
   number: {
     fontVariant: ['tabular-nums'] as const,
-    fontFamily: Platform.select({ web: 'ui-monospace, SFMono-Regular, Menlo, monospace', default: 'monospace' }),
+    fontFamily: 'monospace',
   },
 }
 
