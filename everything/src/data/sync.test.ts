@@ -92,12 +92,14 @@ describe('设备间覆盖记录', () => {
   it('新的记录写在前', async () => {
     await appendSyncOverride({
       at: '2026-01-03T00:00:00.000Z',
+      direction: 'pull',
       remoteDeviceId: 'b4e1d2c3',
       localRevision: 3,
       remoteRevision: 5,
     })
     await appendSyncOverride({
       at: '2026-01-04T00:00:00.000Z',
+      direction: 'push',
       remoteDeviceId: 'b4e1d2c3',
       localRevision: 5,
       remoteRevision: 6,
@@ -111,6 +113,7 @@ describe('设备间覆盖记录', () => {
     for (let index = 0; index < 55; index += 1) {
       await appendSyncOverride({
         at: `2026-01-01T00:00:${String(index).padStart(2, '0')}.000Z`,
+        direction: 'pull',
         remoteDeviceId: 'b4e1d2c3',
         localRevision: index,
         remoteRevision: index + 1,

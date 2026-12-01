@@ -197,6 +197,19 @@ describe('软删除过滤', () => {
     expect(mergedProfit(state)).toBe(200)
   })
 
+  it('账户写了墓碑但其下股票没写时，收益同样归零', () => {
+    const local = buildState()
+    // 手工构造这条退化形态：历史数据里可能只给父级写了墓碑，
+    // 靠「从账户出发遍历股票」的口径兜住，而不是指望子级也一定有墓碑
+    const partial = {
+      ...local,
+      accounts: local.accounts.map((account) => ({ ...account, deletedAt: T2 })),
+    }
+
+    expect(mergedProfit(partial)).toBe(0)
+    expect(partial.stocks.some((item) => !item.deletedAt)).toBe(true)
+  })
+
   it('账户被删除后其下股票与流水一并失效，收益归零', () => {
     const local = buildState()
     const deleted = deleteAccount(local, local.accounts[0].id, T2)

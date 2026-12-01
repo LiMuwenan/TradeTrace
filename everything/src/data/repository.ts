@@ -13,6 +13,8 @@ import type { TradeState } from './types'
 /** 设备间覆盖记录。整库替换之后不再有「实体冲突」，只记「谁覆盖了谁」 */
 const OVERRIDE_KEY = 'tradetrace/sync-overrides/v1'
 const OVERRIDE_LIMIT = 50
+/** 实体级合并时期的冲突日志。对应功能已删除，这个键只在升级后清一次 */
+const LEGACY_CONFLICT_KEY = 'tradetrace/conflicts/v1' 
 
 function nowIso(): string {
   return new Date().toISOString()
@@ -44,6 +46,9 @@ export interface LoadStateResult {
  * 让用户至少还能看到数据，但这一轮的任何改动都不会落盘。
  */
 export async function loadState(db: Db | null): Promise<LoadStateResult> {
+  // 实体级合并时期的残留，读都不读了，顺手清掉（键不存在时是空操作）
+  await dropLegacyConflictLog()
+
   const config = await loadSyncConfig()
   const deviceId = config.deviceId || createDeviceId()
   const now = nowIso()
@@ -99,14 +104,20 @@ export async function loadState(db: Db | null): Promise<LoadStateResult> {
   return { state, persisted: true }
 }
 
-/** 一次「用云端库覆盖本机库」的记录 */
+/** 一次整库覆盖的记录 */
 export interface SyncOverrideEntry {
   at: string
+  /**
+   * 谁是覆盖方：
+   * - `pull` 用云端库覆盖本机；
+   * - `push` 用本机库覆盖云端。
+   */
+  direction: 'pull' | 'push'
   remoteDeviceId: string
-  /** 覆盖前本机的 revision */
+  /** 本机当时的 revision */
   localRevision: number
-  /** 覆盖所用云端库的 revision */
-  remoteRevision: number
+  /** 云端当时的 revision；`push` 不读云端版本，故为 `null` */
+  remoteRevision: number | null
 }
 
 function isOverrideEntry(value: unknown): value is SyncOverrideEntry {
@@ -114,8 +125,9 @@ function isOverrideEntry(value: unknown): value is SyncOverrideEntry {
   return (
     typeof value.at === 'string' &&
     typeof value.remoteDeviceId === 'string' &&
+    (value.direction === 'pull' || value.direction === 'push') &&
     typeof value.localRevision === 'number' &&
-    typeof value.remoteRevision === 'number'
+    (value.remoteRevision === null || typeof value.remoteRevision === 'number')
   )
 }
 
@@ -140,5 +152,19 @@ export async function appendSyncOverride(entry: SyncOverrideEntry): Promise<void
     await AsyncStorage.setItem(OVERRIDE_KEY, JSON.stringify(next))
   } catch (error) {
     console.warn('[TradeTrace] 保存覆盖记录失败', error)
+  }
+}
+
+/**
+ * 清掉实体级合并时期的冲突日志。
+ *
+ * 对应功能已在票 05 删除，留着只是一份没人读的残留；不清会让它永久占着
+ * 那 50 条的位置。只删这一个键，不碰任何业务数据。
+ */
+export async function dropLegacyConflictLog(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(LEGACY_CONFLICT_KEY)
+  } catch (error) {
+    console.warn('[TradeTrace] 清理旧冲突日志失败', error)
   }
 }

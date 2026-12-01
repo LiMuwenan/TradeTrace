@@ -48,7 +48,7 @@ everything/
 │   │   ├── types.ts         # Account/Stock/TransactionTrade/TTrade/TradeState
 │   │   ├── stats.ts         # 收益统计口径（唯一权威实现）
 │   │   ├── state.ts         # 增删改与级联删除（纯函数）
-│   │   ├── legacy-storage.ts# 旧 JSON 的只读入口 + 迁移后改名留档（已不是日常读写路径）
+│   │   ├── legacy-storage.ts # 旧 JSON 的只读入口 + 迁移后改名留档（已不是日常读写路径）
 │   │   ├── db/              # SQLite 存储层（唯一真相源）
 │   │   ├── trade-context.tsx# React Context + 持久化
 │   │   ├── sync-config.ts   # 坚果云配置（设备 ID、账号、应用密码）

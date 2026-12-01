@@ -10,7 +10,7 @@
 | 路由 | Expo Router（`src/app` 文件式路由） |
 | 语言 | TypeScript（strict） |
 | 状态 | React Context + 纯函数状态变换 |
-| 本地存储 | AsyncStorage（Android 原生存储） |
+| 本地存储 | SQLite（`expo-sqlite`） |
 | 测试 | Vitest（领域统计逻辑，纯 TS 无原生依赖） |
 
 ## 启动
@@ -36,8 +36,8 @@ npm run test       # vitest run
 - 股票交易流水：买入、卖出、股息；编辑、删除；预期价格区间按比例自动换算
 - 做T关联：卖出记录关联买入份额，按份额比例分摊手续费计算收益
 - 收益统计：按账户 / 按个股 / 合并账户 / 按做T 四个维度
-- 坚果云 WebDAV 同步：上传本机数据到云端、按「远程设备 ID」**合并**下载（不覆盖本机新增记录）
-- 数据模型 v2：UUID 主键、软删除墓碑、实体级合并同步；旧版 v1 数据首次启动自动迁移
+- 坚果云 WebDAV 同步：把整个数据库上传到云端；下载时比对版本，由你决定是否用云端覆盖本机
+- 数据模型 v2：UUID 主键、软删除墓碑；旧版 v1 数据首次启动自动迁移进 SQLite
 
 统计口径与旧版 Flutter 应用保持一致，见 `src/data/stats.ts`。
 
@@ -47,13 +47,14 @@ npm run test       # vitest run
 |---|---|---|
 | 主键 | 数字自增 `id` | UUID v4（`src/data/ids.ts`），旧 ID 存入 `legacyId` 用于保持同日排序 |
 | 删除 | 数组物理移除 | 写 `deletedAt` 墓碑，读取与统计统一过滤 |
-| 同步 | 整包覆盖本机 | 按实体 ID 取并集，`updatedAt` 新者胜，同时间戳删除优先 |
+| 同步 | 整包覆盖本机 | 整库替换，比对 `revision` 后由用户裁决 |
 | 审计 | 无 | `createdAt` / `updatedAt` / `revision` / `deviceId` |
 | 去重 | 无 | `dedupeKey`（代码+日期+类型+数量+价格+手续费） |
 | OCR 溯源 | 无 | `source`（manual/ocr/import）+ `sourceRef` |
 
+- 数据存在 SQLite（`tradetrace.db`），每次变更只写变化的行。
+- 旧版 JSON（`tradetrace/state/v2`，回退 `v1`）只在首次启动时读取一次，导入成功后改名为 `*.migrated` 保留、永不删除。
 - 云端同步的覆盖记录最多 50 条，存于 `tradetrace/sync-overrides/v1`。
-- 存储键：读取 `tradetrace/state/v2`，不存在时回退读取 `tradetrace/state/v1` 并迁移。
 - 迁移与兼容入口：`src/data/migrate.ts`。
 
 ## 目录
@@ -78,42 +79,44 @@ src/
     state.ts                # 纯函数状态变换（增删改 + 软删除级联）
     stats.ts                # 汇总与收益统计（统一过滤墓碑）
     legacy-storage.ts       # 旧 JSON 的只读入口（迁移完成后即不再使用）
-    repository.ts           # 加载→迁移→写回、保存、冲突日志
+    db/                     # SQLite 存储层：建表、行映射、差异写入、库文件读写
+    repository.ts           # 加载→必要时迁移、覆盖记录
     sync-config.ts          # 坚果云同步配置（设备 ID / 账号 / 应用密码）
-    webdav.ts               # WebDAV PUT / GET / MKCOL 客户端
-    sync.ts                 # 同步文件序列化、上传与合并下载
+    webdav.ts               # WebDAV 目录创建与鉴权头
+    remote-file.ts          # 库文件的上传 / 下载 / 读远端版本
+    sync-file.ts            # 同步的纯逻辑：版本比较与提示文案
+    sync.ts                 # 同步编排：上传 / 准备下载 / 应用覆盖
     trade-context.tsx       # Provider + actions
     ids.test.ts             # ID 生成测试
     types.test.ts           # 领域模型与费用口径测试
     migrate.test.ts         # v1 → v2 迁移测试
     state.test.ts           # 软删除与幂等测试
-    merge.test.ts           # 合并规则测试
     stats.test.ts           # 领域逻辑测试
-    sync.test.ts            # 同步配置 / WebDAV 编码 / 同步文件测试
+    sync.test.ts            # 同步配置 / 版本比较 / 覆盖记录测试
   theme/tokens.ts           # 颜色、间距、字号
   utils/format.ts           # 数字 / 日期格式化
 ```
 
 ## 与 lianghua 后端的对接状态
 
-**尚未开始对接**，当前数据只存在本机 `AsyncStorage`。对接时：
+**尚未开始对接**，当前数据只存在本机 SQLite。对接时：
 
-1. 新增 `src/data/api.ts`，在 `src/data/storage.ts` 同层替换加载/保存实现。
+1. 新增 `src/data/api.ts`，替换 `repository.loadState` 与 `db/store.commitTradeState` 的实现。
 2. 领域模型（`types.ts`）直接作为 API DTO 的基础，页面与统计逻辑不需要改动。
 3. lianghua 后端改动在独立分支进行，本仓库暂不触碰 `lianghua/`。
 
 ## 坚果云同步
 
-在与 lianghua 后端对接之前，用坚果云 WebDAV 替代云同步（逻辑沿用旧 Flutter 版本，文件改为 JSON）：
+在与 lianghua 后端对接之前，用坚果云 WebDAV 替代云同步：
 
-- 云端路径：`TradeTrace/{上传方设备ID}/tradetrace.json`
-- 上传：把当前全部账户、股票、交易、做T关联写入云端（v2 载荷，含设备 ID、revision、每个实体的 `updatedAt`）；写入后会回读校验，避免误报成功
-- 下载：读取「远程设备 ID」对应目录的文件，校验格式后与本机数据**按实体合并**（新增并入、较新修改生效、删除不复活），并记录冲突条目；坚果云对目录/文件不存在返回 409 时按「远程设备尚未上传」处理
-- 兼容：云端若为 v1 格式（旧版 App 上传的整包数据），会自动迁移后再合并
-- 配置（含应用密码）仅保存在本机 AsyncStorage，不随同步文件上传
+- 云端路径：`TradeTrace/{上传方设备ID}/tradetrace.sqlite`
+- 上传：先等本地写入队列排空，再把整个库文件 PUT 上去；上传后回读比对字节长度与 SHA-256，避免「服务端返回成功但文件没落地」
+- 下载：先把云端库拉到临时文件并读出它的 `revision`，与本机比较后弹窗——**覆盖不可撤销，必须由你确认**；表结构版本不一致时拒绝覆盖
+- 不做自动合并：两台设备都改过数据时，只能选一端覆盖另一端
+- 配置（含应用密码）仅保存在本机 AsyncStorage，不随库文件上传
 
 ## 说明
 
 - 应用已移除旧版 Flutter 工程中的「密码管理」；坚果云同步保留并改写为 RN 实现。
 - 既有 Flutter 数据（`stock_trading.db`）不迁移，新系统从零开始。
-- 本机旧版本（数据模型 v1）AsyncStorage 数据会在首次启动时自动迁移到 v2，无需手动处理。
+- 旧版本（v1 / v2）的 AsyncStorage 数据会在首次启动时自动导入 SQLite，无需手动处理。

@@ -66,7 +66,7 @@ export interface TTrade extends EntityMeta {
   shares: number
 }
 
-/** 数据快照元信息：同步合并时用于冲突判断与增量演进 */
+/** 数据快照元信息：整库替换时用于版本比较，`revision` 每次变更 +1 */
 export interface TradeState {
   schemaVersion: 2
   /** 本机设备 ID，合并后沿用本机 */

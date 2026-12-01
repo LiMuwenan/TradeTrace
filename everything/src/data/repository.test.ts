@@ -207,4 +207,17 @@ describe('loadState：以库为真相源', () => {
     expect(store.has(`${STATE_KEY}.migrated`)).toBe(false)
     db.close()
   })
+
+  it('启动时清掉实体级合并时期的冲突日志残留', async () => {
+    store.set(
+      'tradetrace/conflicts/v1',
+      JSON.stringify([{ entity: 'account', id: 'a1', localUpdatedAt: 'x', remoteUpdatedAt: 'y', winner: 'remote', at: 'z' }]),
+    )
+    const db = await freshDb()
+
+    await loadState(db)
+
+    expect(store.has('tradetrace/conflicts/v1')).toBe(false)
+    db.close()
+  })
 })

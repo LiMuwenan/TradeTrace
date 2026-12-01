@@ -46,10 +46,28 @@ export interface PullResult extends PushResult {
   state?: TradeState
 }
 
-export async function pushToCloud(config: SyncConfig): Promise<PushResult> {
+/**
+ * 把本机库推上云端。
+ *
+ * 成功后记一条 `push` 覆盖记录：上传意味着云端那份被本机替换掉了，
+ * 这在「整库替换」的语义下同样是不可逆动作，值得留痕。
+ */
+export async function pushToCloud(config: SyncConfig, localRevision: number): Promise<PushResult> {
   if (!isSyncConfigured(config)) return { ok: false, message: '请先填写坚果云账号与应用密码' }
   if (!config.deviceId) return { ok: false, message: '本设备 ID 缺失，请重新保存配置' }
-  return uploadDatabaseFile(config, config.deviceId)
+
+  const result = await uploadDatabaseFile(config, config.deviceId)
+  if (result.ok) {
+    await appendSyncOverride({
+      at: new Date().toISOString(),
+      direction: 'push',
+      remoteDeviceId: config.remoteDeviceId || config.deviceId,
+      localRevision,
+      // 上传不读云端原来那份，因此不知道它当时的 revision
+      remoteRevision: null,
+    })
+  }
+  return result
 }
 
 /**
@@ -105,6 +123,7 @@ export async function applyPull(config: SyncConfig, pending: PendingPull): Promi
     const result = await adoptDatabaseFile(pending.path)
     await appendSyncOverride({
       at: new Date().toISOString(),
+      direction: 'pull',
       remoteDeviceId: config.remoteDeviceId,
       localRevision: pending.localRevision,
       remoteRevision: pending.remoteRevision,

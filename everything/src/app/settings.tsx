@@ -104,7 +104,7 @@ export default function SettingsScreen() {
     const saved = await persist()
     if (!saved) return
     setBusy('upload')
-    const result = await pushToCloud(saved)
+    const result = await pushToCloud(saved, state.revision)
     if (result.ok) {
       const next = { ...saved, lastSyncAt: nowIso() }
       await saveSyncConfig(next)

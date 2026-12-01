@@ -19,7 +19,7 @@ const MIGRATED_SUFFIX = '.migrated'
  * 损坏时必须由上层禁止写库，否则空状态会覆盖掉仍可人工恢复的原始数据。
  * `key` 记录数据来自哪个键，迁移成功后据此改名。
  */
-export type RawStateResult =
+type RawStateResult =
   | { status: 'ok'; data: unknown; key: string }
   | { status: 'empty' }
   | { status: 'corrupt'; error: unknown }
