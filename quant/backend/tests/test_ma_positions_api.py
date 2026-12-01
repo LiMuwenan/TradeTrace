@@ -88,6 +88,30 @@ def test_without_code_only_watchlist_stocks_are_read(local_settings):
     assert [item["code"] for item in data["items"]] == [CODE]
 
 
+def test_empty_watchlist_returns_200_with_no_items(local_settings):
+    """页面要据此显示「去添加自选」：空自选不是错误，不能掉进「当日无行情」那条错误分支。"""
+    seed(local_settings)
+
+    response = make_client(local_settings).get("/api/v1/ma-positions")
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["items"] == []
+    assert data["touched"] == []
+    assert data["tradeDate"] == "2026-03-30"
+
+
+def test_watchlist_with_only_index_entries_yields_no_items(local_settings):
+    """指数不进这张表：自选里只有指数时同样是 200 + 空列表，不是错误也不是 404。"""
+    seed(local_settings, [CODE, "sh.000001"])
+    watch(local_settings, "sh.000001", kind="index")
+
+    response = make_client(local_settings).get("/api/v1/ma-positions")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["items"] == []
+
+
 def test_same_trade_date_gives_identical_result(local_settings):
     seed(local_settings)
     client = make_client(local_settings)
