@@ -22,6 +22,8 @@ const error = ref('')
 const report = computed(() => data.value?.report || null)
 const summary = computed(() => report.value?.watchlistSummary || null)
 const maPositions = computed(() => report.value?.maPositions?.items || [])
+// 快照不可用时不能显示「今日无到线」：那是「算过了，一条都没有」，与「算不出来」是两件事
+const maUnavailable = computed(() => Boolean(report.value?.maPositions?.unavailable))
 
 // 四态方向词与推送正文同源（notify.TOUCH_LABELS），不写笼统的「触及」
 const MA_TOUCH_LABELS = {
@@ -146,7 +148,7 @@ onMounted(load)
 
       <Card>
         <CardHeader>
-          <CardTitle>均线到线（{{ maPositions.length }}）</CardTitle>
+          <CardTitle>均线到线（{{ maUnavailable ? '数据不可用' : maPositions.length + ' 条' }}）</CardTitle>
         </CardHeader>
         <CardContent>
           <ul v-if="maPositions.length" class="divide-y">
@@ -156,6 +158,9 @@ onMounted(load)
               <span class="font-mono">{{ maTouchText(item) }}</span>
             </li>
           </ul>
+          <p v-else-if="maUnavailable" class="text-sm text-muted-foreground">
+            均线数据不可用（当日行情未就绪），本次日报未能计算到线。
+          </p>
           <p v-else class="text-sm text-muted-foreground">今日无到线。</p>
         </CardContent>
       </Card>

@@ -172,3 +172,35 @@ def test_detail_page_reads_the_same_ma_positions_as_the_push(local_settings):
 
     assert detail["report"]["maPositions"] == content["maPositions"]
     assert "MA5、MA20、MA60 下穿" in notify.report_text(detail["report"])
+
+
+def test_report_marks_ma_block_unavailable_when_snapshot_fails(local_settings):
+    """快照不可用 ≠ 今日无到线。
+
+    两者都必须让日报照常生成与投递（不能因为这一段让整份日报失败），但正文必须能区分：
+    「今日无到线」是陈述事实，「数据不可用」是承认算不出来；把后者写成前者等于对用户撒谎。
+    """
+    ma_position.clear_cache()
+
+    content = report.build_content(local_settings, "2026-06-15")
+
+    block = content["maPositions"]
+    assert block["items"] == []
+    assert block.get("unavailable") is True
+    text = notify.report_text(content)
+    assert "均线数据不可用" in text
+    assert "今日无到线" not in text
+
+
+def test_report_does_not_mark_block_unavailable_on_a_normal_day(local_settings):
+    """正常有一份快照（哪怕一条都没到线）时不能打上 unavailable，否则「无到线」永远不可达。"""
+    ma_position.clear_cache()
+    rows = quiet_rows(QUIET)
+    write_market(local_settings, rows)
+    add_watchlist(local_settings, [QUIET])
+
+    content = report.build_content(local_settings, last_date(rows))
+
+    assert content["maPositions"]["items"] == []
+    assert not content["maPositions"].get("unavailable")
+    assert "今日无到线" in notify.report_text(content)

@@ -243,7 +243,6 @@ def report_text(report: dict) -> str:
     triggers = report.get("triggers") or []
     near = report.get("nearMisses") or []
     summary = report.get("watchlistSummary") or {}
-    ma_items = (report.get("maPositions") or {}).get("items") or []
 
     lines = [
         report_subject(report),
@@ -255,8 +254,7 @@ def report_text(report: dict) -> str:
     lines.extend(_report_items(triggers))
     lines.extend(["", f"接近阈值（{len(near)} 条）"])
     lines.extend(_report_items(near))
-    lines.extend(["", f"均线到线（{len(ma_items)} 条）"])
-    lines.extend(_ma_lines(ma_items))
+    lines.extend(["", *_ma_section(report.get("maPositions") or {})])
     lines.extend(
         [
             "",
@@ -288,6 +286,18 @@ def _report_items(items: list[dict]) -> list[str]:
     if len(items) > REPORT_MAX_ITEMS:
         lines.append(f"- 另有 {len(items) - REPORT_MAX_ITEMS} 条，见 Web 日报")
     return lines
+
+
+def _ma_section(block: dict) -> list[str]:
+    """「均线到线」段落：标题 + 正文。
+
+    数据不可用与「今日无到线」必须分开说：前者是算不出来，后者是算过了一条都没有。
+    把前者写成后者等于对用户撒谎——用户据此判断的是「手上这几只今天真的没碰到线」。
+    """
+    if block.get("unavailable"):
+        return ["均线到线（数据不可用）", "- 均线数据不可用，本次日报未能计算到线"]
+    items = block.get("items") or []
+    return [f"均线到线（{len(items)} 条）", *_ma_lines(items)]
 
 
 def _ma_lines(items: list[dict]) -> list[str]:

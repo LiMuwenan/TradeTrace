@@ -241,13 +241,14 @@ def _ma_positions(settings: Settings, trade_date: str, names: dict[str, str]) ->
     判据是纯事件，**不设阈值、不读任何配置项**（ADR 0014）：到线天然稀疏，不靠人为压噪。
     同一只票碰了两条均线时收在同一个条目的 `touches` 里，由文本函数并成一行。
     快照服务不可用时（当日无行情、行情文件不可读）留空并记日志——日报的其余段落照常生成，
-    不能因为这一段让整份日报投递失败。
+    不能因为这一段让整份日报投递失败。此时带上 `unavailable`：正文与页面据此说「数据不可用」，
+    不能退化成「今日无到线」——「算不出来」与「算过了一条都没有」是两件事。
     """
     try:
         data = ma_position.snapshot(settings, trade_date, names=names)
     except ma_position.MaPositionError as exc:
         logger.warning("均线到线区块不可用：%s（%s）", trade_date, exc)
-        return {"tradeDate": trade_date, "items": []}
+        return {"tradeDate": trade_date, "items": [], "unavailable": True}
 
     items: list[dict] = []
     for item in data["items"]:

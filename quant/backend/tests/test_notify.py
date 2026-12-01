@@ -543,3 +543,25 @@ def test_ma_touch_wording_states_facts_only(touch_type):
 
     for banned in ("支撑", "压力", "买点", "有效突破"):
         assert banned not in text
+
+
+def test_report_text_says_ma_data_unavailable_instead_of_no_touch():
+    """数据不可用时不能写「今日无到线」：那是「算过了，一条都没有」的说法。"""
+    report = ma_report([])
+    report["maPositions"] = {"tradeDate": "2026-06-11", "items": [], "unavailable": True}
+
+    text = notify.report_text(report)
+
+    assert "均线数据不可用" in text
+    assert "今日无到线" not in text
+
+
+def test_report_text_says_ma_data_unavailable_instead_of_no_touch():
+    """数据不可用时不能写「今日无到线」：那是「算过了，一条都没有」的说法。"""
+    report = ma_report([])
+    report["maPositions"] = {"tradeDate": "2026-06-11", "items": [], "unavailable": True}
+
+    text = notify.report_text(report)
+
+    assert "均线数据不可用" in text
+    assert "今日无到线" not in text
