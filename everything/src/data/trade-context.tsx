@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
-import { commitTradeState, openStore } from './db/store'
+import { commitTradeState, openStore, seedPersistedState } from './db/store'
 import type { Db } from './db/types'
 import { loadState } from './repository'
 import * as mutations from './state'
@@ -61,8 +61,10 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       }
       const loaded = await loadState(db)
       if (!alive) return
-      stateRef.current = loaded
-      setState(loaded)
+      // 只有确认库里已有这份数据时才建立增量写的基线，否则第一次写入要整份重写
+      if (loaded.persisted) seedPersistedState(loaded.state)
+      stateRef.current = loaded.state
+      setState(loaded.state)
       setReady(true)
     })()
     return () => {

@@ -86,7 +86,7 @@ describe('loadState：以库为真相源', () => {
   it('首次启动建库建表，写入带设备 ID 的空快照', async () => {
     const db = await freshDb()
 
-    const state = await loadState(db)
+    const { state } = await loadState(db)
 
     expect(state.schemaVersion).toBe(2)
     expect(state.deviceId.length).toBeGreaterThan(0)
@@ -99,7 +99,7 @@ describe('loadState：以库为真相源', () => {
     store.set(STATE_KEY, JSON.stringify(v2Payload()))
     const db = await freshDb()
 
-    const state = await loadState(db)
+    const { state } = await loadState(db)
 
     expect(state.transactions).toHaveLength(1)
     expect(state.accounts[0]?.name).toBe('华泰')
@@ -116,7 +116,7 @@ describe('loadState：以库为真相源', () => {
     store.set(LEGACY_KEY, JSON.stringify(v1Payload()))
     const db = await freshDb()
 
-    const state = await loadState(db)
+    const { state } = await loadState(db)
 
     expect(state.schemaVersion).toBe(2)
     expect(state.transactions).toHaveLength(1)
@@ -132,7 +132,7 @@ describe('loadState：以库为真相源', () => {
     store.set(STATE_KEY, '{ 这不是 JSON')
     const db = await freshDb()
 
-    const state = await loadState(db)
+    const { state } = await loadState(db)
 
     expect(state.accounts).toEqual([])
     expect(await countRows(db, 'meta')).toBe(0)
@@ -145,7 +145,7 @@ describe('loadState：以库为真相源', () => {
     store.set(STATE_KEY, JSON.stringify({ schemaVersion: 9, accounts: [] }))
     const db = await freshDb()
 
-    const state = await loadState(db)
+    const { state } = await loadState(db)
 
     expect(state.accounts).toEqual([])
     expect(await countRows(db, 'meta')).toBe(0)
@@ -166,7 +166,7 @@ describe('loadState：以库为真相源', () => {
     await db.execAsync('PRAGMA foreign_keys = ON')
     store.set(STATE_KEY, JSON.stringify(v2Payload()))
 
-    const again = await loadState(db)
+    const { state: again } = await loadState(db)
 
     expect(again.transactions).toEqual([])
     expect(again.accounts).toEqual([])
@@ -178,7 +178,7 @@ describe('loadState：以库为真相源', () => {
     const db = await freshDb()
     store.set(CONFIG_KEY, JSON.stringify({ deviceId: 'machine-new' }))
 
-    const state = await loadState(db)
+    const { state } = await loadState(db)
 
     expect(state.deviceId).toBe('machine-new')
     expect((await readStoredMeta(db))?.deviceId).toBe('machine-new')
@@ -188,7 +188,7 @@ describe('loadState：以库为真相源', () => {
   it('数据库不可用时退回只读旧数据，且不写库不改名', async () => {
     store.set(STATE_KEY, JSON.stringify(v2Payload()))
 
-    const state = await loadState(null)
+    const { state } = await loadState(null)
 
     expect(state.transactions).toHaveLength(1)
     expect(store.has(STATE_KEY)).toBe(true)
@@ -201,7 +201,7 @@ describe('loadState：以库为真相源', () => {
     await loadState(db)
     store.delete(`${STATE_KEY}.migrated`)
 
-    const second = await loadState(db)
+    const { state: second } = await loadState(db)
 
     expect(second.transactions).toHaveLength(1)
     expect(store.has(`${STATE_KEY}.migrated`)).toBe(false)

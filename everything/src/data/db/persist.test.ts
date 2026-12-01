@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
+import type { Db } from './types'
 import type { TradeState } from '../types'
 import { sampleState } from './fixtures'
-import { countOrphans, importFullState, importIfEmpty, writeTradeState } from './persist'
+import { addTransaction } from '../state'
+import { diffState, isNoopChange } from './diff'
+import { readStoredMeta } from './load'
+import { applyChangeSet, countOrphans, importFullState, importIfEmpty, writeTradeState } from './persist'
 import { countRows, freshDb } from './test-helpers'
 
 async function readMeta(
@@ -241,6 +245,32 @@ describe('孤儿行与写入外键策略', () => {
     db.close()
   })
 
+  it('变更集写入时同样不受孤儿行影响（回归）', async () => {
+    const base = sampleState()
+    const state: TradeState = {
+      ...base,
+      stocks: [...base.stocks, orphanStock],
+    }
+    const db = await freshDb()
+    await importFullState(db, state)
+
+    // 给孤儿股票改名 → 它进了 updates，落库时会碰外键
+    const next: TradeState = {
+      ...state,
+      revision: state.revision + 1,
+      stocks: state.stocks.map((stock) =>
+        stock.id === orphanStock.id ? { ...stock, name: '孤儿改名' } : stock,
+      ),
+    }
+    await expect(applyChangeSet(db, diffState(state, next))).resolves.toBeUndefined()
+
+    const rows = await db.getAllAsync<{ name: string }>('SELECT name FROM stocks WHERE id = ?', [
+      orphanStock.id,
+    ])
+    expect(rows[0]?.name).toBe('孤儿改名')
+    db.close()
+  })
+
   it('写入结束后外键恢复强制：再插孤儿行会被拒绝', async () => {
     const db = await freshDb()
     await importFullState(db, sampleState())
@@ -252,6 +282,135 @@ describe('孤儿行与写入外键策略', () => {
         ['tt-x', 'tx-missing', 'tx-3', 1, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'],
       ),
     ).rejects.toThrow(/FOREIGN KEY/i)
+    db.close()
+  })
+})
+
+describe('applyChangeSet：只写变化的行', () => {
+  const NOW = '2026-12-01T00:00:00.000Z'
+
+  /** 包一层统计语句条数，用来证明写入量不随数据总量增长 */
+  function counting(db: NodeDbLike) {
+    let statements = 0
+    const wrapped: Db = {
+      execAsync: (sql) => db.execAsync(sql),
+      runAsync: (sql, params) => {
+        statements += 1
+        return db.runAsync(sql, params)
+      },
+      getAllAsync: (sql, params) => db.getAllAsync(sql, params),
+      withTransactionAsync: (work) => db.withTransactionAsync(work),
+    }
+    return { db: wrapped, statements: () => statements }
+  }
+
+  type NodeDbLike = Awaited<ReturnType<typeof freshDb>>
+
+  function bigState(rows: number): TradeState {
+    const base = sampleState()
+    const at = '2026-11-01T00:00:00.000Z'
+    const bulk = Array.from({ length: rows }, (_, index) => ({
+      id: `tx-bulk-${index}`,
+      stockId: 'stk-1',
+      date: '2026-11-01',
+      price: 10,
+      shares: 100,
+      commission: 0,
+      type: '买入' as const,
+      source: 'manual' as const,
+      dedupeKey: `bulk-${index}`,
+      createdAt: at,
+      updatedAt: at,
+    }))
+    return { ...base, transactions: [...base.transactions, ...bulk] }
+  }
+
+  it('变更集落库后与内存 state 一致', async () => {
+    const state = sampleState()
+    const db = await freshDb()
+    await importFullState(db, state)
+
+    const next = addTransaction(
+      state,
+      { stockId: 'stk-1', date: '2026-12-01', price: 12, shares: 300, commission: 2, type: '买入' },
+      NOW,
+    )
+    await applyChangeSet(db, diffState(state, next))
+
+    expect(await countRows(db, 'transactions')).toBe(next.transactions.length)
+    expect(await readStoredMeta(db)).toEqual({
+      deviceId: next.deviceId,
+      revision: next.revision,
+      updatedAt: next.updatedAt,
+    })
+    db.close()
+  })
+
+  it('空变更集不发任何写语句', async () => {
+    const state = sampleState()
+    const db = await freshDb()
+    await importFullState(db, state)
+
+    const change = diffState(state, state)
+    expect(isNoopChange(change)).toBe(true)
+
+    const { db: wrapped, statements } = counting(db)
+    await applyChangeSet(wrapped, change)
+    expect(statements()).toBe(0)
+    db.close()
+  })
+
+  it('2000 条流水时新增一笔只发 2 条语句（1 条写入 + 1 条 meta）', async () => {
+    const state = bigState(2000)
+    const db = await freshDb()
+    await importFullState(db, state)
+
+    const next = addTransaction(
+      state,
+      { stockId: 'stk-1', date: '2026-12-01', price: 12, shares: 300, commission: 2, type: '买入' },
+      NOW,
+    )
+    const { db: wrapped, statements } = counting(db)
+    await applyChangeSet(wrapped, diffState(state, next))
+
+    // 关键断言：语句条数与库里的 2000 行无关
+    expect(statements()).toBe(2)
+    expect(await countRows(db, 'transactions')).toBe(next.transactions.length)
+    db.close()
+  })
+
+  it('墓碑只更新那一行，不改动相邻行', async () => {
+    const state = sampleState()
+    const db = await freshDb()
+    await importFullState(db, state)
+
+    const next: TradeState = {
+      ...state,
+      revision: state.revision + 1,
+      updatedAt: NOW,
+      transactions: state.transactions.map((trade) =>
+        trade.id === 'tx-2' ? { ...trade, deletedAt: NOW } : trade,
+      ),
+    }
+    await applyChangeSet(db, diffState(state, next))
+
+    const rows = await db.getAllAsync<{ id: string; deleted_at: string | null }>(
+      'SELECT id, deleted_at FROM transactions ORDER BY id',
+    )
+    expect(rows.find((row) => row.id === 'tx-2')?.deleted_at).toBe(NOW)
+    expect(rows.find((row) => row.id === 'tx-1')?.deleted_at).toBeNull()
+    db.close()
+  })
+
+  it('变更集里的 delete 会真的把行删掉', async () => {
+    const state = sampleState()
+    const db = await freshDb()
+    await importFullState(db, state)
+
+    const next: TradeState = { ...state, revision: state.revision + 1, tTrades: [] }
+    await applyChangeSet(db, diffState(state, next))
+
+    expect(await countRows(db, 't_trades')).toBe(0)
     db.close()
   })
 })

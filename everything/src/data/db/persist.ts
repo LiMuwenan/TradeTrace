@@ -1,4 +1,5 @@
 import type { Db, SqlParam } from './types'
+import type { CollectionChange, TradeChangeSet } from './diff'
 import type { TradeState } from '../types'
 import {
   ACCOUNT_COLUMNS,
@@ -37,6 +38,65 @@ ON CONFLICT(id) DO UPDATE SET
   device_id  = excluded.device_id,
   revision   = excluded.revision,
   updated_at = excluded.updated_at`
+
+/**
+ * 把变更集写进库：单事务，任一语句失败则整批回滚。
+ *
+ * 顺序是刻意的：
+ * - 删除按 **子表 → 父表**（先清 `t_trades` 再清流水、股票、账户），否则外键会拦；
+ * - 写入按 **父表 → 子表**（先账户再股票、流水、做T），新行的外键才找得到目标。
+ */
+export async function applyChangeSet(db: Db, change: TradeChangeSet): Promise<void> {
+  // 关外键的原因与全量写入相同：库里可能残留历史孤儿行，被更新时外键会拒绝整批写入
+  await withForeignKeysDisabled(db, () =>
+    db.withTransactionAsync(async () => {
+      await deleteMany(db, 't_trades', change.tTrades.deletes)
+      await deleteMany(db, 'transactions', change.transactions.deletes)
+      await deleteMany(db, 'stocks', change.stocks.deletes)
+      await deleteMany(db, 'accounts', change.accounts.deletes)
+
+      await upsertAll(db, UPSERT_ACCOUNT, accountParams, change.accounts)
+      await upsertAll(db, UPSERT_STOCK, stockParams, change.stocks)
+      await upsertAll(db, UPSERT_TRANSACTION, transactionParams, change.transactions)
+      await upsertAll(db, UPSERT_TTRADE, tTradeParams, change.tTrades)
+
+      if (change.meta) {
+        await db.runAsync(UPSERT_META, [
+          change.meta.deviceId,
+          change.meta.revision,
+          change.meta.updatedAt,
+        ])
+      }
+    }),
+  )
+}
+
+async function deleteMany(db: Db, table: string, ids: string[]): Promise<void> {
+  for (const id of ids) {
+    await db.runAsync(`DELETE FROM ${table} WHERE id = ?`, [id])
+  }
+}
+
+/**
+ * 新增与修改都走同一条 upsert。
+ *
+ * 为什么修改不用裸 `UPDATE`：`UPDATE ... WHERE id = ?` 在行不存在时会静默成功（0 行受影响），
+ * 变更就此丢失且没有任何信号。upsert 遇到缺行会补上，等于自带自愈。
+ * `inserts` / `updates` 的区分因此只用于「变更集是否算得对」的验证，不影响落库语句。
+ */
+async function upsertAll<T>(
+  db: Db,
+  upsertSql: string,
+  toParams: (item: T) => SqlParam[],
+  change: CollectionChange<T>,
+): Promise<void> {
+  for (const item of change.inserts) {
+    await db.runAsync(upsertSql, toParams(item))
+  }
+  for (const item of change.updates) {
+    await db.runAsync(upsertSql, toParams(item))
+  }
+}
 
 /** 按外键依赖顺序写入；调用方负责开事务 */
 async function writeAll(db: Db, state: TradeState): Promise<void> {
