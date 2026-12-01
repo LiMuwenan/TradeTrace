@@ -723,7 +723,10 @@ def test_ma_touch_truncates_to_100_and_reports_total(local_settings, monkeypatch
 
 
 def test_ma_touch_and_snapshot_agree_on_ma_and_touch_type(local_settings):
-    """跨模块断言：「盘中方向」全仓库只有一份口径，分叉必须在这里变红。"""
+    """跨模块断言：「盘中方向」全仓库只有一份口径，分叉必须在这里变红。
+
+    三条均线都跑（MA5 / MA20 / MA60）：只跑短窗口会漏掉「多取一天算昨日均线」这条最容易分叉的路径。
+    """
     screening.clear_cache()
     ma_position.clear_cache()
     rows = ohlc_rows("sh.600001", FLAT + [(9.5, 10.5, 9.4, 10.5)])  # cross_up
@@ -736,7 +739,7 @@ def test_ma_touch_and_snapshot_agree_on_ma_and_touch_type(local_settings):
     write_market(local_settings, rows)
     codes = [f"sh.60000{index}" for index in range(1, 8)]
 
-    for window_size in (5, 20):
+    for window_size in (5, 20, 60):
         result = screening.run_preset(local_settings, "ma_touch", {"window": window_size})
         screened = {item["code"]: item for item in result["items"]}
         for code in codes:
