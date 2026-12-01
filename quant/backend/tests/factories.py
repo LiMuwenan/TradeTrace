@@ -58,6 +58,8 @@ def market_rows(
     volumes: list[float] | None = None,
     amounts: list[float] | None = None,
     opens: list[float] | None = None,
+    highs: list[float] | None = None,
+    lows: list[float] | None = None,
     pct_chgs: list[float] | None = None,
     turns: list[float] | None = None,
     back_factors: list[float] | None = None,
@@ -67,9 +69,13 @@ def market_rows(
     turn: float = 1.0,
     back_factor: float = 1.0,
     is_st: int = 0,
-    tradestatus: int = 1,
+    tradestatus: int | list[int] = 1,
 ) -> list[dict]:
-    """构造可直接写入 ParquetStore 的日 K 行，供筛选/横截面测试使用。"""
+    """构造可直接写入 ParquetStore 的日 K 行，供筛选/横截面测试使用。
+
+    `highs` / `lows` 缺省等于收盘（一根没有振幅的 K 线）；`tradestatus` 可给整列同一个值，
+    也可给逐行列表（停牌日仍带着价格，正如真实数据）。
+    """
     day = date.fromisoformat(start)
     rows: list[dict] = []
     for index, close in enumerate(prices):
@@ -80,15 +86,15 @@ def market_rows(
                 "date": day.isoformat(),
                 "code": code,
                 "open": close if opens is None else opens[index],
-                "high": close,
-                "low": close,
+                "high": close if highs is None else highs[index],
+                "low": close if lows is None else lows[index],
                 "close": close,
                 "preclose": close,
                 "volume": 1000.0 if volumes is None else volumes[index],
                 "amount": 100_000_000.0 if amounts is None else amounts[index],
                 "adjustflag": 3,
                 "turn": turn if turns is None else turns[index],
-                "tradestatus": tradestatus,
+                "tradestatus": tradestatus if isinstance(tradestatus, int) else tradestatus[index],
                 "pctChg": 0.0 if pct_chgs is None else pct_chgs[index],
                 "peTTM": 10.0 if pe_ttms is None else pe_ttms[index],
                 "pbMRQ": 1.0 if pb_mrqs is None else pb_mrqs[index],
