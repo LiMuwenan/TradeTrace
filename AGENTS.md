@@ -4,17 +4,17 @@
 
 | 项目 | 目录 | 技术栈 | 职责 |
 |---|---|---|---|
-| 量化数据平台 lianghua | `lianghua/` | Python 3.10+ / FastAPI / SQLite | 行情数据抓取、策略回测、元数据与任务调度 |
 | 交易记录 everything | `everything/` | Expo SDK 58 / React Native / TypeScript | 账户、股票、交易流水、做T、收益统计、坚果云同步 |
+| 量化数据平台 quant | `quant/` | Python 3.11+ / FastAPI / Vue 3 / DuckDB / SQLite | 行情数据、预警规则、股票筛选、均线位置、日报与通知 |
 
 ## 1. 边界原则
 
 - **两个项目各自独立构建、独立运行、独立部署**。任何一方都不得依赖另一方的源码、目录结构或构建产物。
 - **一切交互只通过显式接口进行**：HTTP REST API、WebSocket（以及后续明确约定的流式接口）。除此之外的耦合方式一律禁止：
   - 禁止跨项目 `import` / 引用对方源码或配置文件；
-  - 禁止直接读写对方的数据库（如 `lianghua/data/meta.db`）、行情文件、`outputs/` 目录或日志；
+  - 禁止直接读写对方的数据库、行情文件、`outputs/` 目录或日志；
   - 禁止在对方仓库内放置本方代码，或在 `everything/` 中内嵌 Python 脚本。
-- **数据所有权清晰**：行情、策略、回测结果归 `lianghua`；账户、交易、做T、收益记录归 `everything`。需要另一方的数据时，通过接口请求，不做本地镜像复制。
+- **数据所有权清晰**：行情、预警规则、筛选与回测结果归 `quant`；账户、交易、做T、收益记录归 `everything`。需要另一方的数据时，通过接口请求，不做本地镜像复制。
 - **当前阶段尚未对接**：`everything` 先保持本地存储（SQLite 经 `db/` 层读写，`repository.loadState` 与 `db/store.commitTradeState` 是唯一预留替换点），未完成协议约定前不得在页面里直接发起后端请求。
 
 ## 2. 先约定协议，再开发功能
@@ -44,8 +44,8 @@
 
 ## 4. 禁止事项
 
-- 不在 `everything/` 中复制 `lianghua` 的业务逻辑（行情计算、策略回测等），只消费接口结果。
-- 不在 `lianghua/` 中加入前端页面或 Node 依赖。
+- 不在 `everything/` 中复制 `quant` 的业务逻辑（行情计算、预警与筛选等），只消费接口结果。
+- 不在 `quant/` 中复制 `everything/` 的账户与交易领域逻辑。
 - 不使用共享 SQLite、共享文件目录、进程内调用等方式替代 API。
 - 不在未约定协议的情况下新增跨项目请求、字段或事件。
 
@@ -56,10 +56,10 @@
 
 ## 6. Git 执行准则（全仓库强制）
 
-本节对 `lianghua/`、`everything/` 与 `quant/` 同时生效。子目录 `AGENTS.md` 只能在此基础上补充项目特有约束（分支名、禁止提交的文件类型等），**不得放宽或违背本节**；两处规则冲突时以本节为准。
+本节对 `everything/` 与 `quant/` 同时生效。子目录 `AGENTS.md` 只能在此基础上补充项目特有约束（分支名、禁止提交的文件类型等），**不得放宽或违背本节**；两处规则冲突时以本节为准。
 
 - **禁止 reset／破坏性回退**：不得执行 `git reset`（含 `--hard`、`--soft`、`--mixed`）、`git checkout -- .`、`git restore .`、`git clean -fd` 等会丢失工作区或历史的操作。确需回退时先用文字说明原因与影响范围，取得用户明确授权后再执行。
-- **按 task 小步提交**：以规划文档中的 task 为单位（`lianghua/`、`everything/` 见各自 `docs/plans/`，`quant/` 见 `.scratch/quant-p0/` 下的 ticket），每完成并验证一个 task 就提交一次；不把多个 task 攒成一次提交，也不把一个 task 拆成无意义的碎提交。
+- **按 task 小步提交**：以规划文档中的 task 为单位（`everything/` 见 `docs/plans/`，`quant/` 见 `.scratch/quant-p0/` 下的 ticket），每完成并验证一个 task 就提交一次；不把多个 task 攒成一次提交，也不把一个 task 拆成无意义的碎提交。
 - **可以提交**：完成并验证一个 task 后，AI 可直接提交，不需要逐次征求同意；推送仍按下方「不擅自 push」执行。
 - **提交前先看清改动**：先执行 `git status` 与 `git diff`，再按文件逐个 `git add`，避免误提交行情数据、构建产物、截图或敏感信息。
 - **提交信息**：一句话说明该 task 做了什么，并与规划文档中的 task 描述对应。

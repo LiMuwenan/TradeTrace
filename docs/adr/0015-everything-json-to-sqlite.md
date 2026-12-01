@@ -2,7 +2,7 @@
 
 - 状态：已接受
 - 日期：2026-12-01
-- 影响范围：仅 `everything/`（Expo / React Native 交易记录端），不涉及 `lianghua/`
+- 影响范围：仅 `everything/`（Expo / React Native 交易记录端）
 
 ## 背景
 
