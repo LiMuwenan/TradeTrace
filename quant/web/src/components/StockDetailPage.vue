@@ -6,13 +6,15 @@ import * as echarts from 'echarts/core'
 import { BarChart, CandlestickChart, LineChart } from 'echarts/charts'
 import { DataZoomComponent, GridComponent, MarkLineComponent, TitleComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { fetchStockDetail } from '../api/client'
+import { fetchMaPositions, fetchStockDetail } from '../api/client'
 import { PANEL_DEFS, buildLayout, tooltipHtml, twoDecimals } from '../lib/indicators'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
 import Card from './ui/Card.vue'
 import CardContent from './ui/CardContent.vue'
+import CardHeader from './ui/CardHeader.vue'
+import CardTitle from './ui/CardTitle.vue'
 
 echarts.use([
   CandlestickChart,
@@ -57,6 +59,31 @@ const data = ref(null)
 const loading = ref(false)
 const error = ref('')
 const chartEl = ref(null)
+
+// 均线位置读数（01 号票）：与 /ma 页共用同一份快照接口，卡片里只是多带了 code
+const MA_TOUCH_LABELS = {
+  cross_up: '上穿',
+  cross_down: '下穿',
+  touch_up: '上探未过',
+  touch_down: '下探回升',
+  none: '未到线',
+}
+const ALIGN_LABELS = {
+  bull: '多头排列',
+  bear: '空头排列',
+  mixed: '纠缠',
+}
+// 方向色按 A 股口径：向上（上穿 / 上探）用 --up，向下用 --down
+const MA_TOUCH_CLASSES = {
+  cross_up: 'text-up',
+  touch_up: 'text-up',
+  cross_down: 'text-down',
+  touch_down: 'text-down',
+  none: 'text-muted-foreground',
+}
+const maSnapshot = ref(null)
+const maLoading = ref(false)
+const maError = ref('')
 
 let chart = null
 
@@ -227,6 +254,48 @@ async function load() {
   }
 }
 
+/** 均线位置读数单独取数：快照失败不该让 K 线也看不见，反之亦然。 */
+async function loadMaPositions() {
+  maLoading.value = true
+  maError.value = ''
+  try {
+    maSnapshot.value = await fetchMaPositions({ code: code.value })
+  } catch (err) {
+    maError.value = err.message
+    maSnapshot.value = null
+  } finally {
+    maLoading.value = false
+  }
+}
+
+const maItem = computed(() => maSnapshot.value?.items?.[0] ?? null)
+const alignLabel = computed(() => ALIGN_LABELS[maItem.value?.alignment] ?? '')
+
+function maValue(row) {
+  return row?.ma === null || row?.ma === undefined ? '—' : Number(row.ma).toFixed(2)
+}
+
+function deviationText(row) {
+  const value = row?.deviationPct
+  if (value === null || value === undefined) return '—'
+  return `${value > 0 ? '+' : ''}${Number(value).toFixed(2)}%`
+}
+
+function deviationClass(row) {
+  const value = row?.deviationPct
+  if (value === null || value === undefined || value === 0) return 'text-flat'
+  return value > 0 ? 'text-up' : 'text-down'
+}
+
+function touchText(row) {
+  if (row?.ma === null || row?.ma === undefined) return '—'
+  return MA_TOUCH_LABELS[row?.touchType] ?? '—'
+}
+
+function streakText(row) {
+  return row?.streakDays === null || row?.streakDays === undefined ? '—' : `${row.streakDays} 天`
+}
+
 function toggleMa(window) {
   const index = activeMa.value.indexOf(window)
   if (index >= 0) {
@@ -271,9 +340,11 @@ function onResize() {
 }
 
 watch([range, adjust, code], load)
+watch(code, loadMaPositions)
 
 onMounted(() => {
   load()
+  loadMaPositions()
   window.addEventListener('resize', onResize)
 })
 
@@ -371,6 +442,60 @@ onBeforeUnmount(() => {
 
         <p v-if="!loading && data && !data.items.length" class="py-16 text-center text-sm text-muted-foreground">
           该标的暂无行情数据。
+        </p>
+      </CardContent>
+    </Card>
+
+    <Card v-if="!isIndex" class="mt-4">
+      <CardHeader class="flex-row flex-wrap items-center justify-between space-y-0 pb-2">
+        <div class="flex items-center gap-2">
+          <CardTitle>均线位置</CardTitle>
+          <Badge v-if="alignLabel" variant="secondary">{{ alignLabel }}</Badge>
+        </div>
+        <span class="text-xs text-muted-foreground">
+          {{ maSnapshot ? `最近交易日 ${maSnapshot.tradeDate}` : '后复权口径' }}
+        </span>
+      </CardHeader>
+
+      <CardContent class="pt-2">
+        <p v-if="maLoading" class="py-6 text-center text-sm text-muted-foreground">加载中</p>
+        <p v-else-if="maError" class="py-6 text-center text-sm text-destructive">{{ maError }}</p>
+        <p v-else-if="!maItem" class="py-6 text-center text-sm text-muted-foreground">
+          该标的暂无均线位置数据（当日行情未入库或已停牌）。
+        </p>
+
+        <table v-else class="w-full text-sm">
+          <thead class="border-b text-xs text-muted-foreground">
+            <tr>
+              <th class="py-2 text-left font-medium">均线</th>
+              <th class="py-2 text-right font-medium">均线值</th>
+              <th class="py-2 text-right font-medium">收盘偏离</th>
+              <th class="py-2 pl-6 text-left font-medium">今日触及</th>
+              <th class="py-2 text-right font-medium">连续同侧天数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in maItem.mas" :key="row.window" class="border-b last:border-0">
+              <td class="py-2 font-mono text-xs">MA{{ row.window }}</td>
+              <td class="py-2 text-right font-mono">{{ maValue(row) }}</td>
+              <td class="py-2 text-right font-mono" :class="deviationClass(row)">
+                {{ deviationText(row) }}
+              </td>
+              <td class="py-2 pl-6">
+                <span :class="MA_TOUCH_CLASSES[row.touchType] ?? 'text-muted-foreground'">
+                  {{ touchText(row) }}
+                </span>
+                <span v-if="row.ma === null" class="ml-2 text-xs text-muted-foreground">
+                  上市不足 {{ row.window }} 个交易日
+                </span>
+              </td>
+              <td class="py-2 text-right font-mono">{{ streakText(row) }}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p class="mt-3 text-xs text-muted-foreground">
+          后复权口径、收盘数据，次日才可执行 · 日线只有 OHLC，无法还原盘中先后顺序 · 不构成投资建议
         </p>
       </CardContent>
     </Card>
