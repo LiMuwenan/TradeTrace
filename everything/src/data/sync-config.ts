@@ -14,7 +14,7 @@ export interface SyncConfig {
 
 export const DEFAULT_WEBDAV_URL = 'https://dav.jianguoyun.com/dav/'
 export const SYNC_FOLDER = 'TradeTrace'
-export const SYNC_FILE = 'tradetrace.json'
+export const SYNC_FILE = 'tradetrace.sqlite'
 
 const STORAGE_KEY = 'tradetrace/webdav/v1'
 

@@ -1,0 +1,220 @@
+import { File } from 'expo-file-system'
+import * as SQLite from 'expo-sqlite'
+
+import { getDatabasePath } from './db/expo'
+import { SCHEMA_VERSION } from './db/schema'
+import { remoteUrl } from './sync-config'
+import type { SyncConfig } from './sync-config'
+import { encodeBasicAuth, ensureFolders } from './webdav'
+
+/**
+ * 库文件的远端读写：`PUT` 上传、`GET` 下载、打开远端库读版本。
+ *
+ * 全部依赖原生模块（`expo-file-system` / `expo-sqlite`），单测覆盖不到，
+ * 判断逻辑都放在 `sync-file.ts` 里。这里的每个返回值都要能被界面直接展示。
+ */
+
+export interface RemoteFileResult {
+  ok: boolean
+  status: number
+  message: string
+}
+
+export interface RemoteDownloadResult extends RemoteFileResult {
+  /** 下载到本地的临时库路径（与正式库同目录，便于原子替换） */
+  path?: string
+  fileName?: string
+  revision?: number
+  updatedAt?: string
+  schemaVersion?: number
+}
+
+/** WebDAV PUT 真正写入成功的状态；202 之类的「已接受」不算 */
+const PUT_SUCCESS_STATUSES = new Set([200, 201, 204])
+
+/** 临时库名带时间戳，避免两次下载互相覆盖 */
+function tempName(stamp: string): string {
+  return `incoming-${stamp}.sqlite`
+}
+
+function authHeaders(config: SyncConfig): Record<string, string> {
+  return {
+    Authorization: `Basic ${encodeBasicAuth(config.username, config.password)}`,
+    'Content-Type': 'application/octet-stream',
+  }
+}
+
+function networkMessage(error: unknown): string {
+  const detail = error instanceof Error ? error.message : String(error)
+  return `网络请求失败：${detail}`
+}
+
+function snippet(body: string): string {
+  const text = body.trim()
+  return text ? ` ${text.slice(0, 120)}` : ''
+}
+
+/** 正式库所在的目录。临时的远端库放在同一目录，替换时才是同盘移动 */
+function databaseDirectory(): string | null {
+  const path = getDatabasePath()
+  if (!path) return null
+  const index = path.lastIndexOf('/')
+  return index > 0 ? path.slice(0, index) : null
+}
+
+/**
+ * 把本机库文件 PUT 到云端，并回读校验。
+ *
+ * 回读不是多余的：WebDAV 服务端可能返回 2xx 却没真正落地（本项目踩过假成功的坑），
+ * 所以必须比对「字节长度 + SHA-256」。
+ */
+export async function uploadDatabaseFile(
+  config: SyncConfig,
+  deviceId: string,
+): Promise<RemoteFileResult> {
+  const path = getDatabasePath()
+  if (!path) return { ok: false, status: 0, message: '本机数据库尚未就绪，请稍后重试' }
+
+  const file = new File(path)
+  if (!file.exists) return { ok: false, status: 0, message: '本机库文件不存在，无法上传' }
+
+  const url = remoteUrl(config, deviceId)
+  const headers = authHeaders(config)
+  const attempt = () => file.upload(url, { httpMethod: 'PUT', headers })
+
+  try {
+    let result = await attempt()
+    if (result.status === 409) {
+      if (!(await ensureFolders(config, deviceId))) {
+        return { ok: false, status: 409, message: '云端目录创建失败，请检查应用密码权限' }
+      }
+      result = await attempt()
+    }
+    // upload() 对非 2xx 不 reject，必须自己看状态码
+    if (!PUT_SUCCESS_STATUSES.has(result.status)) {
+      return { ok: false, status: result.status, message: `上传失败：HTTP ${result.status}${snippet(result.body)}` }
+    }
+
+    const check = await downloadDatabaseFile(config, deviceId, `verify-${Date.now()}`)
+    if (!check.ok || !check.path) {
+      return { ok: false, status: check.status, message: `上传后校验失败：${check.message}` }
+    }
+    const remote = new File(check.path)
+    try {
+      if (remote.size !== file.size) {
+        return { ok: false, status: result.status, message: '上传后校验失败：云端文件大小与本机不一致' }
+      }
+      const [localDigest, remoteDigest] = await Promise.all([
+        file.digest('SHA-256'),
+        remote.digest('SHA-256'),
+      ])
+      if (localDigest !== remoteDigest) {
+        return { ok: false, status: result.status, message: '上传后校验失败：云端文件内容与本机不一致' }
+      }
+    } finally {
+      if (remote.exists) remote.delete()
+    }
+
+    return { ok: true, status: result.status, message: `上传成功（HTTP ${result.status}）` }
+  } catch (error) {
+    return { ok: false, status: 0, message: networkMessage(error) }
+  }
+}
+
+/**
+ * 下载远端库到本机 SQLite 目录下的临时文件，并读出它的版本信息。
+ *
+ * 打开远端库即完成「是不是合法 SQLite、有没有 meta 表」的校验——比检查文件头更强。
+ */
+export async function downloadDatabaseFile(
+  config: SyncConfig,
+  deviceId: string,
+  stamp: string,
+): Promise<RemoteDownloadResult> {
+  const dir = databaseDirectory()
+  if (!dir) return { ok: false, status: 0, message: '本机数据库尚未就绪，请稍后重试' }
+
+  const name = tempName(stamp)
+  const destination = new File(dir, name)
+  const url = remoteUrl(config, deviceId)
+
+  try {
+    if (destination.exists) destination.delete()
+    const downloaded = await File.downloadFileAsync(url, destination, {
+      headers: { Authorization: `Basic ${encodeBasicAuth(config.username, config.password)}` },
+      idempotent: true,
+    })
+    if (!downloaded) {
+      return { ok: false, status: 0, message: '下载失败：服务端未返回文件' }
+    }
+
+    const inspected = await readRemoteDatabase(name)
+    if (!inspected.ok) {
+      destination.delete()
+      return { ok: false, status: 0, message: inspected.message }
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      message: '下载完成',
+      path: destination.uri,
+      fileName: name,
+      revision: inspected.revision,
+      updatedAt: inspected.updatedAt,
+      schemaVersion: inspected.schemaVersion,
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      status: 0,
+      // 坚果云对「父目录不存在」也返回错误，两种情况对用户是同一件事：云端还没有数据
+      message: `远程设备还没有上传过数据，或下载失败：${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
+}
+
+interface InspectResult {
+  ok: boolean
+  message: string
+  revision: number
+  updatedAt: string
+  schemaVersion: number
+}
+
+/** 打开一个本地库文件读出版本信息。打不开就说明文件不是合法的库 */
+async function readRemoteDatabase(name: string): Promise<InspectResult> {
+  let database: SQLite.SQLiteDatabase | null = null
+  try {
+    database = await SQLite.openDatabaseAsync(name)
+    const versionRows = await database.getAllAsync<{ user_version: number }>('PRAGMA user_version')
+    const schemaVersion = versionRows[0]?.user_version ?? 0
+    const metaRows = await database.getAllAsync<{ revision: number; updated_at: string }>(
+      'SELECT revision, updated_at FROM meta WHERE id = 1',
+    )
+    const meta = metaRows[0]
+    if (!meta) {
+      return { ok: false, message: '云端文件不是本应用的数据库（缺少版本信息）', revision: 0, updatedAt: '', schemaVersion }
+    }
+    return { ok: true, message: '读取成功', revision: meta.revision, updatedAt: meta.updated_at, schemaVersion }
+  } catch (error) {
+    return {
+      ok: false,
+      message: `云端文件无法作为数据库打开：${error instanceof Error ? error.message : String(error)}`,
+      revision: 0,
+      updatedAt: '',
+      schemaVersion: 0,
+    }
+  } finally {
+    if (database) {
+      try {
+        await database.closeAsync()
+      } catch {
+        // 读版本失败时的关闭失败不值得再报一次
+      }
+    }
+  }
+}
+
+/** 本机表结构版本，供比较时使用 */
+export const LOCAL_SCHEMA_VERSION = SCHEMA_VERSION

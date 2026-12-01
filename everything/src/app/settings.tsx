@@ -5,8 +5,9 @@ import { Button, Card, ConfirmDialog, Field, Loading, Screen, TopBar } from '@/c
 import { loadMarketConfig, saveMarketConfig, validateMarketUrl } from '@/data/market-config'
 import type { MarketConfig } from '@/data/market-config'
 import { loadStockDictionary, testMarketConnection } from '@/data/market-service'
-import { appendConflictLog } from '@/data/repository'
-import { pullFromCloud, pushToCloud } from '@/data/sync'
+import { appendSyncOverride } from '@/data/repository'
+import { applyPull, discardPull, preparePull, pushToCloud } from '@/data/sync'
+import type { PendingPull } from '@/data/sync'
 import {
   DEFAULT_WEBDAV_URL,
   loadSyncConfig,
@@ -31,6 +32,9 @@ export default function SettingsScreen() {
   const [notice, setNotice] = useState('')
   const [noticeOk, setNoticeOk] = useState(true)
   const [confirming, setConfirming] = useState(false)
+  /** 已下载待裁决的云端库；有值时弹窗才应该出现 */
+  const [pending, setPending] = useState<PendingPull | null>(null)
+  const [pendingDetail, setPendingDetail] = useState('')
   const [market, setMarket] = useState<MarketConfig | null>(null)
   const [marketUrl, setMarketUrl] = useState('')
   const [marketBusy, setMarketBusy] = useState<'test' | 'refresh' | null>(null)
@@ -101,7 +105,7 @@ export default function SettingsScreen() {
     const saved = await persist()
     if (!saved) return
     setBusy('upload')
-    const result = await pushToCloud(saved, state)
+    const result = await pushToCloud(saved)
     if (result.ok) {
       const next = { ...saved, lastSyncAt: nowIso() }
       await saveSyncConfig(next)
@@ -111,7 +115,11 @@ export default function SettingsScreen() {
     showNotice(result.message, result.ok)
   }
 
-  async function download() {
+  /**
+   * 第一步：把云端库拉下来看清楚版本关系，**不动本机数据**。
+   * 需要覆盖时再弹窗让用户点头——整库替换是不可逆的。
+   */
+  async function checkRemote() {
     setConfirming(false)
     if (!ready) {
       showNotice('本机数据仍在加载，请稍候再同步', false)
@@ -120,16 +128,49 @@ export default function SettingsScreen() {
     const saved = await persist()
     if (!saved) return
     setBusy('download')
-    const result = await pullFromCloud(saved, state, nowIso())
-    if (result.ok && result.state) {
+    const result = await preparePull(saved, state.revision)
+    setBusy(null)
+    if (!result.ok) {
+      showNotice(result.message, false)
+      return
+    }
+    if (!result.pending) {
+      showNotice(result.message, true)
+      return
+    }
+    setPending(result.pending)
+    setPendingDetail(result.detail ?? '')
+    setConfirming(true)
+  }
+
+  /** 第二步：用户确认后整体替换本机库 */
+  async function confirmDownload() {
+    setConfirming(false)
+    if (!pending) return
+    setBusy('download')
+    const saved = await persist()
+    const result = saved ? await applyPull(pending) : { ok: false, message: '配置保存失败' }
+    if (saved && result.ok && result.state) {
       actions.replaceState(result.state)
-      await appendConflictLog(result.conflicts ?? [])
       const next = { ...saved, lastSyncAt: nowIso() }
       await saveSyncConfig(next)
       setConfig(next)
+      await appendSyncOverride({
+        at: nowIso(),
+        remoteDeviceId: saved.remoteDeviceId,
+        localRevision: pending.localRevision,
+        remoteRevision: pending.remoteRevision,
+      })
     }
+    setPending(null)
     setBusy(null)
     showNotice(result.message, result.ok)
+  }
+
+  function cancelDownload() {
+    setConfirming(false)
+    if (pending) void discardPull(pending.path)
+    setPending(null)
   }
 
   async function persistMarket(): Promise<MarketConfig | null> {
@@ -291,9 +332,9 @@ export default function SettingsScreen() {
           </View>
           <View style={styles.syncButton}>
             <Button
-              label={busy === 'download' ? '合并中…' : '合并下载'}
+              label={busy === 'download' ? '下载中…' : '下载云端数据'}
               variant="secondary"
-              onPress={() => setConfirming(true)}
+              onPress={checkRemote}
               disabled={busy !== null || !ready || !remoteDeviceId.trim()}
             />
           </View>
@@ -311,19 +352,19 @@ export default function SettingsScreen() {
           1. 坚果云官网登录后，在「安全设置」生成应用密码{'\n'}
           2. A 端填写账号与应用密码后点击「上传到云端」{'\n'}
           3. B 端填写同一账号，并在「远程设备 ID」填入 A 端 ID{'\n'}
-          4. B 端点击「合并下载」，按修改时间合并双端数据，不会覆盖本机新增记录{'\n'}
-          5. 同步文件为 JSON（{remotePath('{设备ID}')}），仅含交易数据，不含密码管理{'\n'}
-          6. Web 端受浏览器跨域策略限制，同步可能失败；Android 端可正常使用
+          4. B 端点击「下载云端数据」，比对版本后由你决定是否用云端覆盖本机——覆盖不可撤销{'\n'}
+          5. 同步文件是完整的数据库（{remotePath('{设备ID}')}），仅含交易数据，不含账号与应用密码{'\n'}
+          6. 两台设备都改过数据时，只能用一端的版本覆盖另一端，不再自动合并
         </Text>
       </Card>
 
       <ConfirmDialog
         visible={confirming}
-        title="合并下载"
-        message={`将把远程设备 ${remoteDeviceId.trim() || '（未填写）'} 的数据与本机记录按修改时间合并，不会删除本机新增的记录。`}
-        confirmLabel="合并下载"
-        onConfirm={download}
-        onCancel={() => setConfirming(false)}
+        title="用云端数据覆盖本机"
+        message={`${pendingDetail}\n\n覆盖后本机现有记录会被云端整库替换，无法撤销。`}
+        confirmLabel="覆盖本机"
+        onConfirm={confirmDownload}
+        onCancel={cancelDownload}
       />
     </Screen>
   )

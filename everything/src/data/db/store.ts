@@ -1,9 +1,11 @@
 import type { LoadStateResult } from '../repository'
 import { loadState } from '../repository'
+import { File } from 'expo-file-system'
+
 import type { TradeState } from '../types'
 import type { Db } from './types'
 import { diffState, isNoopChange } from './diff'
-import { getDatabase } from './expo'
+import { closeDatabase, getDatabase, getDatabasePath } from './expo'
 import { applyChangeSet, writeTradeState } from './persist'
 import { createWriteQueue } from './queue'
 
@@ -99,4 +101,33 @@ export function commitTradeState(next: TradeState): Promise<void> {
  */
 export function flushWrites(): Promise<void> {
   return enqueue(async () => {})
+}
+
+/**
+ * 用一份新的库文件整体替换本机库，替换后重新加载并返回新的状态。
+ *
+ * 顺序不能变：
+ * 1. 排空写队列——否则未落盘的变更会随着旧连接一起消失；
+ * 2. 关闭连接——SQLite 打开着文件时替换会失败或坏库；
+ * 3. 删掉旧库与残留 `-journal`——删除模式下它可能还留着一个回滚日志；
+ * 4. 移入新文件；
+ * 5. 清空增量基线并重新加载——库整个换了，旧的 diff 基线和内存状态都失效了。
+ */
+export async function adoptDatabaseFile(sourcePath: string): Promise<LoadStateResult> {
+  const targetPath = getDatabasePath()
+  if (!targetPath) throw new Error('数据库尚未打开，无法替换文件')
+
+  await flushWrites()
+  await closeDatabase()
+
+  const target = new File(targetPath)
+  if (target.exists) target.delete()
+  const journal = new File(`${targetPath}-journal`)
+  if (journal.exists) journal.delete()
+
+  new File(sourcePath).move(target)
+
+  persisted = null
+  booting = null
+  return bootstrapStore()
 }

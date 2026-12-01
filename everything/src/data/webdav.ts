@@ -70,7 +70,7 @@ function folderUrl(config: SyncConfig, folder: string): string {
 }
 
 /** 坚果云在目录不存在时会返回 409，这里用 MKCOL 逐级创建 */
-async function ensureFolders(config: SyncConfig, deviceId: string): Promise<boolean> {
+export async function ensureFolders(config: SyncConfig, deviceId: string): Promise<boolean> {
   for (const folder of [SYNC_FOLDER, `${SYNC_FOLDER}/${deviceId}`]) {
     try {
       const response = await fetch(folderUrl(config, folder), {

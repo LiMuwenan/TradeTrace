@@ -1,105 +1,122 @@
-import { mergeStates } from './merge'
-import type { MergeConflict } from './merge'
-import { isStateShape, normalizeState } from './migrate'
+import { File } from 'expo-file-system'
+
+import { adoptDatabaseFile } from './db/store'
+import { LOCAL_SCHEMA_VERSION, downloadDatabaseFile, uploadDatabaseFile } from './remote-file'
 import { isSyncConfigured } from './sync-config'
 import type { SyncConfig } from './sync-config'
-import { downloadStateFile, uploadStateFile } from './webdav'
+import {
+  compareRevision,
+  describeIncompatibleSchema,
+  describeRelation,
+  isSchemaCompatible,
+} from './sync-file'
+import type { RevisionRelation } from './sync-file'
 import type { TradeState } from './types'
 
-export interface SyncPayload {
-  app: 'tradetrace'
-  version: 2
-  exportedAt: string
-  state: TradeState
-}
-
-export function serializeState(state: TradeState, exportedAt: string): string {
-  const payload: SyncPayload = { app: 'tradetrace', version: 2, exportedAt, state }
-  return JSON.stringify(payload)
-}
-
-/** 解析云端文件：v2 直接校验，v1（载荷或裸状态）自动迁移，非法返回 null */
-export function parsePayload(text: string, deviceId: string, now: string): TradeState | null {
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-
-  const record = raw as Record<string, unknown>
-  // 兼容 v1 / v2 载荷：{ app, version, exportedAt, state }
-  if (record.state && typeof record.state === 'object' && !Array.isArray(record.state)) {
-    if (record.version !== 1 && record.version !== 2) return null
-    if (!isStateShape(record.state)) return null
-    return normalizeState(record.state, deviceId, now)
-  }
-  // 兼容直接存放 TradeState 的文件（v1 或 v2）
-  if (isStateShape(record)) return normalizeState(record, deviceId, now)
-  return null
-}
+/**
+ * 坚果云同步：上传 / 下载整个 SQLite 库文件。
+ *
+ * 与旧实现的根本差别：云端不再放 JSON 快照，所以不可能再做「按实体合并」。
+ * 冲突处理降级为「整库替换 + 用户裁决」——覆盖是不可逆动作，必须由用户点确认。
+ */
 
 export interface PushResult {
   ok: boolean
   message: string
 }
 
+/** 已下载并校验通过、等待用户裁决的一次覆盖 */
+export interface PendingPull {
+  path: string
+  relation: RevisionRelation
+  localRevision: number
+  remoteRevision: number
+}
+
+export interface PreparePullResult extends PushResult {
+  /** 有值表示需要用户确认是否覆盖；`relation` 为 `same` 时不会有这个字段 */
+  pending?: PendingPull
+  /** 版本关系的完整说明，界面直接展示 */
+  detail?: string
+}
+
 export interface PullResult extends PushResult {
   state?: TradeState
-  conflicts?: MergeConflict[]
 }
 
-/** 合并结果摘要：本机没有的记为新增，本机原有但现在带墓碑的记为删除 */
-function mergeSummary(local: TradeState, merged: TradeState): string {
-  const localById = new Map(local.transactions.map((item) => [item.id, item]))
-  const mergedActive = merged.transactions.filter((item) => !item.deletedAt)
-
-  const added = mergedActive.filter((item) => !localById.has(item.id)).length
-  const removed = local.transactions.filter(
-    (item) => !item.deletedAt && merged.transactions.some((row) => row.id === item.id && row.deletedAt),
-  ).length
-
-  const removedText = removed > 0 ? `，删除 ${removed} 笔` : ''
-  return `新增 ${added} 笔交易${removedText}`
-}
-
-export async function pushToCloud(config: SyncConfig, state: TradeState): Promise<PushResult> {
+export async function pushToCloud(config: SyncConfig): Promise<PushResult> {
   if (!isSyncConfigured(config)) return { ok: false, message: '请先填写坚果云账号与应用密码' }
   if (!config.deviceId) return { ok: false, message: '本设备 ID 缺失，请重新保存配置' }
-  const result = await uploadStateFile(
-    config,
-    config.deviceId,
-    serializeState(state, new Date().toISOString()),
-  )
-  return { ok: result.ok, message: result.message }
+  return uploadDatabaseFile(config, config.deviceId)
 }
 
 /**
- * 合并下载：不再整包覆盖本机数据。
- * 与云端快照按实体合并，本机新增的数据会保留，冲突按 updatedAt 取新。
+ * 下载远端库并判断该怎么处理。**不改动本机数据**。
+ *
+ * 分两步是为了让「覆盖」成为用户的显式决定：先把远端拉下来看清版本关系，
+ * 再决定要不要替换。
  */
-export async function pullFromCloud(
+export async function preparePull(
   config: SyncConfig,
-  localState: TradeState,
-  now: string,
-): Promise<PullResult> {
+  localRevision: number,
+): Promise<PreparePullResult> {
   if (!isSyncConfigured(config)) return { ok: false, message: '请先填写坚果云账号与应用密码' }
   if (!config.remoteDeviceId) return { ok: false, message: '请先填写远程设备 ID' }
-  const result = await downloadStateFile(config, config.remoteDeviceId)
-  if (!result.ok) return { ok: false, message: result.message }
 
-  const remote = parsePayload(result.content, localState.deviceId || config.deviceId, now)
-  if (!remote) return { ok: false, message: '云端数据格式无法识别，未修改本机数据' }
+  const downloaded = await downloadDatabaseFile(config, config.remoteDeviceId, String(Date.now()))
+  if (!downloaded.ok || !downloaded.path) {
+    return { ok: false, message: downloaded.message }
+  }
 
-  const merged = mergeStates(localState, remote, now)
-  const conflictText =
-    merged.conflicts.length > 0 ? `，${merged.conflicts.length} 条冲突按最新修改时间取舍` : ''
+  if (!isSchemaCompatible(LOCAL_SCHEMA_VERSION, downloaded.schemaVersion ?? 0)) {
+    await discardPull(downloaded.path)
+    return {
+      ok: false,
+      message: describeIncompatibleSchema(LOCAL_SCHEMA_VERSION, downloaded.schemaVersion ?? 0),
+    }
+  }
+
+  const remoteRevision = downloaded.revision ?? 0
+  const relation = compareRevision(localRevision, remoteRevision)
+  const detail = describeRelation(relation, localRevision, remoteRevision)
+
+  if (relation === 'same') {
+    await discardPull(downloaded.path)
+    return { ok: true, message: detail, detail }
+  }
 
   return {
     ok: true,
-    message: `合并完成：${mergeSummary(localState, merged.state)}${conflictText}`,
-    state: merged.state,
-    conflicts: merged.conflicts,
+    message: '已在云端找到可用的数据，请确认是否覆盖本机',
+    detail,
+    pending: { path: downloaded.path, relation, localRevision, remoteRevision },
+  }
+}
+
+/** 用户确认后用远端库整体替换本机库，返回替换后的状态 */
+export async function applyPull(pending: PendingPull): Promise<PullResult> {
+  try {
+    const result = await adoptDatabaseFile(pending.path)
+    return {
+      ok: true,
+      message: `已用云端数据替换本机（第 ${pending.remoteRevision} 次变更）`,
+      state: result.state,
+    }
+  } catch (error) {
+    await discardPull(pending.path)
+    return {
+      ok: false,
+      message: `替换本机数据失败：${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
+}
+
+/** 用户取消或放弃时清掉临时文件，别在数据库目录里留垃圾 */
+export async function discardPull(path: string): Promise<void> {
+  try {
+    const file = new File(path)
+    if (file.exists) file.delete()
+  } catch (error) {
+    console.warn('[TradeTrace] 清理临时库失败', error)
   }
 }

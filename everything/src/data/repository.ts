@@ -14,6 +14,9 @@ import type { TradeState } from './types'
 /** 冲突日志：只保留最近 50 条，避免无限增长 */
 const CONFLICT_KEY = 'tradetrace/conflicts/v1'
 const CONFLICT_LIMIT = 50
+/** 设备间覆盖记录。整库替换之后不再有「实体冲突」，只记「谁覆盖了谁」 */
+const OVERRIDE_KEY = 'tradetrace/sync-overrides/v1'
+const OVERRIDE_LIMIT = 50
 
 export interface ConflictLogEntry extends MergeConflict {
   at: string
@@ -157,4 +160,48 @@ export async function appendConflictLog(
     console.warn('[TradeTrace] 保存冲突日志失败', error)
   }
   return next
+}
+
+/** 一次「用云端库覆盖本机库」的记录 */
+export interface SyncOverrideEntry {
+  at: string
+  remoteDeviceId: string
+  /** 覆盖前本机的 revision */
+  localRevision: number
+  /** 覆盖所用云端库的 revision */
+  remoteRevision: number
+}
+
+function isOverrideEntry(value: unknown): value is SyncOverrideEntry {
+  if (!isRecord(value)) return false
+  return (
+    typeof value.at === 'string' &&
+    typeof value.remoteDeviceId === 'string' &&
+    typeof value.localRevision === 'number' &&
+    typeof value.remoteRevision === 'number'
+  )
+}
+
+export async function loadSyncOverrideLog(): Promise<SyncOverrideEntry[]> {
+  try {
+    const raw = await AsyncStorage.getItem(OVERRIDE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(isOverrideEntry)
+  } catch (error) {
+    console.warn('[TradeTrace] 读取覆盖记录失败', error)
+    return []
+  }
+}
+
+/** 新的覆盖记录写在前，最多保留 50 条 */
+export async function appendSyncOverride(entry: SyncOverrideEntry): Promise<void> {
+  const existing = await loadSyncOverrideLog()
+  const next = [entry, ...existing].slice(0, OVERRIDE_LIMIT)
+  try {
+    await AsyncStorage.setItem(OVERRIDE_KEY, JSON.stringify(next))
+  } catch (error) {
+    console.warn('[TradeTrace] 保存覆盖记录失败', error)
+  }
 }

@@ -41,11 +41,18 @@ export function TradeProvider({ children }: { children: ReactNode }) {
    */
   const stateRef = useRef<TradeState>(state)
 
-  const replace = useCallback((next: TradeState) => {
+  const setLocal = useCallback((next: TradeState) => {
     stateRef.current = next
     setState(next)
-    void commitTradeState(next)
   }, [])
+
+  const replace = useCallback(
+    (next: TradeState) => {
+      setLocal(next)
+      void commitTradeState(next)
+    },
+    [setLocal],
+  )
 
   useEffect(() => {
     let alive = true
@@ -96,7 +103,8 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       removeTTrade: (ttradeId) => commit((s, now) => mutations.deleteTTrade(s, ttradeId, now)),
       removeTTradesBySell: (sellId) =>
         commit((s, now) => mutations.deleteTTradesBySell(s, sellId, now)),
-      replaceState: replace,
+      // 整体替换不再回写：调用方（同步下载）拿到的状态本来就从新库文件读出来的，回写会把刚下载的内容覆盖掉
+      replaceState: setLocal,
     }),
     [commit],
   )
