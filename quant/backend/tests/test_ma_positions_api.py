@@ -168,3 +168,37 @@ def test_market_read_error_is_503(local_settings, monkeypatch):
     response = make_client(local_settings).get("/api/v1/ma-positions", params={"code": CODE})
 
     assert response.status_code == 503
+
+
+def test_suspended_stock_with_code_returns_empty_items_not_404(local_settings):
+    """个股详情卡片「当日无读数」的空态必须可达。
+
+    停牌股走 `code` 路径是 200 + 空列表；404 只留给「该交易日库内没有行情」。
+    否则前端只会落到错误分支，卡片里那条空态就是死代码。
+    """
+    ma_position.clear_cache()
+    write_market(local_settings, market_rows(CODE, [10.0] * 61, tradestatus=[1] * 60 + [0]))
+
+    response = make_client(local_settings).get("/api/v1/ma-positions", params={"code": CODE})
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["items"] == []
+    assert data["tradeDate"] == "2026-03-30"
+
+
+def test_suspended_stock_with_code_returns_empty_items_not_404(local_settings):
+    """个股详情卡片「当日无读数」的空态必须可达。
+
+    停牌股走 `code` 路径是 200 + 空列表；404 只留给「该交易日库内没有行情」。
+    否则前端只会落到错误分支，卡片里那条空态就是死代码。
+    """
+    ma_position.clear_cache()
+    write_market(local_settings, market_rows(CODE, [10.0] * 61, tradestatus=[1] * 60 + [0]))
+
+    response = make_client(local_settings).get("/api/v1/ma-positions", params={"code": CODE})
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["items"] == []
+    assert data["tradeDate"] == "2026-03-30"
