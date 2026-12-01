@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from 'react'
 
 import { loadState, saveState } from './repository'
+import { mirrorTradeState } from './db/mirror'
 import * as mutations from './state'
 import { createEmptyState } from './types'
 import type { Stock, TradeState, TransactionInput, TransactionTrade, TTrade } from './types'
@@ -41,6 +42,8 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       if (!alive) return
       setState(loaded)
       setReady(true)
+      // 影子库：把当前数据镜像进 SQLite。读取仍走 JSON，写库失败不影响 App
+      void mirrorTradeState(loaded)
     })
     return () => {
       alive = false
@@ -51,6 +54,7 @@ export function TradeProvider({ children }: { children: ReactNode }) {
     setState((current) => {
       const next = mutate(current, nowIso())
       void saveState(next)
+      void mirrorTradeState(next)
       return next
     })
   }, [])
@@ -80,6 +84,7 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       replaceState: (next) => {
         setState(next)
         void saveState(next)
+        void mirrorTradeState(next)
       },
     }),
     [commit],

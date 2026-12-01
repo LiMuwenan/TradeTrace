@@ -7,5 +7,11 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // 存储层单测用 Node 内置 SQLite 跑真 SQL，需要开实验开关
+    poolOptions: {
+      forks: {
+        execArgv: ['--experimental-sqlite'],
+      },
+    },
   },
 })
