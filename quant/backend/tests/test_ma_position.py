@@ -259,12 +259,12 @@ def test_alignment_covers_bull_bear_and_mixed(local_settings):
     assert alignment == {"sh.600001": "bear", "sh.600002": "mixed"}
 
 
-def test_streak_days_is_not_truncated_to_two_days_on_ma60(local_settings):
-    """连续同侧天数要能数到「第十几、几十天」，不能因窗口只够两天近似停在一两天。
+def test_streak_days_reaches_thirty_days_on_ma60(local_settings):
+    """连续同侧天数要能数到「站上第三十天」，不能因窗口只够两天近似停在一两天。
 
     一段阴跌（每日收盘都在均线下方）之后转成每天涨 5 分的上行、走了 60 个交易日：
-    三条均线的连续同侧天数都应是 60。只取 61 根时 MA60 只有最后两天能算出均线，
-    于是 60 天会被显示成 1 天。
+    MA5 / MA20 能一路数到 60 天，MA60 数到回看窗口允许的 31 天（见 `STREAK_DAYS_CAP`）。
+    只取 61 根时 MA60 只有最后两天能算出均线，同样的行情会被显示成「连续 1 天」。
     """
     ma_position.clear_cache()
     decline = [round(10.0 - 0.01 * index, 2) for index in range(60)]
@@ -275,7 +275,8 @@ def test_streak_days_is_not_truncated_to_two_days_on_ma60(local_settings):
 
     assert mas[5]["streakDays"] == 60
     assert mas[20]["streakDays"] == 60
-    assert mas[60]["streakDays"] == 60
+    # MA60 的每一天都要凑满 60 个样本，所以 90 根窗口最多数到 31 天
+    assert mas[60]["streakDays"] == 31
     assert mas[60]["closeSide"] == "above"
 
 
