@@ -85,6 +85,9 @@ async function ensureFolders(config: SyncConfig, deviceId: string): Promise<bool
   return true
 }
 
+/** WebDAV PUT 真正写入成功的标准状态，避免把 202 等“已接受但未完成”误报为成功 */
+const PUT_SUCCESS_STATUSES = new Set([200, 201, 204])
+
 export async function uploadStateFile(
   config: SyncConfig,
   deviceId: string,
@@ -102,13 +105,46 @@ export async function uploadStateFile(
       }
       response = await put()
     }
-    if (response.ok) return { ok: true, status: response.status, message: '上传成功' }
-    const detail = await response.text()
-    return {
-      ok: false,
-      status: response.status,
-      message: `上传失败：HTTP ${response.status}${detail ? ` ${detail.slice(0, 120)}` : ''}`,
+    if (response.ok && !PUT_SUCCESS_STATUSES.has(response.status)) {
+      return {
+        ok: false,
+        status: response.status,
+        message: `上传失败：服务端返回意外的 HTTP ${response.status}`,
+      }
     }
+    if (!response.ok) {
+      const detail = await response.text()
+      return {
+        ok: false,
+        status: response.status,
+        message: `上传失败：HTTP ${response.status}${detail ? ` ${detail.slice(0, 120)}` : ''}`,
+      }
+    }
+
+    // PUT 返回 2xx 不代表文件真的落地，回读一次避免“提示成功但云端没有”。
+    try {
+      const check = await fetch(url, { method: 'GET', headers: authHeaders(config) })
+      if (!check.ok) {
+        return {
+          ok: false,
+          status: check.status,
+          message: `上传后校验失败：云端未找到文件（HTTP ${check.status}）`,
+        }
+      }
+      const actual = await check.text()
+      if (actual !== content) {
+        return {
+          ok: false,
+          status: check.status,
+          message: '上传后校验失败：云端内容与本机不一致',
+        }
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      return { ok: false, status: 0, message: `上传后校验失败：${detail}` }
+    }
+
+    return { ok: true, status: response.status, message: `上传成功（HTTP ${response.status}）` }
   } catch (error) {
     return { ok: false, status: 0, message: networkMessage(error) }
   }
@@ -121,8 +157,14 @@ export async function downloadStateFile(
   const url = folderUrl(config, remotePath(deviceId))
   try {
     const response = await fetch(url, { method: 'GET', headers: authHeaders(config) })
-    if (response.status === 404) {
-      return { ok: false, status: 404, content: '', message: '远程设备还没有上传过数据' }
+    // 坚果云在父目录不存在时也会返回 409，不能只按 404 判断“文件不存在”。
+    if (response.status === 404 || response.status === 409) {
+      return {
+        ok: false,
+        status: response.status,
+        content: '',
+        message: `远程设备还没有上传过数据，或云端目录尚未创建（HTTP ${response.status}）`,
+      }
     }
     if (!response.ok) {
       return { ok: false, status: response.status, content: '', message: `下载失败：HTTP ${response.status}` }
