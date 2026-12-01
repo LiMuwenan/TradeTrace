@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { SyncConfig } from './sync-config'
-import { downloadStateFile, uploadStateFile } from './webdav'
+import { ensureFolders } from './webdav'
+
+/**
+ * 文本上传/下载在票 04 已被二进制实现取代（`remote-file.ts`），
+ * 这里只保留目录创建——它仍是同步链路里唯一走 `fetch` 的环节。
+ */
 
 const config: SyncConfig = {
   webdavUrl: 'https://dav.jianguoyun.com/dav/',
@@ -12,15 +17,11 @@ const config: SyncConfig = {
   lastSyncAt: '',
 }
 
-function response(status: number, body = ''): Response {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    text: vi.fn().mockResolvedValue(body),
-  } as unknown as Response
+function response(status: number): Response {
+  return { ok: status >= 200 && status < 300, status } as unknown as Response
 }
 
-describe('WebDAV 上传', () => {
+describe('ensureFolders', () => {
   let fetchMock: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
@@ -32,85 +33,33 @@ describe('WebDAV 上传', () => {
     vi.unstubAllGlobals()
   })
 
-  it('PUT 成功后回读校验通过才算成功', async () => {
-    const content = '{"app":"tradetrace","version":2}'
-    fetchMock.mockResolvedValueOnce(response(201)).mockResolvedValueOnce(response(200, content))
+  it('两级目录都建成功时返回 true，并带上鉴权头', async () => {
+    fetchMock.mockResolvedValue(response(201))
 
-    const result = await uploadStateFile(config, config.deviceId, content)
+    expect(await ensureFolders(config, 'a3f2c8b1')).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
 
-    expect(result.ok).toBe(true)
-    expect(result.message).toContain('上传成功')
-    expect(fetchMock.mock.calls.map((call) => call[1]?.method)).toEqual(['PUT', 'GET'])
+    const [firstUrl, firstInit] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(firstUrl).toBe('https://dav.jianguoyun.com/dav/TradeTrace')
+    expect(firstInit.method).toBe('MKCOL')
+    expect((firstInit.headers as Record<string, string>).Authorization).toMatch(/^Basic /)
+
+    const [secondUrl] = fetchMock.mock.calls[1] as [string]
+    expect(secondUrl).toBe('https://dav.jianguoyun.com/dav/TradeTrace/a3f2c8b1')
   })
 
-  it('PUT 返回 409 时先建目录，再重试上传并校验', async () => {
-    fetchMock
-      .mockResolvedValueOnce(response(409))
-      .mockResolvedValueOnce(response(201))
-      .mockResolvedValueOnce(response(405))
-      .mockResolvedValueOnce(response(201))
-      .mockResolvedValueOnce(response(200, '{}'))
-
-    const result = await uploadStateFile(config, config.deviceId, '{}')
-
-    expect(result.ok).toBe(true)
-    expect(fetchMock.mock.calls.map((call) => call[1]?.method)).toEqual([
-      'PUT',
-      'MKCOL',
-      'MKCOL',
-      'PUT',
-      'GET',
-    ])
+  it('405 说明目录已存在，同样算成功', async () => {
+    fetchMock.mockResolvedValue(response(405))
+    expect(await ensureFolders(config, 'a3f2c8b1')).toBe(true)
   })
 
-  it('PUT 成功但回读不到文件时返回失败，不误报成功', async () => {
-    fetchMock.mockResolvedValueOnce(response(204)).mockResolvedValueOnce(response(404))
-
-    const result = await uploadStateFile(config, config.deviceId, '{}')
-
-    expect(result.ok).toBe(false)
-    expect(result.message).toContain('上传后校验失败')
+  it('权限不足时返回 false', async () => {
+    fetchMock.mockResolvedValue(response(401))
+    expect(await ensureFolders(config, 'a3f2c8b1')).toBe(false)
   })
 
-  it('服务端返回 202 时不当成上传成功', async () => {
-    fetchMock.mockResolvedValueOnce(response(202))
-
-    const result = await uploadStateFile(config, config.deviceId, '{}')
-
-    expect(result.ok).toBe(false)
-    expect(result.message).toContain('意外的 HTTP 202')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('WebDAV 下载', () => {
-  let fetchMock: ReturnType<typeof vi.fn>
-
-  beforeEach(() => {
-    fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
-  it('409 视为远程文件不存在，给出可理解的提示', async () => {
-    fetchMock.mockResolvedValueOnce(response(409))
-
-    const result = await downloadStateFile(config, config.remoteDeviceId)
-
-    expect(result.ok).toBe(false)
-    expect(result.status).toBe(409)
-    expect(result.message).toContain('还没有上传过数据')
-  })
-
-  it('404 继续按远程文件不存在处理', async () => {
-    fetchMock.mockResolvedValueOnce(response(404))
-
-    const result = await downloadStateFile(config, config.remoteDeviceId)
-
-    expect(result.ok).toBe(false)
-    expect(result.message).toContain('还没有上传过数据')
+  it('网络异常时返回 false，不抛错', async () => {
+    fetchMock.mockRejectedValue(new Error('network down'))
+    expect(await ensureFolders(config, 'a3f2c8b1')).toBe(false)
   })
 })

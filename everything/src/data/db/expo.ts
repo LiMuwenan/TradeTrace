@@ -64,9 +64,6 @@ export async function closeDatabase(): Promise<void> {
   handle = null
   opening = null
   if (!current) return
-  try {
-    await current.database.closeAsync()
-  } catch (error) {
-    console.warn('[TradeTrace] 关闭数据库失败', error)
-  }
+  // 关不掉就把错误抛出去：调用方接下来要删库文件，连接还开着时删会留下一份坏库
+  await current.database.closeAsync()
 }

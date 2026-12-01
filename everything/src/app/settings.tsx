@@ -5,7 +5,6 @@ import { Button, Card, ConfirmDialog, Field, Loading, Screen, TopBar } from '@/c
 import { loadMarketConfig, saveMarketConfig, validateMarketUrl } from '@/data/market-config'
 import type { MarketConfig } from '@/data/market-config'
 import { loadStockDictionary, testMarketConnection } from '@/data/market-service'
-import { appendSyncOverride } from '@/data/repository'
 import { applyPull, discardPull, preparePull, pushToCloud } from '@/data/sync'
 import type { PendingPull } from '@/data/sync'
 import {
@@ -149,18 +148,19 @@ export default function SettingsScreen() {
     if (!pending) return
     setBusy('download')
     const saved = await persist()
-    const result = saved ? await applyPull(pending) : { ok: false, message: '配置保存失败' }
-    if (saved && result.ok && result.state) {
+    if (!saved) {
+      // 配置没保存成功就不替换，临时文件也要清掉，否则会留在数据库目录里
+      await discardPull(pending.path)
+      setPending(null)
+      setBusy(null)
+      return
+    }
+    const result = await applyPull(saved, pending)
+    if (result.ok && result.state) {
       actions.replaceState(result.state)
       const next = { ...saved, lastSyncAt: nowIso() }
       await saveSyncConfig(next)
       setConfig(next)
-      await appendSyncOverride({
-        at: nowIso(),
-        remoteDeviceId: saved.remoteDeviceId,
-        localRevision: pending.localRevision,
-        remoteRevision: pending.remoteRevision,
-      })
     }
     setPending(null)
     setBusy(null)

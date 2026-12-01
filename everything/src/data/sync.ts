@@ -1,7 +1,9 @@
 import { File } from 'expo-file-system'
 
 import { adoptDatabaseFile } from './db/store'
-import { LOCAL_SCHEMA_VERSION, downloadDatabaseFile, uploadDatabaseFile } from './remote-file'
+import { SCHEMA_VERSION } from './db/schema'
+import { appendSyncOverride } from './repository'
+import { downloadDatabaseFile, uploadDatabaseFile } from './remote-file'
 import { isSyncConfigured } from './sync-config'
 import type { SyncConfig } from './sync-config'
 import {
@@ -63,16 +65,16 @@ export async function preparePull(
   if (!isSyncConfigured(config)) return { ok: false, message: '请先填写坚果云账号与应用密码' }
   if (!config.remoteDeviceId) return { ok: false, message: '请先填写远程设备 ID' }
 
-  const downloaded = await downloadDatabaseFile(config, config.remoteDeviceId, String(Date.now()))
+  const downloaded = await downloadDatabaseFile(config, config.remoteDeviceId, 'prepare')
   if (!downloaded.ok || !downloaded.path) {
     return { ok: false, message: downloaded.message }
   }
 
-  if (!isSchemaCompatible(LOCAL_SCHEMA_VERSION, downloaded.schemaVersion ?? 0)) {
+  if (!isSchemaCompatible(SCHEMA_VERSION, downloaded.schemaVersion ?? 0)) {
     await discardPull(downloaded.path)
     return {
       ok: false,
-      message: describeIncompatibleSchema(LOCAL_SCHEMA_VERSION, downloaded.schemaVersion ?? 0),
+      message: describeIncompatibleSchema(SCHEMA_VERSION, downloaded.schemaVersion ?? 0),
     }
   }
 
@@ -93,10 +95,20 @@ export async function preparePull(
   }
 }
 
-/** 用户确认后用远端库整体替换本机库，返回替换后的状态 */
-export async function applyPull(pending: PendingPull): Promise<PullResult> {
+/**
+ * 用户确认后用远端库整体替换本机库。
+ *
+ * 覆盖记录也在这里写：它属于「同步做了什么」的一部分，不该散到页面里。
+ */
+export async function applyPull(config: SyncConfig, pending: PendingPull): Promise<PullResult> {
   try {
     const result = await adoptDatabaseFile(pending.path)
+    await appendSyncOverride({
+      at: new Date().toISOString(),
+      remoteDeviceId: config.remoteDeviceId,
+      localRevision: pending.localRevision,
+      remoteRevision: pending.remoteRevision,
+    })
     return {
       ok: true,
       message: `已用云端数据替换本机（第 ${pending.remoteRevision} 次变更）`,

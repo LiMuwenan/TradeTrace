@@ -2,10 +2,10 @@ import { File } from 'expo-file-system'
 import * as SQLite from 'expo-sqlite'
 
 import { getDatabasePath } from './db/expo'
-import { SCHEMA_VERSION } from './db/schema'
+import { flushWrites } from './db/store'
 import { remoteUrl } from './sync-config'
 import type { SyncConfig } from './sync-config'
-import { encodeBasicAuth, ensureFolders } from './webdav'
+import { basicAuthHeader, ensureFolders } from './webdav'
 
 /**
  * 库文件的远端读写：`PUT` 上传、`GET` 下载、打开远端库读版本。
@@ -32,14 +32,20 @@ export interface RemoteDownloadResult extends RemoteFileResult {
 /** WebDAV PUT 真正写入成功的状态；202 之类的「已接受」不算 */
 const PUT_SUCCESS_STATUSES = new Set([200, 201, 204])
 
-/** 临时库名带时间戳，避免两次下载互相覆盖 */
-function tempName(stamp: string): string {
-  return `incoming-${stamp}.sqlite`
+/** 临时库的用途：`prepare` 是待裁决的下载，`verify` 是上传后的回读校验 */
+export type TempPurpose = 'prepare' | 'verify'
+
+/**
+ * 临时库文件名。带用途与时间戳：
+ * 用途让人一眼看出这个文件能删还是不能删，时间戳避免两次下载互相覆盖。
+ */
+function tempName(purpose: TempPurpose): string {
+  return `incoming-${purpose}-${Date.now()}.sqlite`
 }
 
 function authHeaders(config: SyncConfig): Record<string, string> {
   return {
-    Authorization: `Basic ${encodeBasicAuth(config.username, config.password)}`,
+    Authorization: basicAuthHeader(config),
     'Content-Type': 'application/octet-stream',
   }
 }
@@ -78,6 +84,9 @@ export async function uploadDatabaseFile(
   const file = new File(path)
   if (!file.exists) return { ok: false, status: 0, message: '本机库文件不存在，无法上传' }
 
+  // 先把队列里还没落盘的变更写完，否则上传的是一份过期的库
+  await flushWrites()
+
   const url = remoteUrl(config, deviceId)
   const headers = authHeaders(config)
   const attempt = () => file.upload(url, { httpMethod: 'PUT', headers })
@@ -95,7 +104,7 @@ export async function uploadDatabaseFile(
       return { ok: false, status: result.status, message: `上传失败：HTTP ${result.status}${snippet(result.body)}` }
     }
 
-    const check = await downloadDatabaseFile(config, deviceId, `verify-${Date.now()}`)
+    const check = await downloadDatabaseFile(config, deviceId, 'verify')
     if (!check.ok || !check.path) {
       return { ok: false, status: check.status, message: `上传后校验失败：${check.message}` }
     }
@@ -129,19 +138,19 @@ export async function uploadDatabaseFile(
 export async function downloadDatabaseFile(
   config: SyncConfig,
   deviceId: string,
-  stamp: string,
+  purpose: TempPurpose,
 ): Promise<RemoteDownloadResult> {
   const dir = databaseDirectory()
   if (!dir) return { ok: false, status: 0, message: '本机数据库尚未就绪，请稍后重试' }
 
-  const name = tempName(stamp)
+  const name = tempName(purpose)
   const destination = new File(dir, name)
   const url = remoteUrl(config, deviceId)
 
   try {
     if (destination.exists) destination.delete()
     const downloaded = await File.downloadFileAsync(url, destination, {
-      headers: { Authorization: `Basic ${encodeBasicAuth(config.username, config.password)}` },
+      headers: { Authorization: basicAuthHeader(config) },
       idempotent: true,
     })
     if (!downloaded) {
@@ -215,6 +224,3 @@ async function readRemoteDatabase(name: string): Promise<InspectResult> {
     }
   }
 }
-
-/** 本机表结构版本，供比较时使用 */
-export const LOCAL_SCHEMA_VERSION = SCHEMA_VERSION

@@ -42,27 +42,13 @@ export function encodeBasicAuth(username: string, password: string): string {
   return output
 }
 
-export interface WebDavResult {
-  ok: boolean
-  status: number
-  message: string
+/** 所有 WebDAV 请求共用的鉴权头 */
+export function basicAuthHeader(config: SyncConfig): string {
+  return `Basic ${encodeBasicAuth(config.username, config.password)}`
 }
 
-export interface WebDavDownloadResult extends WebDavResult {
-  content: string
-}
-
-function authHeaders(config: SyncConfig, contentType = false): Record<string, string> {
-  const headers: Record<string, string> = {
-    Authorization: `Basic ${encodeBasicAuth(config.username, config.password)}`,
-  }
-  if (contentType) headers['Content-Type'] = 'application/json; charset=utf-8'
-  return headers
-}
-
-function networkMessage(error: unknown): string {
-  const detail = error instanceof Error ? error.message : String(error)
-  return `网络请求失败（Web 端可能被浏览器跨域策略拦截，Android 端可正常使用）：${detail}`
+function authHeaders(config: SyncConfig): Record<string, string> {
+  return { Authorization: basicAuthHeader(config) }
 }
 
 function folderUrl(config: SyncConfig, folder: string): string {
@@ -83,94 +69,4 @@ export async function ensureFolders(config: SyncConfig, deviceId: string): Promi
     }
   }
   return true
-}
-
-/** WebDAV PUT 真正写入成功的标准状态，避免把 202 等“已接受但未完成”误报为成功 */
-const PUT_SUCCESS_STATUSES = new Set([200, 201, 204])
-
-export async function uploadStateFile(
-  config: SyncConfig,
-  deviceId: string,
-  content: string,
-): Promise<WebDavResult> {
-  const url = folderUrl(config, remotePath(deviceId))
-  const put = () =>
-    fetch(url, { method: 'PUT', headers: authHeaders(config, true), body: content })
-
-  try {
-    let response = await put()
-    if (response.status === 409) {
-      if (!(await ensureFolders(config, deviceId))) {
-        return { ok: false, status: 409, message: '云端目录创建失败，请检查应用密码权限' }
-      }
-      response = await put()
-    }
-    if (response.ok && !PUT_SUCCESS_STATUSES.has(response.status)) {
-      return {
-        ok: false,
-        status: response.status,
-        message: `上传失败：服务端返回意外的 HTTP ${response.status}`,
-      }
-    }
-    if (!response.ok) {
-      const detail = await response.text()
-      return {
-        ok: false,
-        status: response.status,
-        message: `上传失败：HTTP ${response.status}${detail ? ` ${detail.slice(0, 120)}` : ''}`,
-      }
-    }
-
-    // PUT 返回 2xx 不代表文件真的落地，回读一次避免“提示成功但云端没有”。
-    try {
-      const check = await fetch(url, { method: 'GET', headers: authHeaders(config) })
-      if (!check.ok) {
-        return {
-          ok: false,
-          status: check.status,
-          message: `上传后校验失败：云端未找到文件（HTTP ${check.status}）`,
-        }
-      }
-      const actual = await check.text()
-      if (actual !== content) {
-        return {
-          ok: false,
-          status: check.status,
-          message: '上传后校验失败：云端内容与本机不一致',
-        }
-      }
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      return { ok: false, status: 0, message: `上传后校验失败：${detail}` }
-    }
-
-    return { ok: true, status: response.status, message: `上传成功（HTTP ${response.status}）` }
-  } catch (error) {
-    return { ok: false, status: 0, message: networkMessage(error) }
-  }
-}
-
-export async function downloadStateFile(
-  config: SyncConfig,
-  deviceId: string,
-): Promise<WebDavDownloadResult> {
-  const url = folderUrl(config, remotePath(deviceId))
-  try {
-    const response = await fetch(url, { method: 'GET', headers: authHeaders(config) })
-    // 坚果云在父目录不存在时也会返回 409，不能只按 404 判断“文件不存在”。
-    if (response.status === 404 || response.status === 409) {
-      return {
-        ok: false,
-        status: response.status,
-        content: '',
-        message: `远程设备还没有上传过数据，或云端目录尚未创建（HTTP ${response.status}）`,
-      }
-    }
-    if (!response.ok) {
-      return { ok: false, status: response.status, content: '', message: `下载失败：HTTP ${response.status}` }
-    }
-    return { ok: true, status: response.status, content: await response.text(), message: '下载成功' }
-  } catch (error) {
-    return { ok: false, status: 0, content: '', message: networkMessage(error) }
-  }
 }

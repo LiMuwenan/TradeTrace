@@ -121,11 +121,23 @@ export async function adoptDatabaseFile(sourcePath: string): Promise<LoadStateRe
   await closeDatabase()
 
   const target = new File(targetPath)
-  if (target.exists) target.delete()
+  const backup = new File(`${targetPath}.bak`)
+  if (backup.exists) backup.delete()
+  // 先把旧库改名而不是直接删：移动新文件失败时还能换回来，不然两头都没有
+  if (target.exists) target.move(backup)
+
   const journal = new File(`${targetPath}-journal`)
   if (journal.exists) journal.delete()
 
-  new File(sourcePath).move(target)
+  try {
+    new File(sourcePath).move(target)
+  } catch (error) {
+    if (backup.exists) backup.move(target)
+    persisted = null
+    booting = null
+    throw error
+  }
+  if (backup.exists) backup.delete()
 
   persisted = null
   booting = null
