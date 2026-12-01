@@ -18,13 +18,40 @@ import numpy as np
 import pandas as pd
 
 from app.config import Settings
-from app.services.signals import signal_at, trading_bars
+from app.services.signals import (
+    TOUCH_CROSS_DOWN,
+    TOUCH_CROSS_UP,
+    TOUCH_DOWN,
+    TOUCH_NONE,
+    TOUCH_UP,
+    signal_at,
+    touch_type,
+    trading_bars,
+)
 from app.storage.parquet_store import MarketDataError, ParquetStore
 
 TREND = "trend"
 OVERSOLD = "oversold"
 VOLUME = "volume"
 VALUE = "value"
+MA_TOUCH = "ma_touch"
+
+# 方向看当日与均线的关系（四态），不看收盘落在哪一侧：那是 closeSide 的职责，
+# 混用会把「下探回升」错判成向上。
+SIDE_ANY = "any"
+SIDE_UP = "up"
+SIDE_DOWN = "down"
+SIDE_LABELS = {SIDE_ANY: "任一", SIDE_UP: "上穿", SIDE_DOWN: "下穿"}
+SIDE_TOUCH_TYPES = {
+    SIDE_UP: (TOUCH_CROSS_UP, TOUCH_UP),
+    SIDE_DOWN: (TOUCH_CROSS_DOWN, TOUCH_DOWN),
+}
+TOUCH_LABELS = {
+    TOUCH_CROSS_UP: "上穿",
+    TOUCH_CROSS_DOWN: "下穿",
+    TOUCH_UP: "上探未过",
+    TOUCH_DOWN: "下探回升",
+}
 PRESETS: dict[str, dict] = {
     TREND: {
         "id": TREND,
@@ -93,6 +120,28 @@ PRESETS: dict[str, dict] = {
                 "options": [20, 30],
                 "default": 20,
             }
+        ],
+    },
+    MA_TOUCH: {
+        "id": MA_TOUCH,
+        "label": "均线到线",
+        "description": "当日盘中碰到所选均线，按触碰方向列出",
+        "defaults": {"window": 20, "side": "any"},
+        "params": [
+            {
+                "name": "window",
+                "label": "均线",
+                "type": "enum",
+                "options": [5, 20, 60],
+                "default": 20,
+            },
+            {
+                "name": "side",
+                "label": "方向",
+                "type": "enum",
+                "options": [SIDE_ANY, SIDE_UP, SIDE_DOWN],
+                "default": SIDE_ANY,
+            },
         ],
     },
 }
@@ -225,7 +274,8 @@ def run_preset(
 
 def _normalize_params(
     preset_id: str, params: dict[str, Any] | None
-) -> tuple[int | float, ...]:
+) -> tuple[int | float | str, ...]:
+    """把请求参数收敛成缓存 key 用的元组；`side` 是字符串，注解必须容得下它。"""
     if preset_id == TREND:
         return (_choice_int(params, _param_spec(TREND, "n")),)
     if preset_id == OVERSOLD:
@@ -237,6 +287,11 @@ def _normalize_params(
         return (_choice_float(params, _param_spec(VOLUME, "k")),)
     if preset_id == VALUE:
         return (_choice_int(params, _param_spec(VALUE, "pct")),)
+    if preset_id == MA_TOUCH:
+        return (
+            _choice_int(params, _param_spec(MA_TOUCH, "window")),
+            _side(params, _param_spec(MA_TOUCH, "side")),
+        )
     raise UnknownPreset(f"未知筛选方案：{preset_id}")
 
 
@@ -285,9 +340,21 @@ def _threshold_message(spec: dict) -> str:
     return f"{spec['label']}应为 {spec.get('min', 10):g}–{spec.get('max', 30):g}"
 
 
+def _side(params: dict[str, Any] | None, spec: dict) -> str:
+    """方向只有 any / up / down 三个值；报错给中文词，不把原始取值抛给用户。"""
+    raw = (params or {}).get(spec["name"], spec["default"])
+    value = "" if raw is None else str(raw)
+    if value not in spec["options"]:
+        raise InvalidScreenParam(f"方向应为 {' 或 '.join(SIDE_LABELS.values())}")
+    return value
+
+
 @lru_cache(maxsize=128)
 def _cached_run(
-    parquet_dir: str, trade_date: str, preset_id: str, params: tuple[int | float, ...]
+    parquet_dir: str,
+    trade_date: str,
+    preset_id: str,
+    params: tuple[int | float | str, ...],
 ) -> dict:
     store = ParquetStore(parquet_dir)
     if preset_id == TREND:
@@ -298,6 +365,8 @@ def _cached_run(
         return _run_volume(store, trade_date, float(params[0]))
     if preset_id == VALUE:
         return _run_value(store, trade_date, int(params[0]))
+    if preset_id == MA_TOUCH:
+        return _run_ma_touch(store, trade_date, int(params[0]), str(params[1]))
     raise UnknownPreset(f"未知筛选方案：{preset_id}")
 
 
@@ -625,6 +694,81 @@ def _run_value(store: ParquetStore, trade_date: str, pct: int) -> dict:
         ranking={"metric": "ep", "direction": "desc", "label": "E/P"},
         universe_count=universe_count,
         items=top,
+        total=total,
+    )
+
+
+def _run_ma_touch(store: ParquetStore, trade_date: str, window_size: int, side: str) -> dict:
+    """均线到线：盘中与所选均线发生关系（四态任一），再按方向收窄。
+
+    判定不在这里，调用 `signals.touch_type`——与快照、日报共用一份口径。
+    比均线窗口多取一天，昨日均线要用；`none` 不命中。均线非有限或 ≤ 0 时跳过，
+    不拿 0 兜底（否则「算不出来」会被当成「没到线」或「精准贴线」）。
+    """
+    window = _load_window(store, trade_date, max(MIN_BARS, window_size + 1))
+    matches = set(SIDE_TOUCH_TYPES.get(side, ())) if side != SIDE_ANY else None
+    hits: list[tuple[int, float, str, dict]] = []
+    universe_count = 0
+
+    for start, end in zip(window.starts, window.ends):
+        if end - start < MIN_BARS:
+            continue
+        last = end - 1
+        if not _in_universe(window, last, trade_date):
+            continue
+        universe_count += 1
+
+        # 只有 60 根查 MA60 时凑不出昨日均线，按数据不足跳过，与现有方案同形
+        if end - start < window_size + 1:
+            continue
+        adj = window.adj[start:end]
+        ma = float(adj[-window_size:].mean())
+        previous_ma = float(adj[-window_size - 1 : -1].mean())
+        if not np.isfinite(ma) or ma <= 0:
+            continue
+        if not np.isfinite(previous_ma) or previous_ma <= 0:
+            continue
+
+        touch = touch_type(
+            adj_open=float(window.open[last] * window.back_factor[last]),
+            adj_high=float(window.adj_high[last]),
+            adj_low=float(window.adj_low[last]),
+            adj_close=float(adj[-1]),
+            ma=ma,
+            prev_adj_close=float(adj[-2]),
+            prev_ma=previous_ma,
+        )
+        if touch is None or touch == TOUCH_NONE:
+            continue
+        if matches is not None and touch not in matches:
+            continue
+
+        close_adj = float(adj[-1])
+        deviation = round((close_adj - ma) / ma * 100, 2)
+        code = str(window.codes[start])
+        item = _item(
+            code,
+            window.frame.iloc[last].to_dict(),
+            f"MA{window_size} {TOUCH_LABELS[touch]}，收盘 {deviation:+.1f}%",
+        )
+        item.update({"ma": round(ma, 4), "deviationPct": deviation, "touchType": touch})
+        # 收盘站上优先 → 成交额降序 → 代码升序
+        hits.append((0 if close_adj >= ma else 1, -float(window.amount[last]), code, item))
+
+    hits.sort(key=lambda row: (row[0], row[1], row[2]))
+    total = len(hits)
+    return _result(
+        trade_date=trade_date,
+        preset=MA_TOUCH,
+        params={"window": window_size, "side": side},
+        ranking={
+            "metric": "deviationPct",
+            "direction": "asc",
+            "label": "贴近均线",
+            "note": "收盘站上优先",
+        },
+        universe_count=universe_count,
+        items=[row[3] for row in hits],
         total=total,
     )
 

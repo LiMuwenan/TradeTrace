@@ -29,17 +29,27 @@ def seed(settings) -> None:
     write_market(settings, rows)
 
 
-def test_metadata_lists_four_presets(local_settings):
+def test_metadata_lists_five_presets(local_settings):
     response = make_client(local_settings).get("/api/v1/screenings")
 
     assert response.status_code == 200
     items = response.json()["data"]["items"]
-    assert [item["id"] for item in items] == ["trend", "oversold", "volume", "value"]
+    assert [item["id"] for item in items] == [
+        "trend",
+        "oversold",
+        "volume",
+        "value",
+        "ma_touch",
+    ]
     assert items[0]["defaults"] == {"n": 60}
     assert items[0]["params"][0]["options"] == [20, 60]
     assert items[1]["defaults"] == {"n": 20, "threshold": 15}
     assert items[2]["defaults"] == {"k": 2.5}
     assert items[3]["defaults"] == {"pct": 20}
+    assert items[4]["defaults"] == {"window": 20, "side": "any"}
+    assert [param["name"] for param in items[4]["params"]] == ["window", "side"]
+    assert items[4]["params"][0]["options"] == [5, 20, 60]
+    assert items[4]["params"][1]["options"] == ["any", "up", "down"]
 
 
 def test_trend_run_returns_items_with_names(local_settings):
@@ -216,3 +226,41 @@ def test_cache_reuses_same_params_and_recomputes_for_new_n(local_settings, monke
 
     assert client.get("/api/v1/screenings/trend", params={"n": 20}).status_code == 200
     assert calls == [60, 20]
+
+
+def test_ma_touch_run_and_param_validation(local_settings):
+    screening.clear_cache()
+    write_market(
+        local_settings,
+        market_rows(
+            CODE,
+            [10.0] * 60 + [10.5],
+            opens=[10.0] * 60 + [9.5],
+            highs=[10.0] * 60 + [10.5],
+            lows=[10.0] * 60 + [9.4],
+        ),
+    )
+    client = make_client(local_settings)
+
+    response = client.get(
+        "/api/v1/screenings/ma_touch", params={"window": 5, "side": "up"}
+    )
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["params"] == {"window": 5, "side": "up"}
+    assert data["items"][0]["ma"] == 10.1
+    assert data["items"][0]["touchType"] == "cross_up"
+    assert data["items"][0]["evidence"] == "MA5 上穿，收盘 +4.0%"
+
+    down = client.get("/api/v1/screenings/ma_touch", params={"window": 5, "side": "down"})
+    assert down.json()["data"]["total"] == 0
+
+    assert client.get(
+        "/api/v1/screenings/ma_touch", params={"window": 10}
+    ).status_code == 400
+    bad_side = client.get(
+        "/api/v1/screenings/ma_touch", params={"window": 20, "side": "sideways"}
+    )
+    assert bad_side.status_code == 400
+    assert bad_side.json() == {"code": 400, "message": "方向应为 任一 或 上穿 或 下穿"}
