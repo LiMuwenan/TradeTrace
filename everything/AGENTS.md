@@ -1,6 +1,6 @@
 # TradeTrace / everything — 开发规则
 
-Expo + React Native 交易记录应用，同一套代码同时支持 **Web 浏览器** 与 **Android App**。
+Expo + React Native 交易记录应用，运行在 **Android App** 上（本应用不面向浏览器，见 ADR 0015 决策 6）。
 本目录是 `TradeTrace` monorepo 的一部分：`lianghua/` 是 Python + FastAPI 量化后端，**当前阶段不要修改 `lianghua/` 下任何文件**，也不要主动开始前后端对接。
 
 ## Expo 版本会持续破坏兼容 —— 不要凭记忆写 API
@@ -17,12 +17,10 @@ Windows PowerShell 禁止运行 `.ps1`，必须用 `npm.cmd` / `npx.cmd`：
 
 ```bash
 npm.cmd install                 # 安装依赖
-npm.cmd run web                 # Web 开发服务器（http://localhost:8081）
 npm.cmd start                   # Expo 开发服务器（Expo Go 扫码跑 Android）
 npm.cmd run android             # 本地原生 Android（需 Android SDK）
 npm.cmd run typecheck           # tsc --noEmit
 npm.cmd run test                # vitest run
-npm.cmd run export:web          # 静态 Web 构建
 npx.cmd expo export -p android  # Android bundle 构建验证
 npx.cmd expo install <pkg>      # 新增依赖只能用它，保证 SDK 版本兼容
 npx.cmd expo install --check    # 检查依赖版本是否匹配 SDK
@@ -32,7 +30,7 @@ npx.cmd expo install --check    # 检查依赖版本是否匹配 SDK
 
 ```
 everything/
-├── app.json                 # Expo 配置（包名、splash、typedRoutes、web 输出模式）
+├── app.json                 # Expo 配置（包名、splash、typedRoutes、React Compiler）
 ├── package.json             # 脚本与依赖
 ├── src/
 │   ├── app/                 # Expo Router 路由，只有这里放页面
@@ -119,9 +117,8 @@ AI 产生的规划文档与执行文档**统一存放在本项目的 `docs/` 目
 
 1. `npm.cmd run typecheck` —— 0 error。
 2. `npm.cmd run test` —— 全部通过，并确认新增逻辑有用例覆盖。
-3. `npm.cmd run export:web` —— 构建成功。
-4. `npx.cmd expo export -p android` —— Android bundle 构建成功（本机无 Android SDK 时以此代替真机编译）。
-5. 涉及 UI 的改动：启动 `npm.cmd run web`（或 `expo export -p web` + 静态服务器），在浏览器实测受影响页面：渲染、交互、空状态、保存后刷新是否持久化，并确认 console 无报错。
-6. 涉及同步的改动：至少验证配置保存与持久化、按钮禁用逻辑、二次确认弹窗；真实 WebDAV 上传/下载需在 Android 端或用真实坚果云账号验证，Web 端受 CORS 限制属已知情况。
-7. 结构或口径变化时同步更新 `README.md`。
-8. 汇报时给出实际命令结果（用例数、构建状态），不要只说“已通过”。
+3. `npx.cmd expo export -p android` —— Android bundle 构建成功（本机无 Android SDK 时以此代替真机编译）。
+4. 涉及 UI 的改动：在 Expo Go（扫码）或已连接的 Android 设备上实测受影响页面：渲染、交互、空状态、保存后刷新是否持久化，并确认 console 无报错。
+5. 涉及同步的改动：至少验证配置保存与持久化、按钮禁用逻辑、二次确认弹窗；真实 WebDAV 上传/下载需用真实坚果云账号在 Android 端验证。
+6. 结构或口径变化时同步更新 `README.md`。
+7. 汇报时给出实际命令结果（用例数、构建状态），不要只说“已通过”。

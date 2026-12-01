@@ -697,7 +697,7 @@ const styles = StyleSheet.create({
   switchKnobOn: { transform: [{ translateX: 18 }] },
   modalRoot: {
     flex: 1,
-    justifyContent: Platform.OS === 'web' ? 'center' : 'flex-end',
+    justifyContent: 'flex-end',
     alignItems: 'center',
   },
   backdrop: {
@@ -711,12 +711,12 @@ const styles = StyleSheet.create({
   sheet: {
     width: '100%',
     maxWidth: layout.sheetWidth,
-    maxHeight: Platform.OS === 'web' ? '84%' : '88%',
+    maxHeight: '88%',
     backgroundColor: colors.bg,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
-    borderBottomLeftRadius: Platform.OS === 'web' ? radius.xl : 0,
-    borderBottomRightRadius: Platform.OS === 'web' ? radius.xl : 0,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
     overflow: 'hidden',
   },
   sheetHeader: {

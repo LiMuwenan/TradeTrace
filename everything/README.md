@@ -1,6 +1,6 @@
 # TradeTrace App
 
-证券交易记录应用，React Native + Expo 实现，同一套代码运行在 **Web 浏览器** 与 **Android** 上。属于 TradeTrace 项目（与 `lianghua` 量化平台合并后的交易记录端）。
+证券交易记录应用，React Native + Expo 实现，运行在 **Android** 上。属于 TradeTrace 项目（与 `lianghua` 量化平台合并后的交易记录端）。
 
 ## 技术栈
 
@@ -10,14 +10,13 @@
 | 路由 | Expo Router（`src/app` 文件式路由） |
 | 语言 | TypeScript（strict） |
 | 状态 | React Context + 纯函数状态变换 |
-| 本地存储 | AsyncStorage（Web 走 localStorage，Android 走原生存储） |
+| 本地存储 | AsyncStorage（Android 原生存储） |
 | 测试 | Vitest（领域统计逻辑，纯 TS 无原生依赖） |
 
 ## 启动
 
 ```bash
 npm install
-npm run web        # 浏览器访问 http://localhost:8081
 npm run android    # 需要 Android 模拟器或已连接设备（Expo Go / 开发构建）
 ```
 
@@ -26,7 +25,6 @@ npm run android    # 需要 Android 模拟器或已连接设备（Expo Go / 开�
 ```bash
 npm run typecheck  # tsc --noEmit
 npm run test       # vitest run
-npm run export:web # 导出静态站点到 dist/
 ```
 
 本机未安装 Android SDK，Android 端当前通过 **Expo Go 扫码** 验证；需要独立 APK 时使用 EAS Build。
@@ -114,7 +112,6 @@ src/
 - 下载：读取「远程设备 ID」对应目录的文件，校验格式后与本机数据**按实体合并**（新增并入、较新修改生效、删除不复活），并记录冲突条目；坚果云对目录/文件不存在返回 409 时按「远程设备尚未上传」处理
 - 兼容：云端若为 v1 格式（旧版 App 上传的整包数据），会自动迁移后再合并
 - 配置（含应用密码）仅保存在本机 AsyncStorage，不随同步文件上传
-- Web 端受浏览器跨域（CORS）限制，坚果云 WebDAV 通常无法直连；Android 端正常
 
 ## 说明
 
