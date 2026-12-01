@@ -1,4 +1,4 @@
-import { normalizeBaseUrl, SYNC_FOLDER, remotePath } from './sync-config'
+import { SYNC_FOLDER, normalizeBaseUrl } from './sync-config'
 import type { SyncConfig } from './sync-config'
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'

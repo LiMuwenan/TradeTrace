@@ -2,6 +2,9 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
+    // 与 AGENTS.md「不保留未使用变量/导入」对齐：让编译器替你守住，而不是靠 review 时用眼睛找
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "paths": {
       "@/*": [
         "./src/*"

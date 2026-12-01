@@ -4,23 +4,15 @@ import { readTradeState } from './db/load'
 import { importFullState, writeTradeState } from './db/persist'
 import { ensureSchema } from './db/schema'
 import type { Db } from './db/types'
+import { loadLegacyRaw, markLegacyMigrated } from './legacy-storage'
 import { detectStateVersion, normalizeState } from './migrate'
-import type { MergeConflict } from './merge'
-import { loadLegacyRaw, markLegacyMigrated } from './storage'
 import { createDeviceId, loadSyncConfig } from './sync-config'
 import { createEmptyState } from './types'
 import type { TradeState } from './types'
 
-/** 冲突日志：只保留最近 50 条，避免无限增长 */
-const CONFLICT_KEY = 'tradetrace/conflicts/v1'
-const CONFLICT_LIMIT = 50
 /** 设备间覆盖记录。整库替换之后不再有「实体冲突」，只记「谁覆盖了谁」 */
 const OVERRIDE_KEY = 'tradetrace/sync-overrides/v1'
 const OVERRIDE_LIMIT = 50
-
-export interface ConflictLogEntry extends MergeConflict {
-  at: string
-}
 
 function nowIso(): string {
   return new Date().toISOString()
@@ -28,18 +20,6 @@ function nowIso(): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isConflictEntry(value: unknown): value is ConflictLogEntry {
-  if (!isRecord(value)) return false
-  return (
-    typeof value.entity === 'string' &&
-    typeof value.id === 'string' &&
-    typeof value.localUpdatedAt === 'string' &&
-    typeof value.remoteUpdatedAt === 'string' &&
-    (value.winner === 'local' || value.winner === 'remote') &&
-    typeof value.at === 'string'
-  )
 }
 
 export interface LoadStateResult {
@@ -117,49 +97,6 @@ export async function loadState(db: Db | null): Promise<LoadStateResult> {
 
   if (raw.status === 'ok') await markLegacyMigrated(raw.key)
   return { state, persisted: true }
-}
-
-export async function loadConflictLog(): Promise<ConflictLogEntry[]> {
-  try {
-    const raw = await AsyncStorage.getItem(CONFLICT_KEY)
-    if (!raw) return []
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter(isConflictEntry)
-  } catch (error) {
-    console.warn('[TradeTrace] 读取冲突日志失败', error)
-    return []
-  }
-}
-
-function sameConflict(a: MergeConflict, b: MergeConflict): boolean {
-  return (
-    a.entity === b.entity &&
-    a.id === b.id &&
-    a.localUpdatedAt === b.localUpdatedAt &&
-    a.remoteUpdatedAt === b.remoteUpdatedAt
-  )
-}
-
-/** 新冲突写在前，最多保留 50 条；重复合并同一份云端数据不会重复记账 */
-export async function appendConflictLog(
-  conflicts: MergeConflict[],
-  now: string = nowIso(),
-): Promise<ConflictLogEntry[]> {
-  const existing = await loadConflictLog()
-  if (conflicts.length === 0) return existing
-  const fresh = conflicts.filter((item) => !existing.some((entry) => sameConflict(entry, item)))
-  if (fresh.length === 0) return existing
-  const next = [...fresh.map((item) => ({ ...item, at: now })), ...existing].slice(
-    0,
-    CONFLICT_LIMIT,
-  )
-  try {
-    await AsyncStorage.setItem(CONFLICT_KEY, JSON.stringify(next))
-  } catch (error) {
-    console.warn('[TradeTrace] 保存冲突日志失败', error)
-  }
-  return next
 }
 
 /** 一次「用云端库覆盖本机库」的记录 */

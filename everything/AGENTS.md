@@ -48,12 +48,14 @@ everything/
 │   │   ├── types.ts         # Account/Stock/TransactionTrade/TTrade/TradeState
 │   │   ├── stats.ts         # 收益统计口径（唯一权威实现）
 │   │   ├── state.ts         # 增删改与级联删除（纯函数）
-│   │   ├── storage.ts       # 旧 JSON 的只读入口 + 迁移后改名留档（不再是日常读写路径）
+│   │   ├── legacy-storage.ts# 旧 JSON 的只读入口 + 迁移后改名留档（已不是日常读写路径）
 │   │   ├── db/              # SQLite 存储层（唯一真相源）
 │   │   ├── trade-context.tsx# React Context + 持久化
 │   │   ├── sync-config.ts   # 坚果云配置（设备 ID、账号、应用密码）
-│   │   ├── webdav.ts        # WebDAV PUT/GET/MKCOL 客户端
-│   │   └── sync.ts          # 同步文件序列化与上传下载
+│   │   ├── webdav.ts        # WebDAV 目录创建与鉴权头
+│   │   ├── remote-file.ts   # 库文件的上传/下载/读远端版本
+│   │   ├── sync-file.ts     # 同步的纯逻辑：版本比较与文案
+│   │   └── sync.ts          # 同步编排：上传 / 准备下载 / 应用覆盖
 │   ├── theme/tokens.ts      # 颜色、间距、圆角、字体
 │   └── utils/               # format.ts（数字/日期）、navigation.ts（goBack）
 ├── docs/                    # AI 规划与执行文档
@@ -67,7 +69,7 @@ everything/
 - **只有 `src/app/` 下的文件是路由**，组件、hooks、工具一律放在 `src/app/` 之外。
 - 路径别名 `@/*` 指向 `src/*`。
 - 统计逻辑只能写在 `src/data/stats.ts`，页面只负责展示，不得在页面里另行计算收益。
-- 数据读写统一走 `TradeProvider` 的 `actions`，页面不要直接调用 `storage.ts` 或 `db/`。
+- 数据读写统一走 `TradeProvider` 的 `actions`，页面不要直接调用 `legacy-storage.ts` 或 `db/`。
 
 ## AI 规划文档与执行文档
 

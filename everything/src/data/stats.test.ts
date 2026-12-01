@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { mergeStates } from './merge'
 import {
   accountProfit,
   accountRows,
@@ -198,42 +197,13 @@ describe('软删除过滤', () => {
     expect(mergedProfit(state)).toBe(200)
   })
 
-  it('账户已删除后本机新增的股票交易不计入合并收益', () => {
+  it('账户被删除后其下股票与流水一并失效，收益归零', () => {
     const local = buildState()
-    const accountId = local.accounts[0].id
-    // 远端在 T2 删除了账户与其下股票；本机在 T3 又给该账户加了新股票
-    const remote = deleteAccount(local, accountId, T2)
-    let next = addStock(local, { accountId, name: '平安银行', code: '000001' }, T3)
-    const newStock = next.stocks.find((item) => item.id !== local.stocks[0].id)
-    expect(newStock).toBeDefined()
-    next = addTransaction(
-      next,
-      { stockId: newStock!.id, date: '2026-01-05', price: 8, shares: 100, commission: 2, type: '买入' },
-      T3,
-    )
+    const deleted = deleteAccount(local, local.accounts[0].id, T2)
 
-    const merged = mergeStates(next, remote, T3).state
-    expect(merged.accounts[0].deletedAt).toBe(T2)
-    expect(merged.stocks.filter((item) => !item.deletedAt)).toHaveLength(1)
-    expect(mergedProfit(merged)).toBe(0)
-  })
-})
-
-describe('合并后统计', () => {
-  it('覆盖双端交易', () => {
-    const local = buildState()
-    const remote = createEmptyState('remote-device', T0)
-    remote.transactions.push(
-      trade({
-        id: 'remote-1',
-        stockId: local.stocks[0].id,
-        type: '买入',
-        price: 10,
-        shares: 100,
-      }),
-    )
-    const merged = mergeStates(local, remote, T3).state
-    expect(mergedProfit(merged)).toBe(-800)
-    expect(stockTransactions(merged, local.stocks[0].id)).toHaveLength(3)
+    expect(deleted.accounts[0].deletedAt).toBe(T2)
+    expect(deleted.stocks.filter((item) => !item.deletedAt)).toHaveLength(0)
+    expect(mergedProfit(deleted)).toBe(0)
+    expect(stockTransactions(deleted, local.stocks[0].id)).toHaveLength(0)
   })
 })

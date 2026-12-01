@@ -52,9 +52,9 @@ npm run test       # vitest run
 | 去重 | 无 | `dedupeKey`（代码+日期+类型+数量+价格+手续费） |
 | OCR 溯源 | 无 | `source`（manual/ocr/import）+ `sourceRef` |
 
-- 合并冲突最多记录 50 条，存于 `tradetrace/conflicts/v1`，设置页同步后自动追加。
+- 云端同步的覆盖记录最多 50 条，存于 `tradetrace/sync-overrides/v1`。
 - 存储键：读取 `tradetrace/state/v2`，不存在时回退读取 `tradetrace/state/v1` 并迁移。
-- 迁移与兼容入口：`src/data/migrate.ts`；合并规则：`src/data/merge.ts`。
+- 迁移与兼容入口：`src/data/migrate.ts`。
 
 ## 目录
 
@@ -76,9 +76,8 @@ src/
     types.ts                # 领域模型 v2（实体审计字段、dedupeKey、费用口径）
     migrate.ts              # v1 → v2 迁移与 v2 校验/归一化
     state.ts                # 纯函数状态变换（增删改 + 软删除级联）
-    merge.ts                # 实体级合并（updatedAt 新者胜，删除优先）
     stats.ts                # 汇总与收益统计（统一过滤墓碑）
-    storage.ts              # 本地持久化（唯一需要替换的后端接入点）
+    legacy-storage.ts       # 旧 JSON 的只读入口（迁移完成后即不再使用）
     repository.ts           # 加载→迁移→写回、保存、冲突日志
     sync-config.ts          # 坚果云同步配置（设备 ID / 账号 / 应用密码）
     webdav.ts               # WebDAV PUT / GET / MKCOL 客户端

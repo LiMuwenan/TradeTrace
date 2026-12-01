@@ -19,7 +19,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 
 import { readStoredMeta } from './db/load'
 import { countRows, freshDb } from './db/test-helpers'
-import { appendConflictLog, loadConflictLog, loadState } from './repository'
+import { loadState } from './repository'
 
 const STATE_KEY = 'tradetrace/state/v2'
 const LEGACY_KEY = 'tradetrace/state/v1'
@@ -206,35 +206,5 @@ describe('loadState：以库为真相源', () => {
     expect(second.transactions).toHaveLength(1)
     expect(store.has(`${STATE_KEY}.migrated`)).toBe(false)
     db.close()
-  })
-})
-
-describe('appendConflictLog', () => {
-  const conflict = {
-    entity: 'account' as const,
-    id: 'a1',
-    localUpdatedAt: '2026-01-01T00:00:00.000Z',
-    remoteUpdatedAt: '2026-01-02T00:00:00.000Z',
-    winner: 'remote' as const,
-  }
-
-  beforeEach(() => {
-    store.clear()
-  })
-
-  it('同一冲突重复合并只记录一次', async () => {
-    await appendConflictLog([conflict], '2026-01-03T00:00:00.000Z')
-    const second = await appendConflictLog([conflict], '2026-01-04T00:00:00.000Z')
-
-    expect(second).toHaveLength(1)
-    expect(second[0].at).toBe('2026-01-03T00:00:00.000Z')
-  })
-
-  it('不同冲突按时间倒序累积', async () => {
-    await appendConflictLog([conflict], '2026-01-03T00:00:00.000Z')
-    await appendConflictLog([{ ...conflict, id: 'a2' }], '2026-01-04T00:00:00.000Z')
-
-    const log = await loadConflictLog()
-    expect(log.map((item) => item.id)).toEqual(['a2', 'a1'])
   })
 })
