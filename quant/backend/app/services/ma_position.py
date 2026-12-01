@@ -87,9 +87,9 @@ def snapshot(
     store = ParquetStore(settings.parquet_dir)
     if trade_date is None:
         trade_date = _latest_date(store)
-    elif not store.has_date(trade_date):
-        raise NoMarketData("该交易日没有行情数据")
-    if trade_date is None:
+        if trade_date is None:
+            raise NoMarketData("该交易日没有行情数据")
+    elif not _has_date(store, trade_date):
         raise NoMarketData("该交易日没有行情数据")
 
     codes = _scope_codes(settings, code)
@@ -110,6 +110,13 @@ def snapshot(
 def _latest_date(store: ParquetStore) -> str | None:
     try:
         return store.latest_date()
+    except MarketDataError as exc:
+        raise MarketDataUnavailable("行情数据暂不可读，请稍后重试") from exc
+
+
+def _has_date(store: ParquetStore, trade_date: str) -> bool:
+    try:
+        return store.has_date(trade_date)
     except MarketDataError as exc:
         raise MarketDataUnavailable("行情数据暂不可读，请稍后重试") from exc
 
