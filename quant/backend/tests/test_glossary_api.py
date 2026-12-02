@@ -1,0 +1,108 @@
+# -*- coding: utf-8 -*-
+"""术语表接口（01 号票）：字段完整性、锚点稳定、术语无死链。
+
+术语正文是规则/筛选说明的最终落点，所以这里断言的不只是「接口能返回」，
+还包括：每条都要有「不是…」的反例、锚点是稳定英文 slug、related 只能指向本表已有的词。
+"""
+from __future__ import annotations
+
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.factory import create_app
+
+# PRD 第三节要求覆盖的 12 个术语；少一个，说明面板就无处可链
+REQUIRED_TERMS = {
+    "规则",
+    "预警",
+    "边沿触发",
+    "筛选",
+    "硬过滤",
+    "量比",
+    "回撤",
+    "E/P",
+    "后复权价",
+    "分位",
+    "均线到线",
+    "命中",
+}
+
+# 锚点一旦发布就是外部链接的一部分，中文名可改、锚点不可改，这里钉住几个关键锚点
+PINNED_ANCHORS = {
+    "量比": "volume-ratio",
+    "硬过滤": "hard-filter",
+    "后复权价": "back-adjusted-price",
+    "均线到线": "ma-touch",
+}
+
+GROUPS = ("判定类", "数据口径类", "流程类")
+
+FORBIDDEN_WORDS = ("最强", "稳赚", "必涨", "保底", "无风险", "高胜率")
+
+SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+MAX_DEFINITION_CHARS = 120
+
+
+@pytest.fixture
+def items(local_settings) -> list[dict]:
+    response = TestClient(create_app(local_settings)).get("/api/v1/glossary")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["code"] == 0
+    return body["data"]["items"]
+
+
+def test_covers_required_terms(items):
+    terms = {item["term"] for item in items}
+    assert REQUIRED_TERMS <= terms
+
+
+def test_has_enough_entries(items):
+    assert len(items) >= 10
+
+
+def test_every_item_has_renderable_fields(items):
+    for item in items:
+        assert set(item) >= {"term", "definition", "related", "anchor", "group"}
+        assert item["term"].strip()
+        assert item["group"] in GROUPS
+        definition = item["definition"].strip()
+        assert definition, f"{item['term']} 缺定义"
+        assert len(definition) <= MAX_DEFINITION_CHARS, f"{item['term']} 定义超过 {MAX_DEFINITION_CHARS} 字"
+        # 术语表的价值在半句反例上：只说「是什么」会让人按字面猜
+        assert "不是" in definition, f"{item['term']} 缺少「不是…」反例"
+        assert isinstance(item["related"], list)
+        assert all(isinstance(term, str) and term.strip() for term in item["related"])
+
+
+def test_anchors_are_stable_slugs(items):
+    anchors = [item["anchor"] for item in items]
+    for item in items:
+        assert SLUG.match(item["anchor"]), f"{item['term']} 的锚点不是英文 slug：{item['anchor']}"
+    assert len(anchors) == len(set(anchors))
+    terms = {item["term"]: item["anchor"] for item in items}
+    for term, anchor in PINNED_ANCHORS.items():
+        assert terms.get(term) == anchor
+
+
+def test_related_terms_exist(items):
+    terms = {item["term"] for item in items}
+    for item in items:
+        for related in item["related"]:
+            assert related in terms, f"{item['term']} 指向了不存在的术语：{related}"
+            assert related != item["term"], f"{item['term']} 不应指向自己"
+
+
+def test_all_three_groups_present(items):
+    groups = [item["group"] for item in items]
+    assert set(groups) == set(GROUPS)
+
+
+def test_no_absolute_wording(items):
+    for item in items:
+        text = item["definition"] + "".join(item["related"])
+        for word in FORBIDDEN_WORDS:
+            assert word not in text, f"{item['term']} 含禁用词：{word}"

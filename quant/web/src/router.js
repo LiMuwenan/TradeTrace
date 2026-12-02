@@ -7,6 +7,7 @@ import NotificationSettingsPage from './components/NotificationSettingsPage.vue'
 import RulesPage from './components/RulesPage.vue'
 import ScreeningPage from './components/ScreeningPage.vue'
 import MaPositionsPage from './components/MaPositionsPage.vue'
+import GlossaryPage from './components/GlossaryPage.vue'
 import ReportsPage from './components/ReportsPage.vue'
 import ReportDetailPage from './components/ReportDetailPage.vue'
 import PipelineRunsPage from './components/PipelineRunsPage.vue'
@@ -25,6 +26,7 @@ const routes = [
   { path: '/rules', name: 'rules', component: RulesPage },
   { path: '/screen', name: 'screen', component: ScreeningPage },
   { path: '/ma', name: 'ma-positions', component: MaPositionsPage },
+  { path: '/glossary', name: 'glossary', component: GlossaryPage },
   { path: '/stocks/:code', name: 'stock-detail', component: StockDetailPage, props: true },
   { path: '/reports', name: 'reports', component: ReportsPage },
   { path: '/reports/:date(\\d{4}-\\d{2}-\\d{2})', name: 'report-detail', component: ReportDetailPage, props: true },
@@ -38,6 +40,8 @@ export default createRouter({
   routes,
   scrollBehavior(to, _from, savedPosition) {
     if (savedPosition) return savedPosition
+    // 术语表条目是异步加载的，hash 定位交给页面在数据到齐后做，路由不抢（元素这时还不存在）
+    if (to.name === 'glossary') return to.hash ? false : { top: 0 }
     // 控制台内的分区锚点（#health / #watchlist / #data-status）：滚到对应卡片，留出 sticky 顶栏
     if (to.hash) return { el: to.hash, top: 72, behavior: 'smooth' }
     return { top: 0 }

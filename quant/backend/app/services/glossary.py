@@ -1,0 +1,175 @@
+# -*- coding: utf-8 -*-
+"""术语表元数据（01 号票）：术语正文的唯一事实源。
+
+规则页、筛选页、均线页的说明面板最终都要把「量比」「回撤」这类词链到这里，
+所以正文只放在本模块，前端不存第二份文案。
+
+两条纪律：
+- **每条都保留「不是…」的反例**。只说「是什么」时，用户会按字面猜（量比当成换手率、
+  到线当成偏离百分比），反例比定义更能拦住误读。
+- **`anchor` 一旦发布就是外部链接的一部分**：中文术语名可改，锚点不可改。
+
+正文口径以仓库根 `GLOSSARY.md` 与 PRD 第三节为准；硬过滤里的数值直接引用
+`screening.py` 的常量，避免说明与判定各写一份数字。
+"""
+from __future__ import annotations
+
+from app.services.screening import MIN_AMOUNT, MIN_BARS, MIN_CLOSE
+
+# 分组是展示顺序，也是前端分区渲染的依据（后端给顺序，前端不写死组名逻辑）
+GROUP_JUDGE = "判定类"
+GROUP_MEASURE = "数据口径类"
+GROUP_FLOW = "流程类"
+GROUPS = (GROUP_JUDGE, GROUP_MEASURE, GROUP_FLOW)
+
+_MIN_AMOUNT_WAN = int(MIN_AMOUNT / 10_000)
+
+# 条目顺序即页面渲染顺序；改动正文时同步检查 `related` 是否仍指向存在的术语
+GLOSSARY_ITEMS: tuple[dict, ...] = (
+    {
+        "term": "规则",
+        "anchor": "rule",
+        "group": GROUP_JUDGE,
+        "definition": "自选范围内按交易日持续求值的条件，由「标的范围 + 指标 + 时间窗 + 阈值」构成。"
+        "不是策略，不产出买卖建议，也不是回测单元。",
+        "related": ("预警", "边沿触发"),
+    },
+    {
+        "term": "预警",
+        "anchor": "alert",
+        "group": GROUP_JUDGE,
+        "definition": "规则从「不满足」变为「满足」的那一天产生的一条记录，同一标的同一规则只在该时刻产生一次。"
+        "不是买卖信号，也不是日报。",
+        "related": ("规则", "边沿触发", "静默回放"),
+    },
+    {
+        "term": "边沿触发",
+        "anchor": "edge-trigger",
+        "group": GROUP_JUDGE,
+        "definition": "只在状态跃变的那一刻产生事件，持续满足不重复产生。"
+        "不是「满足」这个状态本身，也不是按天重复提醒。",
+        "related": ("预警", "规则"),
+    },
+    {
+        "term": "命中",
+        "anchor": "hit",
+        "group": GROUP_JUDGE,
+        "definition": "某只股票在某交易日收盘满足某筛选方案的全部条件，是当日状态。"
+        "不是触发——触发专指规则预警的边沿事件，也不是买入信号。",
+        "related": ("筛选", "候选列表"),
+    },
+    {
+        "term": "筛选",
+        "anchor": "screening",
+        "group": GROUP_JUDGE,
+        "definition": "对全市场当日横截面做一次性条件过滤，不推送、不保存历史、不产生预警；"
+        "产品页也叫「股票筛选」。不是规则，不是预警，也不是策略。",
+        "related": ("命中", "硬过滤", "候选列表"),
+    },
+    {
+        "term": "硬过滤",
+        "anchor": "hard-filter",
+        "group": GROUP_JUDGE,
+        "definition": f"所有筛选方案共用的前置门槛：上市满 {MIN_BARS} 个交易日、"
+        f"成交额 ≥ {_MIN_AMOUNT_WAN} 万、收盘 ≥ {MIN_CLOSE:g} 元、剔除 ST 与停牌。"
+        "不是某个方案独有的条件，也不是排序依据。",
+        "related": ("筛选",),
+    },
+    {
+        "term": "均线到线",
+        "anchor": "ma-touch",
+        "group": GROUP_JUDGE,
+        "definition": "当日最高价与最低价覆盖某条均线（盘中触线），方向按开盘价所在侧判定，不设阈值。"
+        "不是「偏离达到某个百分比」，也不写「越线」「碰线」。",
+        "related": ("筛选", "后复权价"),
+    },
+    {
+        "term": "量比",
+        "anchor": "volume-ratio",
+        "group": GROUP_MEASURE,
+        "definition": "当日成交量 ÷ 前 N 日均成交量，均值不含当日，N 默认 5；放量与缩量都用量比表达。"
+        "不是换手率——换手率的分母是流通股本，不是自身历史成交量。",
+        "related": ("换手率",),
+    },
+    {
+        "term": "换手率",
+        "anchor": "turnover-rate",
+        "group": GROUP_MEASURE,
+        "definition": "当日成交量 ÷ 流通股本，单位 %，衡量当天换手了多少比例的流通盘。"
+        "不是量比——量比的分母是自身历史成交量，不是流通股本。",
+        "related": ("量比",),
+    },
+    {
+        "term": "回撤",
+        "anchor": "drawdown",
+        "group": GROUP_MEASURE,
+        "definition": "（前 N 日最高后复权收盘 − 当日后复权收盘）÷ 前 N 日最高后复权收盘 × 100%。"
+        "不是从历史最高点回撤，也不是亏损比例。",
+        "related": ("后复权价",),
+    },
+    {
+        "term": "E/P",
+        "anchor": "earnings-yield",
+        "group": GROUP_MEASURE,
+        "definition": "每股收益 ÷ 价格，取 1 ÷ peTTM；数值越大表示相对价格越便宜。"
+        "不是市盈率（PE 正好是它的倒数），也不是股息率。",
+        "related": ("分位",),
+    },
+    {
+        "term": "后复权价",
+        "anchor": "back-adjusted-price",
+        "group": GROUP_MEASURE,
+        "definition": "原始价 × 后复权因子，跨日比较（均线、突破、超跌、均线穿越）一律用它，"
+        "避免除权跳空造成假跌破。不是落盘字段，也不是前复权价。",
+        "related": ("回撤", "均线到线"),
+    },
+    {
+        "term": "分位",
+        "anchor": "quantile",
+        "group": GROUP_MEASURE,
+        "definition": "把候选按某个指标排序后取前若干比例，如 20% 表示取最靠前的两成。"
+        "不是百分位排名，也不是固定条数。",
+        "related": ("筛选", "E/P"),
+    },
+    {
+        "term": "静默回放",
+        "anchor": "silent-replay",
+        "group": GROUP_FLOW,
+        "definition": "新规则启用时用库内历史数据逐日求值到启用前一日，只写触发态变更记录、不推送。"
+        "不是补发历史预警，回放产生的进入不算预警。",
+        "related": ("触发态变更记录", "预警"),
+    },
+    {
+        "term": "触发态变更记录",
+        "anchor": "state-transition",
+        "group": GROUP_FLOW,
+        "definition": "某标的某规则在某交易日「进入」或「解除」了触发态的一条记录。"
+        "不是预警——只有「进入」且非回放产生的记录才是预警。",
+        "related": ("预警", "静默回放"),
+    },
+    {
+        "term": "候选列表",
+        "anchor": "candidate-list",
+        "group": GROUP_FLOW,
+        "definition": "某筛选方案在某个交易日命中的股票集合，只存在于当次结果，不落库、不留历史。"
+        "不是自选，不是持仓，也不是历史结果库。",
+        "related": ("命中", "筛选"),
+    },
+)
+
+
+def list_items() -> dict:
+    """按分组顺序返回条目；每次返回新对象，调用方改不到模块常量。"""
+    return {
+        "items": [
+            {
+                "term": item["term"],
+                "definition": item["definition"],
+                "related": list(item["related"]),
+                "anchor": item["anchor"],
+                "group": item["group"],
+            }
+            for item in GLOSSARY_ITEMS
+        ],
+        "groups": list(GROUPS),
+    }

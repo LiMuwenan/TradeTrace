@@ -146,6 +146,13 @@ export function fetchScreenings() {
   return request('/screenings')
 }
 
+// --- 术语表（01 号票）-----------------------------------------------------
+
+/** 术语正文只在后端存一份，规则/筛选说明里的术语都链到这里的锚点。 */
+export function fetchGlossary() {
+  return request('/glossary')
+}
+
 /** 跑一套筛选方案；params 只放当前方案允许的参数。 */
 export function runScreening(preset, params = {}) {
   const search = new URLSearchParams()
