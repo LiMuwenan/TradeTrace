@@ -3,7 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, CheckCheck, RotateCcw } from 'lucide-vue-next'
 import { fetchAlert, setAlertRead } from '../api/client'
-import { metricText, num, pushStateText, ruleLabel } from '../lib/alertFormat'
+import { metricText, num, pushStateText } from '../lib/alertFormat'
+import { loadRuleTypes, ruleTypeLabel } from '../lib/ruleTypes'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
@@ -42,7 +43,7 @@ const ruleParams = computed(() => {
   const item = rule.value
   if (!item) return []
   return [
-    { label: '规则类型', value: ruleLabel(item.type) },
+    { label: '规则类型', value: ruleTypeLabel(item.type) },
     { label: '规则名称', value: item.name },
     { label: '时间窗', value: `${item.window}` },
     { label: '阈值', value: item.threshold === null ? '—' : num(item.threshold) },
@@ -78,6 +79,7 @@ async function toggleRead() {
 }
 
 watch(() => props.id, load, { immediate: true })
+loadRuleTypes()
 </script>
 
 <template>
@@ -97,7 +99,7 @@ watch(() => props.id, load, { immediate: true })
           <div class="flex flex-wrap items-center gap-2">
             <h1 class="text-xl font-semibold tracking-tight">{{ alert.code }}</h1>
             <span class="text-sm text-muted-foreground">{{ alert.name }}</span>
-            <Badge variant="outline">{{ ruleLabel(alert.ruleType) }}</Badge>
+            <Badge variant="outline">{{ ruleTypeLabel(alert.ruleType) }}</Badge>
             <Badge :variant="alert.readAt ? 'secondary' : 'warning'">{{ alert.readAt ? '已读' : '未读' }}</Badge>
           </div>
           <p class="mt-1 text-sm text-muted-foreground">{{ alert.ruleName }} · {{ alert.tradeDate }}</p>

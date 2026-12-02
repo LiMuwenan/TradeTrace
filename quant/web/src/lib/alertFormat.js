@@ -1,17 +1,7 @@
 /**
  * 预警展示的文案口径：与后端推送正文保持一致，避免页面和手机看到两套说法。
+ * 规则类型标签不在这里：类型与说明统一由 `lib/ruleTypes.js` 消费 `GET /rules/types`。
  */
-export const RULE_TYPE_LABELS = {
-  breakout: '突破',
-  oversold: '超跌',
-  volume_surge: '放量',
-  volume_shrink: '缩量',
-  ma_cross: '均线穿越',
-}
-
-export function ruleLabel(type) {
-  return RULE_TYPE_LABELS[type] || type || '—'
-}
 
 export function num(value, digits = 2) {
   if (value === null || value === undefined || value === '') return '—'

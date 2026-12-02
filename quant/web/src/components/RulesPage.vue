@@ -7,9 +7,10 @@ let formStash = null
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { Loader2, Pencil, Plus, Power, RefreshCw, X } from 'lucide-vue-next'
-import { createRule, fetchGlossary, fetchRuleTypes, fetchRules, setRuleEnabled, updateRule } from '../api/client'
-import { RULE_TYPE_LABELS } from '../lib/alertFormat'
+import { ChevronDown, Loader2, Pencil, Plus, Power, RefreshCw, X } from 'lucide-vue-next'
+import { createRule, fetchGlossary, fetchRules, setRuleEnabled, updateRule } from '../api/client'
+import { ruleTypes, ruleTypesError, ruleTypesLoading, loadRuleTypes, ruleTypeLabel } from '../lib/ruleTypes'
+import { cn } from '../lib/utils'
 import AppShell from './AppShell.vue'
 import GlossaryText from './GlossaryText.vue'
 import Badge from './ui/Badge.vue'
@@ -25,10 +26,6 @@ const items = ref([])
 const loading = ref(false)
 const error = ref('')
 
-// 规则类型说明：判定式、参数语义、窗口口径与不适用场景都来自后端，前端不拼装
-const ruleTypes = ref([])
-const typesLoading = ref(false)
-const typesError = ref('')
 // 术语表只用于把说明里的「量比」「回撤」链到锚点；拿不到就按纯文本渲染，不影响建规则
 const glossary = ref([])
 
@@ -48,12 +45,18 @@ function blank() {
 const isEditing = computed(() => editing.value !== null)
 const metaByType = computed(() => Object.fromEntries(ruleTypes.value.map((item) => [item.type, item])))
 const currentMeta = computed(() => metaByType.value[form.type] ?? null)
-// 类型下拉优先用后端说明里的标签，接口失败时退回本地文案，保证下拉始终可用
-const typeOptions = computed(() =>
-  ruleTypes.value.length
-    ? ruleTypes.value.map((item) => ({ value: item.type, label: item.label }))
-    : Object.entries(RULE_TYPE_LABELS).map(([value, label]) => ({ value, label }))
-)
+// 类型下拉：说明接口的类型在前，列表里已有的类型补在后；接口失败时至少还能选到现有规则的类型
+const typeOptions = computed(() => {
+  const options = ruleTypes.value.map((item) => ({ value: item.type, label: item.label }))
+  const known = new Set(options.map((option) => option.value))
+  for (const rule of items.value) {
+    if (known.has(rule.type)) continue
+    options.push({ value: rule.type, label: rule.typeLabel || rule.type })
+    known.add(rule.type)
+  }
+  if (form.type && !known.has(form.type)) options.push({ value: form.type, label: form.type })
+  return options
+})
 /**
  * 阈值输入是否显示：由 `thresholdRole === null` 决定，不再在前端写死类型名单。
  * 元数据没拿到时（加载中或失败）编辑已有规则看它本来有没有阈值；新建时先不显示，
@@ -62,7 +65,7 @@ const typeOptions = computed(() =>
 const needsThreshold = computed(() => {
   if (currentMeta.value) return currentMeta.value.thresholdRole !== null
   if (isEditing.value) return form.threshold !== null
-  return Boolean(typesError.value)
+  return Boolean(ruleTypesError.value)
 })
 const windowParam = computed(() => paramOf(currentMeta.value, 'window'))
 const thresholdParam = computed(() => paramOf(currentMeta.value, 'threshold'))
@@ -80,6 +83,35 @@ const explainRows = computed(() => {
 
 function paramOf(meta, name) {
   return (meta?.params ?? []).find((param) => param.name === name) ?? null
+}
+
+// 卡片展开态用 id 集合记录：展开一条不影响另一条，收起只影响自己
+const expandedIds = ref(new Set())
+
+function isExpanded(id) {
+  return expandedIds.value.has(id)
+}
+
+function toggleExplain(id) {
+  const next = new Set(expandedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedIds.value = next
+}
+
+/**
+ * 展开里显示这条规则的实际参数取值（不是类型默认值）。
+ * 没有值的参数（如无阈值类型的 threshold）直接不出现，不显示「—」占位。
+ */
+function paramLines(rule, meta) {
+  return (meta?.params ?? [])
+    .map((param) => {
+      const value = rule[param.name]
+      if (value === null || value === undefined) return ''
+      const shown = param.unit === '%' ? `${value}%` : `${value} ${param.unit}`
+      return `${param.label} ${shown}`
+    })
+    .filter(Boolean)
 }
 
 // 说明里的术语会跳到 /glossary；离开时暂存表单，回来时放回去
@@ -103,18 +135,8 @@ async function load() {
 }
 
 /** 类型说明与术语表分开降级：说明失败不拖累下拉与表单，术语失败只影响文字里的链接。 */
-async function loadTypes() {
-  typesLoading.value = true
-  typesError.value = ''
-  try {
-    const data = await fetchRuleTypes()
-    ruleTypes.value = data.items ?? []
-  } catch (err) {
-    typesError.value = err.message || '说明加载失败'
-    ruleTypes.value = []
-  } finally {
-    typesLoading.value = false
-  }
+async function loadTypes(force = false) {
+  await loadRuleTypes(force)
   try {
     const data = await fetchGlossary()
     glossary.value = data.items ?? []
@@ -331,18 +353,18 @@ onMounted(() => {
         <section class="mt-4 rounded-lg border bg-secondary/40 px-4 py-3">
           <div class="flex items-center justify-between gap-2">
             <p class="text-sm font-medium">怎么判定</p>
-            <span v-if="typesLoading" class="text-xs text-muted-foreground">说明加载中…</span>
+            <span v-if="ruleTypesLoading" class="text-xs text-muted-foreground">说明加载中…</span>
             <button
-              v-else-if="typesError"
+              v-else-if="ruleTypesError"
               type="button"
               class="text-xs underline underline-offset-2 hover:text-foreground"
-              @click="loadTypes"
+              @click="loadTypes(true)"
             >
               重试
             </button>
           </div>
 
-          <p v-if="typesError" class="mt-2 text-sm text-destructive">
+          <p v-if="ruleTypesError" class="mt-2 text-sm text-destructive">
             说明加载失败，可重试
           </p>
 
@@ -439,41 +461,81 @@ onMounted(() => {
 
     <div v-else class="space-y-3">
       <Card v-for="rule in items" :key="rule.id">
-        <CardContent class="flex flex-wrap items-center gap-4 pt-6">
-          <div class="min-w-[200px] flex-1">
-            <div class="flex items-center gap-2">
-              <span class="font-medium">{{ rule.name }}</span>
-              <Badge :variant="rule.enabled ? 'success' : 'secondary'">
-                {{ rule.enabled ? '启用中' : '已停用' }}
-              </Badge>
+        <CardContent class="pt-6">
+          <div class="flex flex-wrap items-center gap-4">
+            <div class="min-w-[200px] flex-1">
+              <div class="flex items-center gap-2">
+                <span class="font-medium">{{ rule.name }}</span>
+                <Badge :variant="rule.enabled ? 'success' : 'secondary'">
+                  {{ rule.enabled ? '启用中' : '已停用' }}
+                </Badge>
+              </div>
+              <p class="mt-1 text-sm text-muted-foreground">
+                {{ ruleTypeLabel(rule.type) }} · {{ paramText(rule) }}
+              </p>
+              <p class="mt-0.5 text-xs text-muted-foreground">
+                {{ scopeText(rule) }}
+              </p>
             </div>
-            <p class="mt-1 text-sm text-muted-foreground">
-              {{ rule.typeLabel }} · {{ paramText(rule) }}
-            </p>
-            <p class="mt-0.5 text-xs text-muted-foreground">
-              {{ scopeText(rule) }}
-            </p>
+
+            <div class="text-right text-xs text-muted-foreground">
+              <p>最近触发</p>
+              <p class="mt-0.5 font-mono text-sm text-foreground">{{ rule.lastTriggeredAt || '—' }}</p>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <Button variant="ghost" size="sm" @click="toggleExplain(rule.id)">
+                <ChevronDown :class="cn('h-3.5 w-3.5 transition-transform', isExpanded(rule.id) && 'rotate-180')" />
+                {{ isExpanded(rule.id) ? '收起说明' : '怎么判定' }}
+              </Button>
+              <Button variant="outline" size="sm" :disabled="busyId !== null" @click="openEdit(rule)">
+                <Pencil class="h-3.5 w-3.5" /> 编辑
+              </Button>
+              <Button
+                :variant="rule.enabled ? 'outline' : 'default'"
+                size="sm"
+                :disabled="busyId !== null"
+                @click="toggle(rule)"
+              >
+                <Loader2 v-if="busyId === rule.id" class="h-3.5 w-3.5 animate-spin" />
+                <Power v-else class="h-3.5 w-3.5" />
+                {{ rule.enabled ? '停用' : '启用' }}
+              </Button>
+            </div>
           </div>
 
-          <div class="text-right text-xs text-muted-foreground">
-            <p>最近触发</p>
-            <p class="mt-0.5 font-mono text-sm text-foreground">{{ rule.lastTriggeredAt || '—' }}</p>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <Button variant="outline" size="sm" :disabled="busyId !== null" @click="openEdit(rule)">
-              <Pencil class="h-3.5 w-3.5" /> 编辑
-            </Button>
-            <Button
-              :variant="rule.enabled ? 'outline' : 'default'"
-              size="sm"
-              :disabled="busyId !== null"
-              @click="toggle(rule)"
-            >
-              <Loader2 v-if="busyId === rule.id" class="h-3.5 w-3.5 animate-spin" />
-              <Power v-else class="h-3.5 w-3.5" />
-              {{ rule.enabled ? '停用' : '启用' }}
-            </Button>
+          <!-- 怎么判定：判定式 → 本规则参数实际值 → 不适用 → 注意事项 → 示例（顺序固定） -->
+          <div
+            v-if="isExpanded(rule.id)"
+            class="mt-4 max-h-72 space-y-2 overflow-auto break-words rounded-lg border bg-secondary/30 px-4 py-3 text-xs"
+          >
+            <template v-if="metaByType[rule.type]">
+              <p class="text-sm font-medium">
+                <GlossaryText :text="metaByType[rule.type].how" :terms="glossary" />
+              </p>
+              <p v-if="paramLines(rule, metaByType[rule.type]).length" class="text-muted-foreground">
+                <span class="font-medium text-foreground/70">参数：</span><span>{{ paramLines(rule, metaByType[rule.type]).join(' · ') }}</span>
+              </p>
+              <p class="text-muted-foreground">
+                <span class="font-medium text-foreground/70">不适用：</span><GlossaryText :text="metaByType[rule.type].notFor" :terms="glossary" />
+              </p>
+              <div class="text-muted-foreground">
+                <span class="font-medium text-foreground/70">注意事项：</span>
+                <ul class="mt-1 list-disc space-y-0.5 pl-4">
+                  <li v-for="(caveat, index) in metaByType[rule.type].caveats" :key="index">
+                    <GlossaryText :text="caveat" :terms="glossary" />
+                  </li>
+                </ul>
+              </div>
+              <p class="text-muted-foreground">
+                <span class="font-medium text-foreground/70">示例：</span><GlossaryText :text="metaByType[rule.type].example.text" :terms="glossary" />
+              </p>
+            </template>
+            <p v-else-if="ruleTypesLoading" class="text-muted-foreground">说明加载中…</p>
+            <p v-else class="text-destructive">
+              说明加载失败，
+              <button type="button" class="underline underline-offset-2" @click="loadTypes(true)">可重试</button>
+            </p>
           </div>
         </CardContent>
       </Card>

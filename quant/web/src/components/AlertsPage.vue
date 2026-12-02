@@ -3,7 +3,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { BellRing, CheckCheck, ChevronLeft, ChevronRight, RefreshCw, Search } from 'lucide-vue-next'
 import { fetchAlerts, markAllAlertsRead, setAlertRead } from '../api/client'
-import { RULE_TYPE_LABELS, metricText, num, pushStateText, ruleLabel } from '../lib/alertFormat'
+import { metricText, num, pushStateText } from '../lib/alertFormat'
+import { loadRuleTypes, ruleTypeLabel, ruleTypes } from '../lib/ruleTypes'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
@@ -99,7 +100,10 @@ async function markAll() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadRuleTypes()
+})
 </script>
 
 <template>
@@ -146,7 +150,7 @@ onMounted(load)
             @change="search"
           >
             <option value="">全部</option>
-            <option v-for="(label, type) in RULE_TYPE_LABELS" :key="type" :value="type">{{ label }}</option>
+            <option v-for="item in ruleTypes" :key="item.type" :value="item.type">{{ item.label }}</option>
           </select>
         </div>
 
@@ -196,7 +200,7 @@ onMounted(load)
               <div class="flex flex-wrap items-center gap-2">
                 <span class="font-medium">{{ item.code }}</span>
                 <span class="text-sm text-muted-foreground">{{ item.name }}</span>
-                <Badge variant="outline">{{ ruleLabel(item.ruleType) }}</Badge>
+                <Badge variant="outline">{{ ruleTypeLabel(item.ruleType) }}</Badge>
                 <span class="text-sm">{{ item.ruleName }}</span>
               </div>
               <div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
