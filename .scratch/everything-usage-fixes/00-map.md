@@ -30,7 +30,7 @@ status: done
 
 ## Spec
 
-- [2026-12-02 账户资金与交易金额口径](../../everything/docs/specs/2026-12-02-账户资金与交易金额口径.md)（`status: ready-for-agent`，04 / 06 未关闭，按已有结论收束）
+- [2026-12-02 账户资金与交易金额口径](../../everything/docs/specs/2026-12-02-账户资金与交易金额口径.md)（`status: ready-for-agent`，决策票 01–06 已全部关闭）
 - 实现拆分：[`issues/`](issues/) 7 张票（同步版本守卫、转账最小闭环、转账浏览维护、流水三行金额、账户费率配置、自动手续费与锁定、账户删除入口），均 `ready-for-agent`，按依赖顺序逐张实现。
 
 ## Decisions so far
