@@ -11,6 +11,7 @@ import { Loader2, Pencil, Plus, Power, RefreshCw, X } from 'lucide-vue-next'
 import { createRule, fetchGlossary, fetchRuleTypes, fetchRules, setRuleEnabled, updateRule } from '../api/client'
 import { RULE_TYPE_LABELS } from '../lib/alertFormat'
 import AppShell from './AppShell.vue'
+import GlossaryText from './GlossaryText.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
 import Card from './ui/Card.vue'
@@ -87,7 +88,6 @@ onBeforeRouteLeave((to) => {
     formStash = { ...form, editingId: editing.value }
   }
 })
-
 async function load() {
   loading.value = true
   error.value = ''
@@ -121,38 +121,6 @@ async function loadTypes() {
   } catch {
     glossary.value = []
   }
-}
-
-const glossaryTerms = computed(() =>
-  [...glossary.value].sort((left, right) => right.term.length - left.term.length)
-)
-
-/**
- * 把说明文本切成「纯文本 / 术语」片段，术语渲染成链到 `/glossary#anchor` 的链接。
- * 词表来自接口而不是前端常量，中文术语改了也不用改这里。
- */
-function segments(text) {
-  if (!text) return []
-  const pieces = []
-  let rest = text
-  while (rest) {
-    let hit = null
-    for (const item of glossaryTerms.value) {
-      const index = rest.indexOf(item.term)
-      if (index === -1) continue
-      if (!hit || index < hit.index || (index === hit.index && item.term.length > hit.item.term.length)) {
-        hit = { index, item }
-      }
-    }
-    if (!hit) {
-      pieces.push({ text: rest })
-      break
-    }
-    if (hit.index > 0) pieces.push({ text: rest.slice(0, hit.index) })
-    pieces.push({ text: hit.item.term, anchor: hit.item.anchor })
-    rest = rest.slice(hit.index + hit.item.term.length)
-  }
-  return pieces
 }
 
 function openCreate() {
@@ -204,7 +172,11 @@ function validate() {
       const value = Number(raw)
       if (Number.isNaN(value)) return '阈值必须是数字'
       if (value <= 0) return '阈值必须大于 0'
-      if (currentMeta.value?.type === 'oversold' && value > 100) return '超跌阈值应在 (0, 100] 之间'
+      // 上限由接口的 params.max 给（超跌 100%），不在前端按类型写死
+      const maximum = thresholdParam.value?.max
+      if (maximum !== null && maximum !== undefined && value > maximum) {
+        return `阈值不得大于 ${maximum}${thresholdParam.value.unit}`
+      }
     }
   }
   if (form.scope === 'single' && !form.scopeCode.trim()) return '选择「指定单只」时必须填写标的代码'
@@ -281,13 +253,16 @@ function scopeText(rule) {
 }
 
 onMounted(() => {
-  if (formStash) {
+  // 只有从术语页返回时才恢复草稿：此刻浏览器历史里的「前进」目标正是术语页。
+  // 其他路径进来一律丢弃，避免旧草稿突然冒出来。
+  const fromGlossary = String(window.history.state?.forward || '').startsWith('/glossary')
+  if (formStash && fromGlossary) {
     const { editingId, ...values } = formStash
     Object.assign(form, values)
     editing.value = editingId ?? null
     showForm.value = true
-    formStash = null
   }
+  formStash = null
   load()
   loadTypes()
 })
@@ -374,52 +349,24 @@ onMounted(() => {
           <template v-else-if="currentMeta">
             <p class="mt-2 text-sm font-medium">{{ currentMeta.what }}</p>
             <p class="mt-1 text-sm">
-              <template v-for="(piece, index) in segments(currentMeta.how)" :key="`how-${index}`">
-                <router-link
-                  v-if="piece.anchor"
-                  :to="`/glossary#${piece.anchor}`"
-                  class="underline decoration-dotted underline-offset-2 hover:text-foreground"
-                >{{ piece.text }}</router-link>
-                <span v-else>{{ piece.text }}</span>
-              </template>
+              <GlossaryText :text="currentMeta.how" :terms="glossary" />
             </p>
 
             <div class="mt-3 space-y-1 text-xs text-muted-foreground">
               <p v-for="row in explainRows" :key="row.label">
                 <span class="font-medium text-foreground/70">{{ row.label }}：</span>
-                <template v-for="(piece, index) in segments(row.text)" :key="`${row.label}-${index}`">
-                  <router-link
-                    v-if="piece.anchor"
-                    :to="`/glossary#${piece.anchor}`"
-                    class="underline decoration-dotted underline-offset-2 hover:text-foreground"
-                  >{{ piece.text }}</router-link>
-                  <span v-else>{{ piece.text }}</span>
-                </template>
+                <GlossaryText :text="row.text" :terms="glossary" />
               </p>
             </div>
 
             <ul class="mt-2 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
               <li v-for="(caveat, index) in currentMeta.caveats" :key="`caveat-${index}`">
-                <template v-for="(piece, pieceIndex) in segments(caveat)" :key="`caveat-${index}-${pieceIndex}`">
-                  <router-link
-                    v-if="piece.anchor"
-                    :to="`/glossary#${piece.anchor}`"
-                    class="underline decoration-dotted underline-offset-2 hover:text-foreground"
-                  >{{ piece.text }}</router-link>
-                  <span v-else>{{ piece.text }}</span>
-                </template>
+                <GlossaryText :text="caveat" :terms="glossary" />
               </li>
             </ul>
 
             <p class="mt-2 text-xs text-muted-foreground">
-              <template v-for="(piece, index) in segments(currentMeta.example.text)" :key="`example-${index}`">
-                <router-link
-                  v-if="piece.anchor"
-                  :to="`/glossary#${piece.anchor}`"
-                  class="underline decoration-dotted underline-offset-2 hover:text-foreground"
-                >{{ piece.text }}</router-link>
-                <span v-else>{{ piece.text }}</span>
-              </template>
+              <GlossaryText :text="currentMeta.example.text" :terms="glossary" />
             </p>
           </template>
         </section>
@@ -458,7 +405,7 @@ onMounted(() => {
 
           <div v-if="needsThreshold">
             <label class="mb-1 block text-xs text-muted-foreground" for="rule-threshold">
-              阈值{{ thresholdParam ? `（${thresholdParam.unit}）` : '' }}
+              阈值{{ thresholdParam ? `（${thresholdParam.unit}）` : '（可选）' }}
             </label>
             <Input
               id="rule-threshold"

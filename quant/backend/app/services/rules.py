@@ -15,6 +15,7 @@ from app.services import rule_eval
 from app.storage import rule_store
 from app.storage.index_catalog import is_index_code
 from app.storage.meta_db import Rule, RuleValidationError, connect, now_iso
+from app.storage.rule_store import MIN_WINDOW
 from app.storage.watchlist_store import KIND_STOCK, load_watchlist
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ def _window_param(help_text: str, default: int) -> dict:
         "label": "时间窗",
         "help": help_text,
         "unit": "交易日",
-        "min": 2,  # 与 rule_store.validate_rule 的下限一致
+        "min": MIN_WINDOW,
         "max": None,
         "step": 1,
         "default": default,
@@ -49,7 +50,7 @@ def _threshold_param(*, help_text: str, unit: str, default: float, maximum: floa
         "label": "阈值",
         "help": help_text,
         "unit": unit,
-        "min": 0.1,  # 校验要求大于 0
+        "min": 0,  # 校验要求大于 0，min 只作为输入框提示
         "max": maximum,
         "step": 0.1,
         "default": default,
@@ -114,12 +115,12 @@ RULE_TYPE_METADATA: tuple[dict, ...] = (
         "params": [
             _window_param("参与均量计算的交易日数，不含当日", 5),
             _threshold_param(
-                help_text="量比下限，例如 1.5 表示放量到 5 日均量的 1.5 倍",
+                help_text="量比下限，例如 1.5 表示放量到 N 日均量的 1.5 倍",
                 unit="倍",
                 default=1.5,
             ),
         ],
-        "dataNeeded": "至少 N+1 个交易日；停牌日与缺失成交量不参与均值",
+        "dataNeeded": "至少 N+1 个交易日；窗口内有缺失成交量时不判定",
         "notFor": "不适用于判断涨跌方向；放量也可能是出货",
         "caveats": [
             "量比 = 当日成交量 ÷ 前 N 日均量，均值不含当日",
@@ -137,12 +138,12 @@ RULE_TYPE_METADATA: tuple[dict, ...] = (
         "params": [
             _window_param("参与均量计算的交易日数，不含当日", 5),
             _threshold_param(
-                help_text="量比上限，例如 0.6 表示缩量到 5 日均量的 0.6 倍",
+                help_text="量比上限，例如 0.6 表示缩量到 N 日均量的 0.6 倍",
                 unit="倍",
                 default=0.6,
             ),
         ],
-        "dataNeeded": "至少 N+1 个交易日；停牌日与缺失成交量不参与均值",
+        "dataNeeded": "至少 N+1 个交易日；窗口内有缺失成交量时不判定",
         "notFor": "不适用于判断底部；缩量之后仍可能继续下跌",
         "caveats": [
             "量比 = 当日成交量 ÷ 前 N 日均量，均值不含当日",
@@ -154,7 +155,7 @@ RULE_TYPE_METADATA: tuple[dict, ...] = (
         "type": "ma_cross",
         "label": RULE_TYPE_LABELS["ma_cross"],
         "what": "收盘价上穿或下穿 N 日均线",
-        "how": "当日后复权价上穿或下穿 N 日均线（均线含当日）",
+        "how": "当日后复权价 > N 日均线（均线含当日）；跌破时解除触发态",
         "windowRole": "N 个交易日，含当日；需要 N 根 K 线",
         "thresholdRole": None,
         "params": [
@@ -164,7 +165,7 @@ RULE_TYPE_METADATA: tuple[dict, ...] = (
         "notFor": "不适用于震荡行情；均线附近反复穿越会产生多次触发",
         "caveats": [
             "均线含当日，窗口为 N 个交易日",
-            "日线只有 OHLC，同日多次穿越只记一次（边沿触发）",
+            "上穿当日进入触发态，下穿只解除、不产生新的预警（边沿触发）",
         ],
         "example": {"text": "示例数据：某股 20 日均线 10.00 元，昨收 9.90 元、今收 10.10 元，判定为上穿。"},
     },

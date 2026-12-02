@@ -142,7 +142,8 @@ export function fetchRules() {
 
 /** 规则类型说明：判定式、参数语义与不适用场景，与后端求值同源。 */
 export function fetchRuleTypes() {
-  return request('/rules/types')
+  // 说明面板不能把表单卡在「加载中」：超时按失败处理，页面给重试入口
+  return request('/rules/types', { signal: AbortSignal.timeout(6000) })
 }
 
 // --- 股票筛选（03 号票）---------------------------------------------------

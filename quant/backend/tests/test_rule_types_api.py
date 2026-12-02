@@ -11,8 +11,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.factory import create_app
-from app.services.signals import MA_RULE_TYPES
+from app.services.signals import MA_RULE_TYPES, signal_at
 from app.storage.meta_db import RULE_TYPES, THRESHOLD_RULE_TYPES
+from app.storage.rule_store import MIN_WINDOW
 
 FIELDS = {
     "type",
@@ -30,15 +31,24 @@ FIELDS = {
 
 PARAM_FIELDS = {"name", "label", "help", "unit", "min", "max", "step", "default"}
 
-# 判定式的比较方向必须与 signals.signal_at 的分支一致
-DIRECTION = {
-    "breakout": ">",
-    "oversold": "≥",
-    "volume_surge": "≥",
-    "volume_shrink": "≤",
-}
-
 FORBIDDEN_WORDS = ("最强", "稳赚", "必涨", "保底", "无风险", "高胜率")
+
+
+class _Rule:
+    """signal_at 只依赖 type / window / threshold 三个字段。"""
+
+    def __init__(self, type: str, window: int, threshold: float | None = None) -> None:
+        self.type = type
+        self.window = window
+        self.threshold = threshold
+
+
+def _bars(closes: list[float], volumes: list[float] | None = None) -> list[dict]:
+    volumes = volumes or [100.0] * len(closes)
+    return [
+        {"adjClose": close, "volume": volume, "tradestatus": 1}
+        for close, volume in zip(closes, volumes)
+    ]
 
 
 @pytest.fixture
@@ -92,7 +102,7 @@ def test_params_declare_usable_bounds(items):
             if param["max"] is not None:
                 assert param["default"] <= param["max"]
         window = next(param for param in item["params"] if param["name"] == "window")
-        assert window["min"] == 2  # rule_store 的校验下限
+        assert window["min"] == MIN_WINDOW  # 与 rule_store.validate_rule 的下限同源
         assert isinstance(window["default"], int)
 
 
@@ -107,13 +117,48 @@ def test_window_role_says_whether_today_counts(items):
             assert "不含当日" in role
 
 
+def test_breakout_needs_n_plus_one_and_compares_strictly():
+    rule = _Rule("breakout", 3)
+    equal = _bars([10, 10, 10, 10])
+    # 前 N 日 + 当日才够判定，所以第一根可判定的是下标 N
+    assert signal_at(rule, equal, 2) is None
+    assert signal_at(rule, equal, 3).satisfied is False  # 等于最高不算突破
+    assert signal_at(rule, _bars([10, 10, 10, 11]), 3).satisfied is True
+
+
+def test_oversold_threshold_is_inclusive_percentage():
+    at_threshold = _Rule("oversold", 3, 50.0)
+    assert signal_at(at_threshold, _bars([10, 10, 10, 5]), 3).satisfied is True  # 恰好 50% 算超跌
+    above_threshold = _Rule("oversold", 3, 50.1)
+    assert signal_at(above_threshold, _bars([10, 10, 10, 5]), 3).satisfied is False
+
+
+def test_volume_thresholds_are_inclusive_and_use_raw_volume():
+    surge = _Rule("volume_surge", 3, 1.5)
+    assert signal_at(surge, _bars([10, 10, 10, 10], [100, 100, 100, 150]), 3).satisfied is True
+    shrink = _Rule("volume_shrink", 3, 0.5)
+    assert signal_at(shrink, _bars([10, 10, 10, 10], [100, 100, 100, 50]), 3).satisfied is True
+
+
+def test_ma_cross_window_includes_today_and_compares_strictly():
+    rule = _Rule("ma_cross", 2)
+    assert signal_at(rule, _bars([10, 10, 10]), 1) is not None  # 均线含当日，N 根就够
+    assert signal_at(rule, _bars([10, 10, 10]), 2).satisfied is False  # 收盘等于均线不满足
+    assert signal_at(rule, _bars([10, 10, 12]), 2).satisfied is True
+
+
 def test_how_matches_signal_direction(items):
     by_type = {item["type"]: item for item in items}
-    for rule_type, operator in DIRECTION.items():
-        assert operator in by_type[rule_type]["how"], (
-            f"{rule_type} 的判定式缺少 {operator}，与 signals.signal_at 的比较方向不一致"
-        )
-    assert "上穿" in by_type["ma_cross"]["how"] and "下穿" in by_type["ma_cross"]["how"]
+    # 比较方向与上面 signal_at 的边界行为一一对应：突破/均线严格大于，其余为含等号
+    for rule_type in ("breakout", "ma_cross"):
+        assert ">" in by_type[rule_type]["how"], f"{rule_type} 的判定式缺少严格大于"
+    assert "≥" in by_type["oversold"]["how"]
+    assert "≥" in by_type["volume_surge"]["how"]
+    assert "≤" in by_type["volume_shrink"]["how"]
+    # 下穿在求值里只产生 exit，不产生新预警，说明必须讲清
+    assert any("下穿" in caveat for caveat in by_type["ma_cross"]["caveats"]), (
+        "均线穿越的注意事项要说明下穿只解除触发态、不产生新的预警"
+    )
 
 
 def test_examples_are_labelled_and_fictional(items):

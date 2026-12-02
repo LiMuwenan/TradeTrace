@@ -18,6 +18,9 @@ from app.storage.meta_db import (
 )
 from app.storage.schema import IngestError, normalize_code
 
+# 时间窗下限：说明接口的 params.min 也引用它，避免两处各写一个 2
+MIN_WINDOW = 2
+
 
 def validate_rule(
     *,
@@ -47,8 +50,8 @@ def validate_rule(
         window = int(window)
     except (TypeError, ValueError) as exc:
         raise RuleValidationError(f"时间窗必须是整数：{window!r}") from exc
-    if window < 2:
-        raise RuleValidationError(f"时间窗不得小于 2，当前为 {window}")
+    if window < MIN_WINDOW:
+        raise RuleValidationError(f"时间窗不得小于 {MIN_WINDOW}，当前为 {window}")
 
     if type in THRESHOLD_RULE_TYPES:
         if threshold is None:
