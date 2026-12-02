@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -139,6 +141,11 @@ CREATE TABLE IF NOT EXISTS pipeline_cursor (
 """
 
 
+# 建表与切 WAL 的一次性初始化：按库路径缓存，进程内只做一次
+_INIT_LOCK = threading.Lock()
+_INITIALIZED: set[str] = set()
+
+
 class RuleValidationError(ValueError):
     """规则参数不合格，消息面向用户，可直接展示。"""
 
@@ -148,15 +155,52 @@ def db_path(meta_dir: Path | str) -> Path:
 
 
 def connect(meta_dir: Path | str, timezone: str = "Asia/Shanghai") -> sqlite3.Connection:
-    """打开 meta.db 并确保表已建好。单文件、WAL、写操作串行。"""
+    """打开 meta.db。只做连接级设置；切 WAL 与建表每个库只在首次打开时做一次。
+
+    这里刻意不再逐次执行 `PRAGMA journal_mode=WAL` 与 `executescript(SCHEMA)`：
+    两者都要拿写锁，而预警列表这类接口是纯读的。新建库（新机器首次启动）时尤其致命——
+    第一个把库切到 WAL 的连接要独占锁，同时进来的连接直接拿到 SQLITE_BUSY，
+    走不到 busy 重试（实测 6 并发首波约 2/10 次失败），于是首个打开的页面偶发 500。
+    """
     path = db_path(meta_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=10.0, isolation_level=None)
+    # 文件不存在或为空 = 新库，必须建表；否则交给进程内缓存判断
+    fresh = not path.exists() or path.stat().st_size == 0
+    conn = sqlite3.connect(path, timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA foreign_keys=ON")
-    conn.executescript(SCHEMA)
+    _ensure_schema(path, force=fresh)
     return conn
+
+
+def _ensure_schema(path: Path, *, force: bool = False) -> None:
+    """建表并切换到 WAL：同一路径在进程内只做一次，重试扛住并发首波。"""
+    key = str(path.resolve())
+    if not force and key in _INITIALIZED:
+        return
+    with _INIT_LOCK:
+        if not force and key in _INITIALIZED:
+            return
+        conn = sqlite3.connect(path, timeout=30.0, isolation_level=None)
+        try:
+            _retry_locked(lambda: conn.execute("PRAGMA journal_mode=WAL"))
+            _retry_locked(lambda: conn.executescript(SCHEMA))
+        finally:
+            conn.close()
+        _INITIALIZED.add(key)
+
+
+def _retry_locked(action, attempts: int = 5, delay: float = 0.2):
+    """`database is locked` 时退避重试。切换 WAL 与 DDL 拿锁失败不会自动等，只能自己重试。"""
+    for attempt in range(attempts):
+        try:
+            return action()
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt == attempts - 1:
+                raise
+            time.sleep(delay * (attempt + 1))
+    return None
 
 
 def now_iso(timezone: str = "Asia/Shanghai") -> str:
