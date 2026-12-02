@@ -140,6 +140,11 @@ export function fetchRules() {
   return request('/rules')
 }
 
+/** 规则类型说明：判定式、参数语义与不适用场景，与后端求值同源。 */
+export function fetchRuleTypes() {
+  return request('/rules/types')
+}
+
 // --- 股票筛选（03 号票）---------------------------------------------------
 
 export function fetchScreenings() {

@@ -29,6 +29,162 @@ RULE_TYPE_LABELS = {
 
 SCOPE_LABELS = {"watchlist": "全部自选", "single": "指定单只"}
 
+
+def _window_param(help_text: str, default: int) -> dict:
+    return {
+        "name": "window",
+        "label": "时间窗",
+        "help": help_text,
+        "unit": "交易日",
+        "min": 2,  # 与 rule_store.validate_rule 的下限一致
+        "max": None,
+        "step": 1,
+        "default": default,
+    }
+
+
+def _threshold_param(*, help_text: str, unit: str, default: float, maximum: float | None = None) -> dict:
+    return {
+        "name": "threshold",
+        "label": "阈值",
+        "help": help_text,
+        "unit": unit,
+        "min": 0.1,  # 校验要求大于 0
+        "max": maximum,
+        "step": 0.1,
+        "default": default,
+    }
+
+
+# 规则类型的现场说明：单一事实源。
+#
+# 判定式必须与 signals.signal_at 的分支一致（窗口含不含当日、比较方向、需要几根 K 线），
+# 阈值有无必须与 rule_store 的 THRESHOLD_RULE_TYPES 一致——两处不一致时，表单会让用户
+# 填一个后端会悄悄丢掉的字段。测试 test_rule_types_api.py 会把这些约束钉住。
+RULE_TYPE_METADATA: tuple[dict, ...] = (
+    {
+        "type": "breakout",
+        "label": RULE_TYPE_LABELS["breakout"],
+        "what": "收盘价突破前 N 日最高收盘",
+        "how": "当日后复权价 > 前 N 个交易日最高后复权价（不含当日）",
+        "windowRole": "前 N 个交易日，不含当日；需要 N+1 根 K 线",
+        "thresholdRole": None,
+        "params": [
+            _window_param("参与比较的交易日数，不含当日", 60),
+        ],
+        "dataNeeded": "至少 N+1 个交易日；停牌日不参与窗口",
+        "notFor": "不适用于判断长期趋势；创出新高不等于继续上涨",
+        "caveats": [
+            "比较的是后复权价，除权日不会造成假突破",
+            "N 日窗口不含当日，比较对象是前 N 日最高后复权价",
+        ],
+        "example": {"text": "示例数据：某股前 60 日最高后复权收盘 12.32 元，当日收盘 12.40 元，判定为突破。"},
+    },
+    {
+        "type": "oversold",
+        "label": RULE_TYPE_LABELS["oversold"],
+        "what": "从前期高点回落达到阈值",
+        "how": "（前 N 日最高后复权价 − 当日后复权价）÷ 前 N 日最高后复权价 × 100 ≥ 阈值",
+        "windowRole": "前 N 个交易日，不含当日；需要 N+1 根 K 线",
+        "thresholdRole": "回落百分比：较前 N 日最高后复权价回落的百分比，单位 %，取值 (0, 100]",
+        "params": [
+            _window_param("参与比较的交易日数，不含当日", 60),
+            _threshold_param(
+                help_text="回落百分比，例如 20 表示较前 N 日最高价回落 20%",
+                unit="%",
+                default=20.0,
+                maximum=100.0,
+            ),
+        ],
+        "dataNeeded": "至少 N+1 个交易日；停牌日不参与窗口",
+        "notFor": "不适用于没有明确前期高点的横盘或单边下跌行情",
+        "caveats": [
+            "窗口不含当日，避免当天下跌把参照高点算低",
+            "这里的「回撤」是从前 N 日最高点算起，不是从历史最高点算起",
+        ],
+        "example": {"text": "示例数据：某股前 60 日最高后复权收盘 20.00 元，当日收盘 15.00 元，回落 25%，阈值 20% 时判定为超跌。"},
+    },
+    {
+        "type": "volume_surge",
+        "label": RULE_TYPE_LABELS["volume_surge"],
+        "what": "成交量放大到均量的阈值倍数",
+        "how": "当日成交量 ÷ 前 N 日均量 ≥ 阈值（均值不含当日，用原始成交量）",
+        "windowRole": "前 N 个交易日均量，不含当日；需要 N+1 根 K 线",
+        "thresholdRole": "量比下限：当日成交量 ÷ 前 N 日均量，1.5 表示放量到均量的 1.5 倍",
+        "params": [
+            _window_param("参与均量计算的交易日数，不含当日", 5),
+            _threshold_param(
+                help_text="量比下限，例如 1.5 表示放量到 5 日均量的 1.5 倍",
+                unit="倍",
+                default=1.5,
+            ),
+        ],
+        "dataNeeded": "至少 N+1 个交易日；停牌日与缺失成交量不参与均值",
+        "notFor": "不适用于判断涨跌方向；放量也可能是出货",
+        "caveats": [
+            "量比 = 当日成交量 ÷ 前 N 日均量，均值不含当日",
+            "用原始成交量，不复权",
+        ],
+        "example": {"text": "示例数据：某股当日成交 150 万手，前 5 日均量 100 万手，量比 1.5，阈值 1.5 时判定为放量。"},
+    },
+    {
+        "type": "volume_shrink",
+        "label": RULE_TYPE_LABELS["volume_shrink"],
+        "what": "成交量缩到均量的阈值比例",
+        "how": "当日成交量 ÷ 前 N 日均量 ≤ 阈值（均值不含当日，用原始成交量）",
+        "windowRole": "前 N 个交易日均量，不含当日；需要 N+1 根 K 线",
+        "thresholdRole": "量比上限：当日成交量 ÷ 前 N 日均量，0.6 表示缩量到均量的 0.6 倍",
+        "params": [
+            _window_param("参与均量计算的交易日数，不含当日", 5),
+            _threshold_param(
+                help_text="量比上限，例如 0.6 表示缩量到 5 日均量的 0.6 倍",
+                unit="倍",
+                default=0.6,
+            ),
+        ],
+        "dataNeeded": "至少 N+1 个交易日；停牌日与缺失成交量不参与均值",
+        "notFor": "不适用于判断底部；缩量之后仍可能继续下跌",
+        "caveats": [
+            "量比 = 当日成交量 ÷ 前 N 日均量，均值不含当日",
+            "用原始成交量，不复权",
+        ],
+        "example": {"text": "示例数据：某股当日成交 50 万手，前 5 日均量 100 万手，量比 0.5，阈值 0.6 时判定为缩量。"},
+    },
+    {
+        "type": "ma_cross",
+        "label": RULE_TYPE_LABELS["ma_cross"],
+        "what": "收盘价上穿或下穿 N 日均线",
+        "how": "当日后复权价上穿或下穿 N 日均线（均线含当日）",
+        "windowRole": "N 个交易日，含当日；需要 N 根 K 线",
+        "thresholdRole": None,
+        "params": [
+            _window_param("均线包含的交易日数，含当日", 20),
+        ],
+        "dataNeeded": "至少 N 个交易日；停牌日不参与窗口",
+        "notFor": "不适用于震荡行情；均线附近反复穿越会产生多次触发",
+        "caveats": [
+            "均线含当日，窗口为 N 个交易日",
+            "日线只有 OHLC，同日多次穿越只记一次（边沿触发）",
+        ],
+        "example": {"text": "示例数据：某股 20 日均线 10.00 元，昨收 9.90 元、今收 10.10 元，判定为上穿。"},
+    },
+)
+
+
+def list_rule_types() -> dict:
+    """规则类型说明；每次返回新对象，调用方改不到模块常量。"""
+    return {
+        "items": [
+            {
+                **item,
+                "params": [dict(param) for param in item["params"]],
+                "caveats": list(item["caveats"]),
+                "example": dict(item["example"]),
+            }
+            for item in RULE_TYPE_METADATA
+        ]
+    }
+
 # 改这些字段会让旧口径的判定失效，必须写一条 exit 收尾
 _CLOSING_FIELDS = ("window", "threshold")
 

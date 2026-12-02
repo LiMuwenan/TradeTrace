@@ -1,7 +1,14 @@
+<script>
+// 说明里的术语会跳到 /glossary，用户填了一半的表单要在回来时还在。
+// 放在普通 <script> 的模块作用域：<script setup> 顶层的变量每个组件实例都会重新初始化。
+let formStash = null
+</script>
+
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { Loader2, Pencil, Plus, Power, RefreshCw, X } from 'lucide-vue-next'
-import { createRule, fetchRules, setRuleEnabled, updateRule } from '../api/client'
+import { createRule, fetchGlossary, fetchRuleTypes, fetchRules, setRuleEnabled, updateRule } from '../api/client'
 import { RULE_TYPE_LABELS } from '../lib/alertFormat'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
@@ -13,18 +20,16 @@ import CardHeader from './ui/CardHeader.vue'
 import CardTitle from './ui/CardTitle.vue'
 import Input from './ui/Input.vue'
 
-const THRESHOLD_TYPES = ['oversold', 'volume_surge', 'volume_shrink']
-const DEFAULT_WINDOW = {
-  breakout: 60,
-  oversold: 60,
-  volume_surge: 5,
-  volume_shrink: 5,
-  ma_cross: 20,
-}
-
 const items = ref([])
 const loading = ref(false)
 const error = ref('')
+
+// 规则类型说明：判定式、参数语义、窗口口径与不适用场景都来自后端，前端不拼装
+const ruleTypes = ref([])
+const typesLoading = ref(false)
+const typesError = ref('')
+// 术语表只用于把说明里的「量比」「回撤」链到锚点；拿不到就按纯文本渲染，不影响建规则
+const glossary = ref([])
 
 const showForm = ref(false)
 const editing = ref(null)
@@ -39,15 +44,49 @@ function blank() {
   return { type: 'ma_cross', name: '', scope: 'watchlist', scopeCode: '', window: 20, threshold: null }
 }
 
-const needsThreshold = computed(() => THRESHOLD_TYPES.includes(form.type))
 const isEditing = computed(() => editing.value !== null)
+const metaByType = computed(() => Object.fromEntries(ruleTypes.value.map((item) => [item.type, item])))
+const currentMeta = computed(() => metaByType.value[form.type] ?? null)
+// 类型下拉优先用后端说明里的标签，接口失败时退回本地文案，保证下拉始终可用
+const typeOptions = computed(() =>
+  ruleTypes.value.length
+    ? ruleTypes.value.map((item) => ({ value: item.type, label: item.label }))
+    : Object.entries(RULE_TYPE_LABELS).map(([value, label]) => ({ value, label }))
+)
+/**
+ * 阈值输入是否显示：由 `thresholdRole === null` 决定，不再在前端写死类型名单。
+ * 元数据没拿到时（加载中或失败）编辑已有规则看它本来有没有阈值；新建时先不显示，
+ * 失败后显示为可选输入，留空即按「不需要阈值」提交，是否必填交给后端判定。
+ */
+const needsThreshold = computed(() => {
+  if (currentMeta.value) return currentMeta.value.thresholdRole !== null
+  if (isEditing.value) return form.threshold !== null
+  return Boolean(typesError.value)
+})
+const windowParam = computed(() => paramOf(currentMeta.value, 'window'))
+const thresholdParam = computed(() => paramOf(currentMeta.value, 'threshold'))
+// 说明区固定四行，缺哪项由后端决定，前端不按 type 分支拼文案
+const explainRows = computed(() => {
+  const meta = currentMeta.value
+  if (!meta) return []
+  return [
+    { label: '时间窗', text: meta.windowRole },
+    { label: '阈值', text: meta.thresholdRole || '不需要阈值' },
+    { label: '数据', text: meta.dataNeeded },
+    { label: '不适用', text: meta.notFor },
+  ]
+})
 
-function thresholdHint(type) {
-  if (type === 'oversold') return '回落百分比，例如 20 表示较高点回落 20%'
-  if (type === 'volume_surge') return '量比下限，例如 1.5 表示放量到 5 日均量的 1.5 倍'
-  if (type === 'volume_shrink') return '量比上限，例如 0.6 表示缩量到 5 日均量的 0.6 倍'
-  return ''
+function paramOf(meta, name) {
+  return (meta?.params ?? []).find((param) => param.name === name) ?? null
 }
+
+// 说明里的术语会跳到 /glossary；离开时暂存表单，回来时放回去
+onBeforeRouteLeave((to) => {
+  if (to.path === '/glossary' && showForm.value) {
+    formStash = { ...form, editingId: editing.value }
+  }
+})
 
 async function load() {
   loading.value = true
@@ -63,8 +102,62 @@ async function load() {
   }
 }
 
+/** 类型说明与术语表分开降级：说明失败不拖累下拉与表单，术语失败只影响文字里的链接。 */
+async function loadTypes() {
+  typesLoading.value = true
+  typesError.value = ''
+  try {
+    const data = await fetchRuleTypes()
+    ruleTypes.value = data.items ?? []
+  } catch (err) {
+    typesError.value = err.message || '说明加载失败'
+    ruleTypes.value = []
+  } finally {
+    typesLoading.value = false
+  }
+  try {
+    const data = await fetchGlossary()
+    glossary.value = data.items ?? []
+  } catch {
+    glossary.value = []
+  }
+}
+
+const glossaryTerms = computed(() =>
+  [...glossary.value].sort((left, right) => right.term.length - left.term.length)
+)
+
+/**
+ * 把说明文本切成「纯文本 / 术语」片段，术语渲染成链到 `/glossary#anchor` 的链接。
+ * 词表来自接口而不是前端常量，中文术语改了也不用改这里。
+ */
+function segments(text) {
+  if (!text) return []
+  const pieces = []
+  let rest = text
+  while (rest) {
+    let hit = null
+    for (const item of glossaryTerms.value) {
+      const index = rest.indexOf(item.term)
+      if (index === -1) continue
+      if (!hit || index < hit.index || (index === hit.index && item.term.length > hit.item.term.length)) {
+        hit = { index, item }
+      }
+    }
+    if (!hit) {
+      pieces.push({ text: rest })
+      break
+    }
+    if (hit.index > 0) pieces.push({ text: rest.slice(0, hit.index) })
+    pieces.push({ text: hit.item.term, anchor: hit.item.anchor })
+    rest = rest.slice(hit.index + hit.item.term.length)
+  }
+  return pieces
+}
+
 function openCreate() {
   Object.assign(form, blank())
+  form.window = windowParam.value?.default ?? form.window
   editing.value = null
   formError.value = ''
   showForm.value = true
@@ -91,21 +184,28 @@ function closeForm() {
 }
 
 function onTypeChange() {
-  // 换类型时把时间窗与阈值换成该类型的常规起点，避免留着上一个类型的残留值
+  // 换类型时把时间窗换成该类型的常规起点，避免留着上一个类型的残留值
   if (!isEditing.value) {
-    form.window = DEFAULT_WINDOW[form.type] ?? 20
+    form.window = windowParam.value?.default ?? 20
     form.threshold = null
   }
 }
 
 function validate() {
   if (!form.name.trim()) return '请填写规则名称'
-  if (!Number.isInteger(Number(form.window)) || Number(form.window) < 2) return '时间窗不得小于 2'
+  const minWindow = windowParam.value?.min ?? 2
+  if (!Number.isInteger(Number(form.window)) || Number(form.window) < minWindow) return `时间窗不得小于 ${minWindow}`
   if (needsThreshold.value) {
-    const value = Number(form.threshold)
-    if (form.threshold === null || form.threshold === '' || Number.isNaN(value)) return '请填写阈值'
-    if (form.type === 'oversold' && (value <= 0 || value > 100)) return '超跌阈值应在 (0, 100] 之间'
-    if (form.type !== 'oversold' && value <= 0) return '量比阈值必须大于 0'
+    const raw = form.threshold
+    const leftBlank = raw === null || raw === ''
+    // 元数据没拿到时不知道这条规则要不要阈值，留空就交给后端判定，不在这里拦住建规则
+    if (leftBlank && currentMeta.value) return '请填写阈值'
+    if (!leftBlank) {
+      const value = Number(raw)
+      if (Number.isNaN(value)) return '阈值必须是数字'
+      if (value <= 0) return '阈值必须大于 0'
+      if (currentMeta.value?.type === 'oversold' && value > 100) return '超跌阈值应在 (0, 100] 之间'
+    }
   }
   if (form.scope === 'single' && !form.scopeCode.trim()) return '选择「指定单只」时必须填写标的代码'
   return ''
@@ -118,7 +218,9 @@ async function submit() {
   saving.value = true
   try {
     const window = Number(form.window)
-    const threshold = needsThreshold.value ? Number(form.threshold) : null
+    const threshold = needsThreshold.value && form.threshold !== null && form.threshold !== ''
+      ? Number(form.threshold)
+      : null
     let data = null
     if (isEditing.value) {
       await updateRule(editing.value, { name: form.name.trim(), window, threshold })
@@ -178,7 +280,17 @@ function scopeText(rule) {
   return rule.scope === 'single' ? `${rule.scopeLabel} · ${rule.scopeCode}` : `${rule.scopeLabel}（${rule.scopeCount} 只）`
 }
 
-onMounted(load)
+onMounted(() => {
+  if (formStash) {
+    const { editingId, ...values } = formStash
+    Object.assign(form, values)
+    editing.value = editingId ?? null
+    showForm.value = true
+    formStash = null
+  }
+  load()
+  loadTypes()
+})
 </script>
 
 <template>
@@ -229,7 +341,7 @@ onMounted(load)
               class="h-10 w-full rounded-lg border border-input bg-background px-2 text-sm disabled:opacity-60"
               @change="onTypeChange"
             >
-              <option v-for="(label, type) in RULE_TYPE_LABELS" :key="type" :value="type">{{ label }}</option>
+              <option v-for="option in typeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
             </select>
             <p v-if="isEditing" class="mt-1 text-xs text-muted-foreground">类型不可修改，需要换类型请新建</p>
           </div>
@@ -238,7 +350,81 @@ onMounted(load)
             <label class="mb-1 block text-xs text-muted-foreground" for="rule-name">名称</label>
             <Input id="rule-name" v-model="form.name" placeholder="例如：均线 20 日上穿" />
           </div>
+        </div>
 
+        <!-- 选定类型后的现场说明：判定式、窗口口径、参数语义与不适用场景都来自后端 -->
+        <section class="mt-4 rounded-lg border bg-secondary/40 px-4 py-3">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-sm font-medium">怎么判定</p>
+            <span v-if="typesLoading" class="text-xs text-muted-foreground">说明加载中…</span>
+            <button
+              v-else-if="typesError"
+              type="button"
+              class="text-xs underline underline-offset-2 hover:text-foreground"
+              @click="loadTypes"
+            >
+              重试
+            </button>
+          </div>
+
+          <p v-if="typesError" class="mt-2 text-sm text-destructive">
+            说明加载失败，可重试
+          </p>
+
+          <template v-else-if="currentMeta">
+            <p class="mt-2 text-sm font-medium">{{ currentMeta.what }}</p>
+            <p class="mt-1 text-sm">
+              <template v-for="(piece, index) in segments(currentMeta.how)" :key="`how-${index}`">
+                <router-link
+                  v-if="piece.anchor"
+                  :to="`/glossary#${piece.anchor}`"
+                  class="underline decoration-dotted underline-offset-2 hover:text-foreground"
+                >{{ piece.text }}</router-link>
+                <span v-else>{{ piece.text }}</span>
+              </template>
+            </p>
+
+            <div class="mt-3 space-y-1 text-xs text-muted-foreground">
+              <p v-for="row in explainRows" :key="row.label">
+                <span class="font-medium text-foreground/70">{{ row.label }}：</span>
+                <template v-for="(piece, index) in segments(row.text)" :key="`${row.label}-${index}`">
+                  <router-link
+                    v-if="piece.anchor"
+                    :to="`/glossary#${piece.anchor}`"
+                    class="underline decoration-dotted underline-offset-2 hover:text-foreground"
+                  >{{ piece.text }}</router-link>
+                  <span v-else>{{ piece.text }}</span>
+                </template>
+              </p>
+            </div>
+
+            <ul class="mt-2 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+              <li v-for="(caveat, index) in currentMeta.caveats" :key="`caveat-${index}`">
+                <template v-for="(piece, pieceIndex) in segments(caveat)" :key="`caveat-${index}-${pieceIndex}`">
+                  <router-link
+                    v-if="piece.anchor"
+                    :to="`/glossary#${piece.anchor}`"
+                    class="underline decoration-dotted underline-offset-2 hover:text-foreground"
+                  >{{ piece.text }}</router-link>
+                  <span v-else>{{ piece.text }}</span>
+                </template>
+              </li>
+            </ul>
+
+            <p class="mt-2 text-xs text-muted-foreground">
+              <template v-for="(piece, index) in segments(currentMeta.example.text)" :key="`example-${index}`">
+                <router-link
+                  v-if="piece.anchor"
+                  :to="`/glossary#${piece.anchor}`"
+                  class="underline decoration-dotted underline-offset-2 hover:text-foreground"
+                >{{ piece.text }}</router-link>
+                <span v-else>{{ piece.text }}</span>
+              </template>
+            </p>
+          </template>
+        </section>
+
+        <div class="mt-4 grid gap-4 sm:grid-cols-2">
           <div v-if="!isEditing">
             <label class="mb-1 block text-xs text-muted-foreground" for="rule-scope">标的范围</label>
             <select
@@ -257,14 +443,33 @@ onMounted(load)
           </div>
 
           <div>
-            <label class="mb-1 block text-xs text-muted-foreground" for="rule-window">时间窗（交易日）</label>
-            <Input id="rule-window" v-model="form.window" type="number" min="2" />
+            <label class="mb-1 block text-xs text-muted-foreground" for="rule-window">
+              时间窗（{{ windowParam?.unit || '交易日' }}）
+            </label>
+            <Input
+              id="rule-window"
+              v-model="form.window"
+              type="number"
+              :min="windowParam?.min ?? 2"
+              :step="windowParam?.step ?? 1"
+            />
+            <p v-if="windowParam" class="mt-1 text-xs text-muted-foreground">{{ windowParam.help }}</p>
           </div>
 
           <div v-if="needsThreshold">
-            <label class="mb-1 block text-xs text-muted-foreground" for="rule-threshold">阈值</label>
-            <Input id="rule-threshold" v-model="form.threshold" type="number" step="0.1" />
-            <p class="mt-1 text-xs text-muted-foreground">{{ thresholdHint(form.type) }}</p>
+            <label class="mb-1 block text-xs text-muted-foreground" for="rule-threshold">
+              阈值{{ thresholdParam ? `（${thresholdParam.unit}）` : '' }}
+            </label>
+            <Input
+              id="rule-threshold"
+              v-model="form.threshold"
+              type="number"
+              :step="thresholdParam?.step ?? 0.1"
+              :min="thresholdParam?.min ?? undefined"
+              :max="thresholdParam?.max ?? undefined"
+            />
+            <p v-if="thresholdParam" class="mt-1 text-xs text-muted-foreground">{{ thresholdParam.help }}</p>
+            <p v-else class="mt-1 text-xs text-muted-foreground">说明暂不可用；留空表示该类型不需要阈值</p>
           </div>
         </div>
 

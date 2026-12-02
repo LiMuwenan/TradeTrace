@@ -51,6 +51,12 @@ def list_rules(request: Request) -> dict:
     return ok(rules_service.list_rules(request.app.state.settings))
 
 
+@router.get("/rules/types")
+def list_rule_types() -> dict:
+    """规则类型说明：规则页选定类型后的现场说明，进程内常驻、不落库。"""
+    return ok(rules_service.list_rule_types())
+
+
 @router.post("/rules", status_code=201)
 def create_rule(request: Request, payload: RuleCreate) -> dict:
     try:
