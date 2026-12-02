@@ -32,3 +32,11 @@
 - 展开区 `max-h-72 overflow-auto break-words`，长文案在卡片内滚动；1000px 下实测横向溢出 0。
 - 删除 `lib/alertFormat.js` 的 `RULE_TYPE_LABELS` 与 `ruleLabel`；`AlertsPage.vue` 的筛选下拉改为遍历 `/rules/types`，列表徽标用 `ruleTypeLabel`；`AlertDetailPage.vue` 同理并在挂载时触发一次加载。
 - 验收：`npm run build` 通过；浏览器实测两条规则独立展开/收起、突破只显示「时间窗 60 交易日」不显示阈值占位、放量显示「时间窗 5 交易日 · 阈值 1.5 倍」、元数据失败时列表仍显示且标签退回 `breakout`、展开给「说明加载失败，可重试」、降级下类型下拉仍有选项、预警筛选出现 5 个接口类型；`grep RULE_TYPE_LABELS quant/web/src` 无结果。
+
+## Review 修正（2026-12-02）
+
+- 展开区示例不再重复标注：后端 `example.text` 已以「示例数据：」开头，去掉模板里额外的「示例：」前缀（实测只出现一次）。
+- 元数据失败时的类型下拉不再借用规则列表接口的 `typeLabel`，直接用 `type` 原始值，与「标签降级为 type 原始值」保持一致。
+- `ruleParamLines(rule)` 从页面下沉到 `lib/ruleTypes.js`，规则页不再自己索引元数据：删掉本地 `metaByType`，统一用导出的 `ruleTypeByType`，少一份重复的 `Object.fromEntries`。
+- 说明：规则摘要里的 `paramText()` 仍按类型分支拼「60 日最高 / 量比 ≥ 1.5」，属既有展示文案，未在本票范围内改造（与展开区的参数行是两种粒度）。
+- 验证：`npm run build` 通过；浏览器复验展开/收起互不影响、示例只标一次、降级标签为 `breakout`、1000px 无横向溢出。后端本票无改动，全套用例仍为 406 passed。

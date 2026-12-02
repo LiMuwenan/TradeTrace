@@ -9,7 +9,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ChevronDown, Loader2, Pencil, Plus, Power, RefreshCw, X } from 'lucide-vue-next'
 import { createRule, fetchGlossary, fetchRules, setRuleEnabled, updateRule } from '../api/client'
-import { ruleTypes, ruleTypesError, ruleTypesLoading, loadRuleTypes, ruleTypeLabel } from '../lib/ruleTypes'
+import { ruleParamLines, ruleTypeByType, ruleTypes, ruleTypesError, ruleTypesLoading, loadRuleTypes, ruleTypeLabel } from '../lib/ruleTypes'
 import { cn } from '../lib/utils'
 import AppShell from './AppShell.vue'
 import GlossaryText from './GlossaryText.vue'
@@ -43,15 +43,15 @@ function blank() {
 }
 
 const isEditing = computed(() => editing.value !== null)
-const metaByType = computed(() => Object.fromEntries(ruleTypes.value.map((item) => [item.type, item])))
-const currentMeta = computed(() => metaByType.value[form.type] ?? null)
+const currentMeta = computed(() => ruleTypeByType.value[form.type] ?? null)
 // 类型下拉：说明接口的类型在前，列表里已有的类型补在后；接口失败时至少还能选到现有规则的类型
 const typeOptions = computed(() => {
   const options = ruleTypes.value.map((item) => ({ value: item.type, label: item.label }))
   const known = new Set(options.map((option) => option.value))
   for (const rule of items.value) {
     if (known.has(rule.type)) continue
-    options.push({ value: rule.type, label: rule.typeLabel || rule.type })
+    // 拿不到说明时用类型原始值，不拿列表接口的 typeLabel 另造一份标签
+    options.push({ value: rule.type, label: rule.type })
     known.add(rule.type)
   }
   if (form.type && !known.has(form.type)) options.push({ value: form.type, label: form.type })
@@ -97,21 +97,6 @@ function toggleExplain(id) {
   if (next.has(id)) next.delete(id)
   else next.add(id)
   expandedIds.value = next
-}
-
-/**
- * 展开里显示这条规则的实际参数取值（不是类型默认值）。
- * 没有值的参数（如无阈值类型的 threshold）直接不出现，不显示「—」占位。
- */
-function paramLines(rule, meta) {
-  return (meta?.params ?? [])
-    .map((param) => {
-      const value = rule[param.name]
-      if (value === null || value === undefined) return ''
-      const shown = param.unit === '%' ? `${value}%` : `${value} ${param.unit}`
-      return `${param.label} ${shown}`
-    })
-    .filter(Boolean)
 }
 
 // 说明里的术语会跳到 /glossary；离开时暂存表单，回来时放回去
@@ -509,26 +494,26 @@ onMounted(() => {
             v-if="isExpanded(rule.id)"
             class="mt-4 max-h-72 space-y-2 overflow-auto break-words rounded-lg border bg-secondary/30 px-4 py-3 text-xs"
           >
-            <template v-if="metaByType[rule.type]">
+            <template v-if="ruleTypeByType[rule.type]">
               <p class="text-sm font-medium">
-                <GlossaryText :text="metaByType[rule.type].how" :terms="glossary" />
+                <GlossaryText :text="ruleTypeByType[rule.type].how" :terms="glossary" />
               </p>
-              <p v-if="paramLines(rule, metaByType[rule.type]).length" class="text-muted-foreground">
-                <span class="font-medium text-foreground/70">参数：</span><span>{{ paramLines(rule, metaByType[rule.type]).join(' · ') }}</span>
+              <p v-if="ruleParamLines(rule).length" class="text-muted-foreground">
+                <span class="font-medium text-foreground/70">参数：</span><span>{{ ruleParamLines(rule).join(' · ') }}</span>
               </p>
               <p class="text-muted-foreground">
-                <span class="font-medium text-foreground/70">不适用：</span><GlossaryText :text="metaByType[rule.type].notFor" :terms="glossary" />
+                <span class="font-medium text-foreground/70">不适用：</span><GlossaryText :text="ruleTypeByType[rule.type].notFor" :terms="glossary" />
               </p>
               <div class="text-muted-foreground">
                 <span class="font-medium text-foreground/70">注意事项：</span>
                 <ul class="mt-1 list-disc space-y-0.5 pl-4">
-                  <li v-for="(caveat, index) in metaByType[rule.type].caveats" :key="index">
+                  <li v-for="(caveat, index) in ruleTypeByType[rule.type].caveats" :key="index">
                     <GlossaryText :text="caveat" :terms="glossary" />
                   </li>
                 </ul>
               </div>
               <p class="text-muted-foreground">
-                <span class="font-medium text-foreground/70">示例：</span><GlossaryText :text="metaByType[rule.type].example.text" :terms="glossary" />
+                <GlossaryText :text="ruleTypeByType[rule.type].example.text" :terms="glossary" />
               </p>
             </template>
             <p v-else-if="ruleTypesLoading" class="text-muted-foreground">说明加载中…</p>
