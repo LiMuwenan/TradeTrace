@@ -52,11 +52,60 @@ TOUCH_LABELS = {
     TOUCH_UP: "上探未过",
     TOUCH_DOWN: "下探回升",
 }
+
+# 硬过滤的门槛必须先于 PRESETS 定义：方案说明里的数值直接取这些常量，
+# 改阈值只改一处，说明不会留下旧数字（04 号票）。
+MIN_BARS = 60
+MIN_AMOUNT = 50_000_000.0
+MIN_CLOSE = 2.0
+MAX_ITEMS = 100
+VOLUME_WINDOW = 20
+VOLUME_MAX_POSITION = 0.3
+VOLUME_MIN_TURN = 2.0
+# 涨跌停按板块限幅判断，容差留给「刚好贴板」的四舍五入
+LIMIT_TOLERANCE = 0.05
+LIMIT_MAIN = 10.0
+LIMIT_GROWTH = 20.0
+LIMIT_BJ = 30.0
+VALUE_MIN_PE = 3.0
+VALUE_SHELL_QUANTILE = 0.3
+VALUE_DEFAULT_PCT = 20
+
+_MIN_AMOUNT_WAN = int(MIN_AMOUNT / 10_000)
+
+# 五个方案共用的前置硬过滤：措辞与数值只写一次，替换掉各方案自说一套的写法
+HARD_FILTERS: tuple[str, ...] = (
+    "剔除 ST 股（当日 isST 不为 0 即排除）",
+    "剔除当日停牌（tradestatus 不为 1 即排除）",
+    f"库内至少 {MIN_BARS} 根 K 线，上市不足的不参与",
+    f"当日成交额 ≥ {_MIN_AMOUNT_WAN} 万元",
+    f"当日收盘 ≥ {MIN_CLOSE:g} 元",
+)
+
+# 四态用中文名拼一处，说明面板与 `TOUCH_LABELS` 不会各写一套
+_TOUCH_WORDS = "、".join(
+    TOUCH_LABELS[touch] for touch in (TOUCH_CROSS_UP, TOUCH_CROSS_DOWN, TOUCH_UP, TOUCH_DOWN)
+)
+
 PRESETS: dict[str, dict] = {
     TREND: {
         "id": TREND,
         "label": "趋势突破",
         "description": "收盘创 N 日新高，仍有资金承接",
+        "explain": {
+            "conditions": [
+                "收盘创 N 日新高：当日后复权收盘 > 前 N 个交易日的最高后复权收盘（窗口不含当日）",
+                "量比 ≥ 1.0：当日成交量 ÷ 前 5 日均量（均值不含当日），用来排除无量突破",
+            ],
+            "filters": list(HARD_FILTERS),
+            "ranking": f"按突破幅度升序（越贴近前高越靠前），同幅度按成交额降序；最多展示 {MAX_ITEMS} 只",
+            "notFor": "找刚启动的低位股，或判断突破之后还能涨多少；创出新高不等于继续上涨",
+            "caveats": [
+                "只用收盘价比较：盘中创出新高、收盘跌回前高之下不算命中",
+                "突破幅度可能只有零点几个百分点，刚过前高也会入选",
+                "量比用原始成交量、不复权；时间窗取 N 时实际需要 N+1 根 K 线",
+            ],
+        },
         "defaults": {"n": 60},
         "params": [
             {
@@ -72,6 +121,20 @@ PRESETS: dict[str, dict] = {
         "id": OVERSOLD,
         "label": "超跌反弹",
         "description": "跌得深，且今天出现止跌",
+        "explain": {
+            "conditions": [
+                "回撤达到阈值：前 N 日最高后复权收盘较当日后复权收盘的跌幅 ≥ 回撤阈值（单位 %，窗口不含当日）",
+                "当日涨跌幅 > 0：今天必须是上涨的",
+                "当日收盘 > 当日开盘：收阳线作为止跌确认，这条是筛选专属，规则里的「超跌」没有",
+            ],
+            "filters": list(HARD_FILTERS),
+            "ranking": f"按回撤幅度降序，同幅度按成交额降序；最多展示 {MAX_ITEMS} 只",
+            "notFor": "判断底部是否成立；止跌一天不等于趋势反转",
+            "caveats": [
+                "回撤从 N 日最高收盘算起，不是从历史最高点算起",
+                "止跌确认（涨跌幅 > 0 且收盘 > 开盘）是筛选专属条件，与「超跌」预警的判定不同",
+            ],
+        },
         "defaults": {"n": 20, "threshold": 15},
         "params": [
             {
@@ -96,6 +159,25 @@ PRESETS: dict[str, dict] = {
         "id": VOLUME,
         "label": "放量异动",
         "description": "今天关注度突变，位置不高",
+        "explain": {
+            "conditions": [
+                "量比 ≥ 量比下限：当日成交量 ÷ 前 5 日均量（均值不含当日）",
+                "当日涨跌幅 > 0：今天必须是上涨的",
+                f"换手率 ≥ {VOLUME_MIN_TURN:.1f}%",
+                f"收盘位于近 {VOLUME_WINDOW} 日区间的下 {VOLUME_MAX_POSITION * 100:.0f}%："
+                "区间取后复权最高与最低，位置 =（收盘 − 最低）÷（最高 − 最低）",
+                "剔除当日涨跌停与当日除权：除权日的价格与成交不可比",
+            ],
+            "filters": list(HARD_FILTERS),
+            "ranking": f"按量比降序，同量比按成交额降序；最多展示 {MAX_ITEMS} 只",
+            "notFor": "当买入信号看；放量也可能是出货，方向并不确定",
+            "caveats": [
+                "这是关注度雷达，不代表看多",
+                "成交量用原始值、不复权；均量窗口 5 个交易日，不含当日",
+                f"涨跌停按板块限幅判断：主板 {LIMIT_MAIN:g}%、创业板与科创板 {LIMIT_GROWTH:g}%、"
+                f"北交所 {LIMIT_BJ:g}%，留 {LIMIT_TOLERANCE:g} 个百分点容差",
+            ],
+        },
         "defaults": {"k": 2.5},
         "params": [
             {
@@ -111,7 +193,21 @@ PRESETS: dict[str, dict] = {
         "id": VALUE,
         "label": "低估值",
         "description": "盈利为正，E/P 处于市场低分位",
-        "defaults": {"pct": 20},
+        "explain": {
+            "conditions": [
+                f"PE(TTM) > 0 且 ≥ {VALUE_MIN_PE:g}，PB(MRQ) > 0，PCF(TTM) > 0：三个估值都为正才算可比",
+                f"剔除估算市值最小的 {VALUE_SHELL_QUANTILE * 100:.0f}%：先切掉尾部，避免小盘股把分位拉偏",
+                f"按 E/P（= 1 ÷ PE）降序取前 {VALUE_DEFAULT_PCT}% 作为结果，参数可放宽到 30%",
+            ],
+            "filters": list(HARD_FILTERS),
+            "ranking": f"按 E/P 降序，同 E/P 按成交额降序；最多展示 {MAX_ITEMS} 只",
+            "notFor": "无行业分类，结果可能偏向金融/地产/建筑；也不适合判断成长性",
+            "caveats": [
+                "市值用 收盘价 × 股本（成交量 ÷ 换手率）估算，不是流通市值口径",
+                "E/P 是 PE 的倒数，不是股息率；E/P 越大只说明相对价格越便宜",
+            ],
+        },
+        "defaults": {"pct": VALUE_DEFAULT_PCT},
         "params": [
             {
                 "name": "pct",
@@ -126,6 +222,23 @@ PRESETS: dict[str, dict] = {
         "id": MA_TOUCH,
         "label": "均线到线",
         "description": "当日盘中碰到所选均线，按触碰方向列出",
+        "explain": {
+            "conditions": [
+                "到线 = 当日振幅盖住均线：后复权最低 ≤ 均线 ≤ 后复权最高",
+                f"方向看当日后复权开盘价落在均线哪一侧，结果分四种：{_TOUCH_WORDS}",
+                "振幅整段落在均线一侧时（跳空），回退用「昨收 vs 昨日均线」判方向",
+                f"方向参数「{SIDE_LABELS[SIDE_UP]}」同时含「{TOUCH_LABELS[TOUCH_UP]}」，"
+                f"「{SIDE_LABELS[SIDE_DOWN]}」同时含「{TOUCH_LABELS[TOUCH_DOWN]}」",
+            ],
+            "filters": list(HARD_FILTERS),
+            "ranking": f"收盘站上均线的优先，其次按成交额降序；四种方向都会列出，最多展示 {MAX_ITEMS} 只",
+            "notFor": "判断支撑压力强弱或偏离幅度；触线后是否反弹是另一回事",
+            "caveats": [
+                "不设阈值：判断的是「有没有碰到」，不是「偏离达到某个百分比」",
+                "日线只有 OHLC，还原不了盘中先后顺序；同日先跌破又拉回只记一次",
+                "均线含当日，看 MA60 时要 61 根 K 线才判得出方向",
+            ],
+        },
         "defaults": {"window": 20, "side": "any"},
         "params": [
             {
@@ -145,17 +258,6 @@ PRESETS: dict[str, dict] = {
         ],
     },
 }
-
-MIN_BARS = 60
-MIN_AMOUNT = 50_000_000.0
-MIN_CLOSE = 2.0
-MAX_ITEMS = 100
-VOLUME_WINDOW = 20
-VOLUME_MAX_POSITION = 0.3
-VOLUME_MIN_TURN = 2.0
-LIMIT_TOLERANCE = 0.05
-VALUE_MIN_PE = 3.0
-VALUE_SHELL_QUANTILE = 0.3
 
 
 class ScreeningError(Exception):
@@ -774,13 +876,14 @@ def _run_ma_touch(store: ParquetStore, trade_date: str, window_size: int, side: 
 
 
 def _is_limit_move(code: str, pct_chg: float) -> bool:
-    # ST 已在硬过滤剔除；这里只按板块限幅判断，阈值集中在本函数。
+    # ST 已在硬过滤剔除；这里只按板块限幅判断，阈值集中在模块常量里，
+    # 与方案说明里「涨跌停按板块限幅」那段同源。
     if code.startswith("bj."):
-        limit = 30.0
+        limit = LIMIT_BJ
     elif code.startswith(("sh.688", "sz.300", "sz.301")):
-        limit = 20.0
+        limit = LIMIT_GROWTH
     else:
-        limit = 10.0
+        limit = LIMIT_MAIN
     return abs(pct_chg) >= limit - LIMIT_TOLERANCE
 
 

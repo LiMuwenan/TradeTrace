@@ -2,22 +2,42 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Loader2, RefreshCw, Search } from 'lucide-vue-next'
-import { fetchScreenings, fetchWatchlist, addToWatchlist, runScreening } from '../api/client'
+import {
+  addToWatchlist,
+  fetchGlossary,
+  fetchWatchlist,
+  runScreening,
+} from '../api/client'
 import { formatAmount, formatPercent, formatPrice, formatTurn, quoteClass } from '../lib/format'
+import { SCOPE_SUBJECT_SCREEN } from '../lib/screeningScope'
+import {
+  loadScreeningPresets,
+  presetById,
+  presetsById,
+  presetsError as presetsLoadError,
+  presetsLoading,
+  screeningPresets,
+} from '../lib/screeningPresets'
 import AppShell from './AppShell.vue'
 import Button from './ui/Button.vue'
 import Card from './ui/Card.vue'
 import CardContent from './ui/CardContent.vue'
+import PresetExplainPanel from './PresetExplainPanel.vue'
+import ScopeNote from './ScopeNote.vue'
 
 const route = useRoute()
 const router = useRouter()
-const presets = ref([])
+// 方案元数据放模块级缓存：刷新失败时保留上一次结果，参数控件不会跟着消失
+const presets = screeningPresets
+const loadingPresets = presetsLoading
+// 说明面板的展开态：纯展示状态，不进 URL，切换方案时收起
+const explainOpen = ref(false)
+const glossary = ref([])
 const presetId = ref('trend')
 // 参数值按 name 存放，控件由后端元数据的 params 驱动，加方案不必再加一套 ref/校验/URL 复原
 const DEFAULT_PARAMS = { n: 60, threshold: 15, k: 2.5, pct: 20, window: 20, side: 'any' }
 const paramValues = ref({ ...DEFAULT_PARAMS })
 const loading = ref(false)
-const loadingPresets = ref(false)
 const error = ref('')
 const paramError = ref('')
 const noData = ref(false)
@@ -42,9 +62,11 @@ const SORT_LABELS = {
 }
 
 const currentPreset = computed(
-  () => presets.value.find((item) => item.id === presetId.value) || { label: '', description: '' }
+  () => presets.value.find((item) => item.id === presetId.value) || null
 )
 const presetParams = computed(() => currentPreset.value?.params || [])
+// 说明区只在「确实没有可渲染的说明」时降级，不因为一次刷新失败就把已有内容换成错误行
+const explainFailed = computed(() => Boolean(presetsLoadError.value) && !currentPreset.value?.explain)
 
 // 各参数的展示单位：数字参数拼前后缀，字符串参数（方向）给中文名
 const PARAM_UNITS = {
@@ -130,26 +152,15 @@ const subtitle = computed(() => {
 const orderText = computed(() => (sortKey.value ? '当前排序' : '按推荐顺序'))
 const footerText = computed(() => {
   if (!result.value) return ''
-  const { total, truncated } = result.value
+  // 截断条数取响应里的 returned，不在页面里再写一遍 100
+  const { total, truncated, returned } = result.value
   return truncated
-    ? `共 ${total} 只，展示前 100（${orderText.value}）；可缩小参数范围查看更少结果`
+    ? `共 ${total} 只，展示前 ${returned}（${orderText.value}）；可缩小参数范围查看更少结果`
     : `共 ${total} 只`
 })
 const universeText = computed(() =>
   result.value ? `从 ${result.value.universeCount} 只中筛出` : ''
 )
-const rankingText = computed(() => {
-  const ranking = result.value?.ranking
-  if (!ranking) {
-    if (presetId.value === 'volume') return '按量比降序'
-    if (presetId.value === 'oversold') return '按回撤幅度降序'
-    if (presetId.value === 'value') return '按 E/P 降序'
-    if (presetId.value === 'ma_touch') return '按贴近均线升序，收盘站上优先'
-    return '按突破幅度升序'
-  }
-  const order = `按${ranking.label}${ranking.direction === 'desc' ? '降序' : '升序'}`
-  return ranking.note ? `${order}，${ranking.note}` : order
-})
 const sortSummary = computed(() =>
   sortKey.value
     ? `已按${SORT_LABELS[sortKey.value]}${sortDir.value === 'asc' ? '升序' : '降序'}`
@@ -249,6 +260,8 @@ function applyQueryState() {
     return _applyQueryState()
   } finally {
     applyingQuery = false
+    // 从 URL 换到另一个方案时同样收起，与点击 Tab 的行为一致
+    explainOpen.value = false
   }
 }
 
@@ -273,24 +286,37 @@ function syncUrl() {
   router.replace({ path: '/screen', query: stateQuery() })
 }
 
-async function loadPresets() {
-  loadingPresets.value = true
+async function loadPresets(force = false) {
+  if (!(await loadScreeningPresets(force))) return false
+  // 元数据可能换了默认方案：当前 id 不在列表里就退回 trend / 第一个
+  if (!presetsById.value[presetId.value]) {
+    const fallback = presetById('trend') || presets.value[0]
+    if (!fallback) return false
+    presetId.value = fallback.id
+    applyPresetDefaults(fallback)
+  }
+  return true
+}
+
+/** 说明区失败后的重试：重新取元数据，首次进入时补上被中断的初始化流程。 */
+async function retryPresets() {
+  if (!(await loadPresets())) return
+  if (!urlReady) {
+    const valid = applyQueryState()
+    urlReady = true
+    if (!valid) return
+    syncUrl()
+  }
+  if (!result.value) await run()
+}
+
+/** 术语表只影响说明里的链接：拿不到就按纯文本渲染，不阻断筛选。 */
+async function loadGlossary() {
   try {
-    const data = await fetchScreenings()
-    if (!data.items?.length) throw new Error('筛选方案为空')
-    presets.value = data.items
-    if (!data.items.some((item) => item.id === presetId.value)) {
-      const fallback = data.items.find((item) => item.id === 'trend') || data.items[0]
-      presetId.value = fallback.id
-      applyPresetDefaults(fallback)
-    }
-    return true
-  } catch (err) {
-    error.value = err.message
-    presets.value = []
-    return false
-  } finally {
-    loadingPresets.value = false
+    const data = await fetchGlossary()
+    glossary.value = data.items ?? []
+  } catch {
+    glossary.value = []
   }
 }
 
@@ -303,7 +329,8 @@ function applyPresetDefaults(preset) {
 }
 
 async function refresh() {
-  if (await loadPresets()) await run()
+  // 手动刷新要连方案说明一起取新的，不吃缓存
+  if (await loadPresets(true)) await run()
 }
 
 async function run() {
@@ -338,6 +365,8 @@ async function run() {
 async function selectPreset(preset) {
   if (preset.id === presetId.value) return
   presetId.value = preset.id
+  // 换成新方案就收起说明，避免展开着读到上一个方案的文案
+  explainOpen.value = false
   addNotice.value = ''
   addError.value = ''
   applyPresetDefaults(preset)
@@ -410,7 +439,7 @@ function goDetail(code) {
 }
 
 async function initialize() {
-  const [, presetsLoaded] = await Promise.all([loadWatchlist(), loadPresets()])
+  const [, presetsLoaded] = await Promise.all([loadWatchlist(), loadPresets(), loadGlossary()])
   if (!presetsLoaded) return
   const valid = applyQueryState()
   urlReady = true
@@ -470,19 +499,17 @@ onMounted(initialize)
         {{ preset.label }}
       </button>
     </div>
-    <p class="mb-4 text-sm text-muted-foreground">{{ currentPreset.description }}</p>
-    <p
-      v-if="presetId === 'volume'"
-      class="mb-4 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning"
-    >
-      这是关注度雷达，不代表看多。
-    </p>
-    <p
-      v-else-if="presetId === 'value'"
-      class="mb-4 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning"
-    >
-      无行业分类，结果可能偏向金融/地产/建筑。
-    </p>
+    <!-- 筛选与预警的区别只讲一次，措辞在 lib/screeningScope.js，/ma 复用同一句 -->
+    <ScopeNote :subject="SCOPE_SUBJECT_SCREEN" />
+    <PresetExplainPanel
+      v-model:open="explainOpen"
+      :summary="currentPreset?.description"
+      :explain="currentPreset?.explain"
+      :terms="glossary"
+      :loading="loadingPresets"
+      :failed="explainFailed"
+      @retry="retryPresets"
+    />
 
     <Card class="mb-4">
       <CardContent class="flex flex-wrap items-end gap-4 p-5">
@@ -505,7 +532,6 @@ onMounted(initialize)
           <Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
           {{ loading ? '筛选中…' : '开始筛选' }}
         </Button>
-        <p class="text-xs text-muted-foreground">{{ rankingText }}；最多展示 100 只</p>
         <p v-if="paramError" class="w-full text-sm text-destructive">{{ paramError }}</p>
       </CardContent>
     </Card>
