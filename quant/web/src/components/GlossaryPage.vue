@@ -80,20 +80,9 @@ async function focusHash(behavior = 'auto') {
   if (!hash) {
     activeAnchor.value = ''
     missingAnchor.value = ''
-    // 浏览器返回时路由会把位置滚在「列表还没渲染、页面还很矮」的那一刻，结果被夹到 0；
-    // 等条目渲染完再补一次，回到离开时的位置。
-    restoreSavedScroll()
     return
   }
   scrollToAnchor(hash, behavior)
-}
-
-/** vue-router 把来源页的滚动位置存在 history.state.scroll，返回时据此补偿。 */
-function restoreSavedScroll() {
-  const saved = window.history.state?.scroll
-  if (saved && Number.isFinite(saved.top) && saved.top > 0) {
-    window.scrollTo({ top: saved.top, behavior: 'auto' })
-  }
 }
 
 /** 词条互跳：同一个锚点重复点击也要重新定位，否则「点了没反应」。 */
@@ -104,6 +93,18 @@ async function goAnchor(anchor) {
     return
   }
   await router.push({ path: '/glossary', hash: `#${anchor}` })
+}
+
+/** 相关词条跳转：该词没有锚点时按「未找到」处理，不静默无反应。 */
+function goTerm(term) {
+  const anchor = anchorByTerm.value[term]
+  if (!anchor) {
+    activeAnchor.value = ''
+    missingAnchor.value = term
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+  goAnchor(anchor)
 }
 
 // 跨页跳进来、页内互跳、浏览器前进后退都走同一条：等渲染完再定位
@@ -180,7 +181,7 @@ onMounted(load)
                   :key="term"
                   type="button"
                   class="rounded-full border px-2 py-0.5 text-[11px] transition-colors hover:bg-accent hover:text-accent-foreground"
-                  @click="goAnchor(anchorByTerm[term])"
+                  @click="goTerm(term)"
                 >
                   {{ term }}
                 </button>

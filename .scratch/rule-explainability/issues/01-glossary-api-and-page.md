@@ -30,7 +30,8 @@
 
 - 后端：新增 `app/services/glossary.py`（16 条术语，常量表；硬过滤的 60 个交易日 / 5000 万 / 2 元直接引用 `screening.py` 常量）与 `app/api/glossary.py`，`factory.py` 注册 `GET /api/v1/glossary`。响应在票面四个字段外多给 `group` 与顶层 `groups`：分组与顺序由后端给，前端不写死组名与归属。
 - 前端：新增 `GlossaryPage.vue`；`router.js` 加 `/glossary` 并对该路由关闭内置 hash 滚动（条目异步加载，定位由页面在数据到齐后做）；`lib/nav.js`「资源」组在「返回首页」前加「术语表」；`AppShell` 标题表加一条；`api/client.js` 加 `fetchGlossary`。
-- 返回位置：路由会在列表尚未渲染、页面还很矮时执行 `savedPosition`，结果被夹到 0；页面在数据到齐后读 `history.state.scroll` 补偿一次，实测 1080 → 1080。
+- 返回位置：路由会在列表尚未渲染、页面还很矮时执行 `savedPosition`，结果被夹到 0。修正放在 `router.js` 的 `scrollWhenTallEnough()`（等页面高度够或 1.5s 超时再滚），对所有异步页面生效，页面里不再各写一份补偿；实测 1080 → 1080。
+- Review 修正：`GLOSSARY.md` 补 4 条新术语（硬过滤 / 回撤 / E/P / 分位），并给「股票筛选 / 触发 / 到线」三条加注术语表页的别名（筛选 / 边沿触发 / 均线到线），避免同一概念两名；相关词条缺锚点时按「未找到该术语」兜底，不静默无反应。
 - 测试：`tests/test_glossary_api.py` 7 条（覆盖 12 术语、字段完整性、每条含「不是…」、锚点 slug 与钉住的四个锚点、related 无死链、三组齐全、禁用词）。后端全套 394 passed；前端 `npm run build` 通过。
 - 浏览器实测：16 条三组渲染、`#volume-ratio` 定位并高亮、`#no-such-term` 回顶部并提示、相关词条互跳、返回还原、1000px 单列且无横向溢出。
 - 术语正文口径来自 PRD 第三节与根 `GLOSSARY.md`；`换手率` 一条为对照「量比」新增，仍取自现有 glossary 条目。

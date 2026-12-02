@@ -35,11 +35,33 @@ const routes = [
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 
+/**
+ * 恢复滚动位置时等页面长够。
+ *
+ * 返回规则、筛选、术语表这类异步取数的页面时，路由执行 savedPosition 的那一刻
+ * 列表还只有骨架，滚到目标位置会被页面高度夹到 0；这里等高度够了（或超时）再滚，
+ * 因此不必每个页面各写一份「加载完再滚」。
+ */
+function scrollWhenTallEnough(position, timeout = 1500) {
+  const startedAt = Date.now()
+  return new Promise((resolve) => {
+    const check = () => {
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight
+      if (maxScroll >= position.top || Date.now() - startedAt > timeout) {
+        resolve(position)
+        return
+      }
+      requestAnimationFrame(check)
+    }
+    check()
+  })
+}
+
 export default createRouter({
   history: createWebHistory(),
   routes,
   scrollBehavior(to, _from, savedPosition) {
-    if (savedPosition) return savedPosition
+    if (savedPosition) return scrollWhenTallEnough(savedPosition)
     // 术语表条目是异步加载的，hash 定位交给页面在数据到齐后做，路由不抢（元素这时还不存在）
     if (to.name === 'glossary') return to.hash ? false : { top: 0 }
     // 控制台内的分区锚点（#health / #watchlist / #data-status）：滚到对应卡片，留出 sticky 顶栏
