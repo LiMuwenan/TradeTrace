@@ -26,6 +26,7 @@ from app.storage.parquet_store import ParquetStore
 from app.storage.pipeline_store import (
     add_stage,
     advance_cursor,
+    fail_running_runs,
     failed_dates,
     finish_run,
     get_cursor,
@@ -44,6 +45,7 @@ STAGE_EVALUATE = "evaluate"
 STAGE_REPORT = "report"
 
 MAX_CATCH_UP_DAYS = 10
+INTERRUPTED_ERROR = "服务启动时发现上次运行被中断，已标记为失败"
 
 
 @dataclass(frozen=True)
@@ -161,6 +163,24 @@ def run(
     return _finish(settings, run_id, stages, "ok")
 
 
+def recover_interrupted_runs(settings: Settings) -> int:
+    """服务启动时收尾上次进程留下的 running 记录，返回收尾条数。
+
+    kill / 断电不会走 `_finish`，单靠异常路径兜不住；这个入口保证运行记录页
+    不会把已经停掉的旧任务永远显示成「运行中」。
+    """
+    conn = connect(settings.meta_dir, settings.timezone)
+    try:
+        count = fail_running_runs(
+            conn, INTERRUPTED_ERROR, timezone=settings.timezone
+        )
+    finally:
+        conn.close()
+    if count:
+        logger.info("启动时收尾 %s 条中断的运行记录", count)
+    return count
+
+
 def catch_up(
     settings: Settings,
     until: str,
@@ -172,12 +192,13 @@ def catch_up(
     """补跑缺口：游标之后、`until`（含）之前尚未成功的交易日。
 
     缺口不单独建表——游标之后的工作日，加上运行记录里 status='failed' 的日期，就是全部缺口。
-    首次运行（游标为空）不回溯历史，只从 `until` 开始，避免刚部署就发起上百次抓取。
+    首次运行（游标为空）不回溯普通工作日，只从 `until` 开始，避免刚部署就发起上百次抓取；
+    但显式失败过的日期仍会重试，否则中断记录会变成补跑永远碰不到的死账。
     """
     conn = connect(settings.meta_dir, settings.timezone)
     try:
         cursor = get_cursor(conn)
-        failed = failed_dates(conn, since=cursor or until, until=until) if cursor else []
+        failed = failed_dates(conn, since=cursor or "0000-01-01", until=until)
     finally:
         conn.close()
 

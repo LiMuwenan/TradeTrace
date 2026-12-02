@@ -15,6 +15,7 @@ from app.services import pipeline, rule_eval
 from app.services.scheduler import DailyScheduler
 from app.storage import meta_db, rule_store
 from app.storage.ingest import Ingestor
+from app.storage.pipeline_store import start_run
 from app.storage.schema import NoMarketDataError
 from app.storage.sources import HistoricalCsvSource
 from app.storage.watchlist_store import WatchlistEntry, save_watchlist
@@ -66,6 +67,28 @@ def cursor_of(settings) -> str | None:
         return None if row is None else row["last_success_date"]
     finally:
         conn.close()
+
+
+def test_startup_marks_interrupted_run_failed(local_settings):
+    conn = meta_db.connect(local_settings.meta_dir, local_settings.timezone)
+    try:
+        start_run(conn, "2026-06-15", "manual")
+    finally:
+        conn.close()
+
+    create_app(local_settings)
+
+    conn = meta_db.connect(local_settings.meta_dir, local_settings.timezone)
+    try:
+        row = conn.execute(
+            "SELECT status, error, finished_at FROM pipeline_run WHERE trade_date = ?",
+            ("2026-06-15",),
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row["status"] == "failed"
+    assert "中断" in row["error"]
+    assert row["finished_at"]
 
 
 def test_full_run_records_every_stage(local_settings, tmp_path):
@@ -222,6 +245,18 @@ def test_catch_up_skips_weekend_and_covered_dates(local_settings, tmp_path):
     )
 
     assert results == []
+
+
+def test_catch_up_retries_failed_date_without_cursor(local_settings, tmp_path):
+    rows = seed(local_settings, tmp_path, [10, 10, 10])
+    pipeline.run(local_settings, rows[0]["date"], source_factory=lambda: BrokenSource())
+
+    results = pipeline.catch_up(
+        local_settings, rows[2]["date"], source_factory=csv_source(tmp_path)
+    )
+
+    assert [item["tradeDate"] for item in results] == [rows[0]["date"], rows[2]["date"]]
+    assert all(item["status"] == "ok" for item in results)
 
 
 def test_catch_up_covers_workdays_after_cursor(local_settings, tmp_path):

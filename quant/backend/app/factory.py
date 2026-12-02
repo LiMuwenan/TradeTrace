@@ -15,6 +15,7 @@ from app import __version__
 from app.api import alerts, data, health, ma_positions, pipeline, reports, rules, screenings, settings as settings_api, stocks, watchlist
 from app.config import PROJECT_ROOT, Settings, load_settings
 from app.schemas import fail
+from app.services import pipeline as pipeline_service
 from app.services.notify import AlertNotifier, Notifier
 from app.services.scheduler import DailyScheduler
 from app.storage.sources import BaostockIndexFetcher
@@ -35,6 +36,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or load_settings()
     _ensure_dirs_writable(settings)
+    pipeline_service.recover_interrupted_runs(settings)
 
     scheduler = DailyScheduler(settings) if settings.schedule_enabled else None
 

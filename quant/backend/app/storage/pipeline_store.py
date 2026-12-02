@@ -84,6 +84,21 @@ def list_runs(
     return [_to_run(row, stages.get(int(row["id"]), [])) for row in rows], total
 
 
+def fail_running_runs(
+    conn: sqlite3.Connection, error: str, *, timezone: str = "Asia/Shanghai"
+) -> int:
+    """把遗留的 running 改为 failed，并补上结束时间与原因。
+
+    只在服务启动时调用：此时不该有本进程内的运行仍在执行，数据库里剩下的
+    running 都是上次进程中断留下的孤儿记录。
+    """
+    cursor = conn.execute(
+        "UPDATE pipeline_run SET status = 'failed', error = ?, finished_at = ? WHERE status = 'running'",
+        (error, now_iso(timezone)),
+    )
+    return int(cursor.rowcount)
+
+
 def get_cursor(conn: sqlite3.Connection) -> str | None:
     row = conn.execute(
         "SELECT last_success_date FROM pipeline_cursor WHERE id = 1"
