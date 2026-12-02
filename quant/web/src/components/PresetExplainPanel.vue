@@ -4,11 +4,11 @@ import { cn } from '../lib/utils'
 import GlossaryText from './GlossaryText.vue'
 
 /**
- * 「这套条件在找什么」说明面板（04 号票）：/screen 与 /ma 共用同一个组件，
- * 内容全部来自后端 `explain`，前端只排版、不拼业务口径。
+ * 「这套条件在找什么」说明面板（04 号票）：/screen 用它渲染方案说明，
+ * /ma 下一票复用同一组件（05 号票），内容全部来自后端 `explain`，前端只排版、不拼业务口径。
  *
  * 三件事固定住：
- * - 顺序：一句话定义 → 判定条件 → 前置过滤 → 排序与截断 → 不适合 → 注意；
+ * - 顺序：一句话定义 → 判定条件 → 前置硬过滤 → 排序与截断 → 不适合 → 注意；
  *   缺哪段就整段不渲染，不留空标题。
  * - 展开/收起是纯展示状态，不触发任何请求；切换方案由页面把 `open` 置回 false。
  * - 元数据失败时降级为一行「说明加载失败，重试」，不占掉整块页面。
@@ -80,7 +80,7 @@ const textList = (value) => (Array.isArray(value) ? value.filter(Boolean) : [])
       </div>
 
       <div v-if="textList(explain.filters).length">
-        <p class="font-medium text-foreground/70">前置过滤（所有方案共用，先过滤再比条件）</p>
+        <p class="font-medium text-foreground/70">前置硬过滤（所有方案共用，先过滤再比条件）</p>
         <ul class="mt-1 list-disc space-y-1 pl-4">
           <li v-for="(text, index) in textList(explain.filters)" :key="`filter-${index}`">
             <GlossaryText :text="text" :terms="terms" />

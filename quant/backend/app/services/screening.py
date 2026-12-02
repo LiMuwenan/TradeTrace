@@ -69,7 +69,8 @@ LIMIT_GROWTH = 20.0
 LIMIT_BJ = 30.0
 VALUE_MIN_PE = 3.0
 VALUE_SHELL_QUANTILE = 0.3
-VALUE_DEFAULT_PCT = 20
+VALUE_PCT_OPTIONS = (20, 30)
+VALUE_DEFAULT_PCT = VALUE_PCT_OPTIONS[0]
 
 _MIN_AMOUNT_WAN = int(MIN_AMOUNT / 10_000)
 
@@ -77,7 +78,7 @@ _MIN_AMOUNT_WAN = int(MIN_AMOUNT / 10_000)
 HARD_FILTERS: tuple[str, ...] = (
     "剔除 ST 股（当日 isST 不为 0 即排除）",
     "剔除当日停牌（tradestatus 不为 1 即排除）",
-    f"库内至少 {MIN_BARS} 根 K 线，上市不足的不参与",
+    f"库内至少 {MIN_BARS} 根 K 线（数据不足的不参与，不等于上市天数）",
     f"当日成交额 ≥ {_MIN_AMOUNT_WAN} 万元",
     f"当日收盘 ≥ {MIN_CLOSE:g} 元",
 )
@@ -165,7 +166,7 @@ PRESETS: dict[str, dict] = {
                 "当日涨跌幅 > 0：今天必须是上涨的",
                 f"换手率 ≥ {VOLUME_MIN_TURN:.1f}%",
                 f"收盘位于近 {VOLUME_WINDOW} 日区间的下 {VOLUME_MAX_POSITION * 100:.0f}%："
-                "区间取后复权最高与最低，位置 =（收盘 − 最低）÷（最高 − 最低）",
+                "区间取后复权最高与最低，位置 =（当日后复权收盘 − 区间最低）÷（区间最高 − 区间最低）",
                 "剔除当日涨跌停与当日除权：除权日的价格与成交不可比",
             ],
             "filters": list(HARD_FILTERS),
@@ -197,10 +198,10 @@ PRESETS: dict[str, dict] = {
             "conditions": [
                 f"PE(TTM) > 0 且 ≥ {VALUE_MIN_PE:g}，PB(MRQ) > 0，PCF(TTM) > 0：三个估值都为正才算可比",
                 f"剔除估算市值最小的 {VALUE_SHELL_QUANTILE * 100:.0f}%：先切掉尾部，避免小盘股把分位拉偏",
-                f"按 E/P（= 1 ÷ PE）降序取前 {VALUE_DEFAULT_PCT}% 作为结果，参数可放宽到 30%",
+                f"按 E/P（= 1 ÷ PE）降序取前 {VALUE_DEFAULT_PCT}% 作为结果，参数可放宽到 {VALUE_PCT_OPTIONS[-1]}%",
             ],
             "filters": list(HARD_FILTERS),
-            "ranking": f"按 E/P 降序，同 E/P 按成交额降序；最多展示 {MAX_ITEMS} 只",
+            "ranking": f"按 E/P 降序，同 E/P 按成交额降序；先取前 {VALUE_DEFAULT_PCT}% 再截到 {MAX_ITEMS} 只",
             "notFor": "无行业分类，结果可能偏向金融/地产/建筑；也不适合判断成长性",
             "caveats": [
                 "市值用 收盘价 × 股本（成交量 ÷ 换手率）估算，不是流通市值口径",
@@ -213,8 +214,8 @@ PRESETS: dict[str, dict] = {
                 "name": "pct",
                 "label": "分位",
                 "type": "enum",
-                "options": [20, 30],
-                "default": 20,
+                "options": list(VALUE_PCT_OPTIONS),
+                "default": VALUE_DEFAULT_PCT,
             }
         ],
     },

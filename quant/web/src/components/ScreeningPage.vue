@@ -4,15 +4,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { Loader2, RefreshCw, Search } from 'lucide-vue-next'
 import {
   addToWatchlist,
-  fetchGlossary,
   fetchWatchlist,
   runScreening,
 } from '../api/client'
 import { formatAmount, formatPercent, formatPrice, formatTurn, quoteClass } from '../lib/format'
+import { glossaryTerms, loadGlossaryTerms } from '../lib/glossary'
 import { SCOPE_SUBJECT_SCREEN } from '../lib/screeningScope'
 import {
   loadScreeningPresets,
-  presetById,
   presetsById,
   presetsError as presetsLoadError,
   presetsLoading,
@@ -32,7 +31,8 @@ const presets = screeningPresets
 const loadingPresets = presetsLoading
 // 说明面板的展开态：纯展示状态，不进 URL，切换方案时收起
 const explainOpen = ref(false)
-const glossary = ref([])
+// 说明里的术语链接走共享词表，与本页筛选逻辑无关
+const glossary = glossaryTerms
 const presetId = ref('trend')
 // 参数值按 name 存放，控件由后端元数据的 params 驱动，加方案不必再加一套 ref/校验/URL 复原
 const DEFAULT_PARAMS = { n: 60, threshold: 15, k: 2.5, pct: 20, window: 20, side: 'any' }
@@ -290,7 +290,7 @@ async function loadPresets(force = false) {
   if (!(await loadScreeningPresets(force))) return false
   // 元数据可能换了默认方案：当前 id 不在列表里就退回 trend / 第一个
   if (!presetsById.value[presetId.value]) {
-    const fallback = presetById('trend') || presets.value[0]
+    const fallback = presetsById.value.trend || presets.value[0]
     if (!fallback) return false
     presetId.value = fallback.id
     applyPresetDefaults(fallback)
@@ -298,26 +298,15 @@ async function loadPresets(force = false) {
   return true
 }
 
-/** 说明区失败后的重试：重新取元数据，首次进入时补上被中断的初始化流程。 */
+/** 说明区失败后的重试：重新取元数据；首次进入时补上被失败的初始化。 */
 async function retryPresets() {
   if (!(await loadPresets())) return
   if (!urlReady) {
-    const valid = applyQueryState()
-    urlReady = true
-    if (!valid) return
-    syncUrl()
+    await startFromQuery()
+    return
   }
+  // 冷启动失败时页面还没跑过筛选，恢复后补一次，否则结果区是空的
   if (!result.value) await run()
-}
-
-/** 术语表只影响说明里的链接：拿不到就按纯文本渲染，不阻断筛选。 */
-async function loadGlossary() {
-  try {
-    const data = await fetchGlossary()
-    glossary.value = data.items ?? []
-  } catch {
-    glossary.value = []
-  }
 }
 
 function applyPresetDefaults(preset) {
@@ -438,14 +427,23 @@ function goDetail(code) {
   router.push(`/stocks/${code}`)
 }
 
-async function initialize() {
-  const [, presetsLoaded] = await Promise.all([loadWatchlist(), loadPresets(), loadGlossary()])
-  if (!presetsLoaded) return
+/** 按 URL 复原方案与参数后跑一次；初始化与元数据重试共用同一条路径。 */
+async function startFromQuery() {
   const valid = applyQueryState()
   urlReady = true
   if (!valid) return
   syncUrl()
   await run()
+}
+
+async function initialize() {
+  const [, presetsLoaded] = await Promise.all([
+    loadWatchlist(),
+    loadPresets(),
+    loadGlossaryTerms(),
+  ])
+  if (!presetsLoaded) return
+  await startFromQuery()
 }
 
 watch(

@@ -44,7 +44,3 @@ export async function loadScreeningPresets(force = false) {
 export const presetsById = computed(() =>
   Object.fromEntries(screeningPresets.value.map((item) => [item.id, item]))
 )
-
-export function presetById(id) {
-  return presetsById.value[id] || null
-}

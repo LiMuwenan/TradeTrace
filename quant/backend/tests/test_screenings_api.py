@@ -368,3 +368,25 @@ def test_explain_is_a_copy_per_request(local_settings):
     second = client.get("/api/v1/screenings").json()["data"]["items"]
 
     assert "被调用方改掉的文案" not in second[0]["explain"]["conditions"]
+
+
+def test_value_pct_default_is_single_sourced(local_settings):
+    # 分位默认值同时出现在 params.default、defaults.pct 与说明文案里，
+    # 三者必须同源，否则改默认值会让说明与下拉对不上
+    value = next(item for item in _items(local_settings) if item["id"] == "value")
+    pct_param = next(param for param in value["params"] if param["name"] == "pct")
+
+    assert value["defaults"]["pct"] == pct_param["default"] == screening.VALUE_DEFAULT_PCT
+    assert pct_param["options"] == list(screening.VALUE_PCT_OPTIONS)
+    assert f"放宽到 {screening.VALUE_PCT_OPTIONS[-1]}%" in " ".join(value["explain"]["conditions"])
+
+
+def test_value_pct_default_is_single_sourced(local_settings):
+    # 分位默认值同时出现在 params.default、defaults.pct 与说明文案里，
+    # 三者必须同源，否则改默认值会让说明与下拉对不上
+    value = next(item for item in _items(local_settings) if item["id"] == "value")
+    pct_param = next(param for param in value["params"] if param["name"] == "pct")
+
+    assert value["defaults"]["pct"] == pct_param["default"] == screening.VALUE_DEFAULT_PCT
+    assert pct_param["options"] == list(screening.VALUE_PCT_OPTIONS)
+    assert f"放宽到 {screening.VALUE_PCT_OPTIONS[-1]}%" in " ".join(value["explain"]["conditions"])
