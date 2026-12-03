@@ -104,14 +104,21 @@ export default function SettingsScreen() {
     const saved = await persist()
     if (!saved) return
     setBusy('upload')
-    const result = await pushToCloud(saved, state.revision)
-    if (result.ok) {
-      const next = { ...saved, lastSyncAt: nowIso() }
-      await saveSyncConfig(next)
-      setConfig(next)
+    try {
+      const result = await pushToCloud(saved, state.revision)
+      if (result.ok) {
+        const next = { ...saved, lastSyncAt: nowIso() }
+        await saveSyncConfig(next)
+        setConfig(next)
+      }
+      showNotice(result.message, result.ok)
+    } catch (error) {
+      // 兜底：任何未预料的异常也不能把按钮永久卡在「上传中」
+      console.warn('[TradeTrace] 上传流程异常', error)
+      showNotice(`上传失败：${error instanceof Error ? error.message : String(error)}`, false)
+    } finally {
+      setBusy(null)
     }
-    setBusy(null)
-    showNotice(result.message, result.ok)
   }
 
   /**
@@ -127,19 +134,25 @@ export default function SettingsScreen() {
     const saved = await persist()
     if (!saved) return
     setBusy('download')
-    const result = await preparePull(saved, state.revision)
-    setBusy(null)
-    if (!result.ok) {
-      showNotice(result.message, false)
-      return
+    try {
+      const result = await preparePull(saved, state.revision)
+      if (!result.ok) {
+        showNotice(result.message, false)
+        return
+      }
+      if (!result.pending) {
+        showNotice(result.message, true)
+        return
+      }
+      setPending(result.pending)
+      setPendingDetail(result.detail ?? '')
+      setConfirming(true)
+    } catch (error) {
+      console.warn('[TradeTrace] 下载流程异常', error)
+      showNotice(`下载失败：${error instanceof Error ? error.message : String(error)}`, false)
+    } finally {
+      setBusy(null)
     }
-    if (!result.pending) {
-      showNotice(result.message, true)
-      return
-    }
-    setPending(result.pending)
-    setPendingDetail(result.detail ?? '')
-    setConfirming(true)
   }
 
   /** 第二步：用户确认后整体替换本机库 */
@@ -147,24 +160,28 @@ export default function SettingsScreen() {
     setConfirming(false)
     if (!pending) return
     setBusy('download')
-    const saved = await persist()
-    if (!saved) {
-      // 配置没保存成功就不替换，临时文件也要清掉，否则会留在数据库目录里
-      await discardPull(pending.path)
+    try {
+      const saved = await persist()
+      if (!saved) {
+        // 配置没保存成功就不替换，临时文件也要清掉，否则会留在数据库目录里
+        await discardPull(pending.path)
+        return
+      }
+      const result = await applyPull(saved, pending)
+      if (result.ok && result.state) {
+        actions.replaceState(result.state)
+        const next = { ...saved, lastSyncAt: nowIso() }
+        await saveSyncConfig(next)
+        setConfig(next)
+      }
+      showNotice(result.message, result.ok)
+    } catch (error) {
+      console.warn('[TradeTrace] 覆盖流程异常', error)
+      showNotice(`替换失败：${error instanceof Error ? error.message : String(error)}`, false)
+    } finally {
       setPending(null)
       setBusy(null)
-      return
     }
-    const result = await applyPull(saved, pending)
-    if (result.ok && result.state) {
-      actions.replaceState(result.state)
-      const next = { ...saved, lastSyncAt: nowIso() }
-      await saveSyncConfig(next)
-      setConfig(next)
-    }
-    setPending(null)
-    setBusy(null)
-    showNotice(result.message, result.ok)
   }
 
   function cancelDownload() {

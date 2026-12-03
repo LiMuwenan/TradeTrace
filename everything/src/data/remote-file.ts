@@ -32,6 +32,31 @@ export interface RemoteDownloadResult extends RemoteFileResult {
 /** WebDAV PUT 真正写入成功的状态；202 之类的「已接受」不算 */
 const PUT_SUCCESS_STATUSES = new Set([200, 201, 204])
 
+/**
+ * 网络操作必须有超时。
+ *
+ * 原生上传/下载在不设 `signal` 时没有可靠的超时：服务端不响应、DNS 卡住、或
+ * 反向代理把连接挂住时，promise 可能长时间不落地，界面就一直停在「上传中」。
+ * 这类卡死用户只能杀进程，比失败更糟。
+ */
+const UPLOAD_TIMEOUT_MS = 120_000
+const DOWNLOAD_TIMEOUT_MS = 60_000
+
+function timeoutGuard(ms: number): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ms)
+  return {
+    signal: controller.signal,
+    clear: () => clearTimeout(timer),
+  }
+}
+
+function isAbort(error: unknown): boolean {
+  const name = (error as { name?: string } | null)?.name
+  const message = error instanceof Error ? error.message : String(error)
+  return name === 'AbortError' || /abort/i.test(message)
+}
+
 /** 临时库的用途：`prepare` 是待裁决的下载，`verify` 是上传后的回读校验 */
 export type TempPurpose = 'prepare' | 'verify'
 
@@ -89,7 +114,15 @@ export async function uploadDatabaseFile(
 
   const url = remoteUrl(config, deviceId)
   const headers = authHeaders(config)
-  const attempt = () => file.upload(url, { httpMethod: 'PUT', headers })
+  // 每次重试都要新的 signal：同一个 signal 被 abort 过就不能再用
+  const attempt = async () => {
+    const guard = timeoutGuard(UPLOAD_TIMEOUT_MS)
+    try {
+      return await file.upload(url, { httpMethod: 'PUT', headers, signal: guard.signal })
+    } finally {
+      guard.clear()
+    }
+  }
 
   try {
     let result = await attempt()
@@ -126,6 +159,13 @@ export async function uploadDatabaseFile(
 
     return { ok: true, status: result.status, message: `上传成功（HTTP ${result.status}）` }
   } catch (error) {
+    if (isAbort(error)) {
+      return {
+        ok: false,
+        status: 0,
+        message: `上传超时（${UPLOAD_TIMEOUT_MS / 1000} 秒没有完成）。请检查网络后重试；库越大越慢，可在 Wi-Fi 下操作。`,
+      }
+    }
     return { ok: false, status: 0, message: networkMessage(error) }
   }
 }
@@ -149,10 +189,17 @@ export async function downloadDatabaseFile(
 
   try {
     if (destination.exists) destination.delete()
-    const downloaded = await File.downloadFileAsync(url, destination, {
-      headers: { Authorization: basicAuthHeader(config) },
-      idempotent: true,
-    })
+    const guard = timeoutGuard(DOWNLOAD_TIMEOUT_MS)
+    let downloaded: File | null
+    try {
+      downloaded = await File.downloadFileAsync(url, destination, {
+        headers: { Authorization: basicAuthHeader(config) },
+        idempotent: true,
+        signal: guard.signal,
+      })
+    } finally {
+      guard.clear()
+    }
     if (!downloaded) {
       return { ok: false, status: 0, message: '下载失败：服务端未返回文件' }
     }
@@ -174,6 +221,13 @@ export async function downloadDatabaseFile(
       schemaVersion: inspected.schemaVersion,
     }
   } catch (error) {
+    if (isAbort(error)) {
+      return {
+        ok: false,
+        status: 0,
+        message: `下载超时（${DOWNLOAD_TIMEOUT_MS / 1000} 秒没有完成），请检查网络后重试。请求地址：${url}`,
+      }
+    }
     const detail = error instanceof Error ? error.message : String(error)
     // 下载失败时 `downloadFileAsync` 只抛一个笼统的错，看不出到底是没文件、密码错还是路径错。
     // 补一次 HEAD 探测把状态码问出来——排查时这比堆栈有用得多。
