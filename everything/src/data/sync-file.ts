@@ -92,3 +92,20 @@ export function describeSchemaOnPull(localVersion: number, remoteVersion: number
   }
   return null
 }
+
+/**
+ * 整库字节的校验和（32 位 FNV-1a，十六进制）。
+ *
+ * 上传后必须回读校验：WebDAV 服务端可能返回 2xx 却没真正落地，本项目踩过假成功的坑。
+ * 只比长度不够——同长度但内容被截断/串了的情况存在。这里不做安全用途，
+ * 只需要「两份字节是否一致」这个判断，FNV-1a 够快也够敏感。
+ */
+export function bytesChecksum(bytes: Uint8Array): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < bytes.length; i += 1) {
+    hash ^= bytes[i]
+    // 乘 16777619，用移位避免超过 32 位浮点精度
+    hash = (hash + ((hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24))) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}

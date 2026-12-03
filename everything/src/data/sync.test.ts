@@ -21,6 +21,7 @@ import { appendSyncOverride, loadSyncOverrideLog } from './repository'
 import { createDeviceId, normalizeBaseUrl, remotePath, remoteUrl } from './sync-config'
 import type { SyncConfig } from './sync-config'
 import {
+  bytesChecksum,
   compareRevision,
   compareSchema,
   describeIncompatibleSchema,
@@ -160,5 +161,22 @@ describe('设备间覆盖记录', () => {
     const log = await loadSyncOverrideLog()
     expect(log).toHaveLength(50)
     expect(log[0]?.remoteRevision).toBe(55)
+  })
+})
+
+describe('上传后回读校验用的校验和', () => {
+  it('同样的字节得到同样的值；参考值取自 FNV-1a 32 的标准输出', () => {
+    expect(bytesChecksum(new Uint8Array([]))).toBe('811c9dc5')
+    expect(bytesChecksum(new TextEncoder().encode('abc'))).toBe('1a47e90b')
+  })
+
+  it('只差一个字节也能分开——否则「长度相同但内容不同」会被当成上传成功', () => {
+    expect(bytesChecksum(new TextEncoder().encode('abd'))).not.toBe(
+      bytesChecksum(new TextEncoder().encode('abc')),
+    )
+  })
+
+  it('与字节顺序相关（SQLite 页被打乱必须被发现）', () => {
+    expect(bytesChecksum(new Uint8Array([1, 2, 3]))).not.toBe(bytesChecksum(new Uint8Array([3, 2, 1])))
   })
 })

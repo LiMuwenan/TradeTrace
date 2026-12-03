@@ -1,13 +1,12 @@
 import type { LoadStateResult } from '../repository'
 import { loadState } from '../repository'
-import { File } from 'expo-file-system'
+import * as SQLite from 'expo-sqlite'
 
 import type { TradeState } from '../types'
 import type { Db } from './types'
-import { dropBackup, shouldRetireBackup, swapDatabaseFile } from './database-file'
-import type { FileOps } from './database-file'
+import { shouldRetireBackup } from './database-file'
 import { diffState, isNoopChange } from './diff'
-import { closeDatabase, getDatabase, getDatabasePath } from './expo'
+import { closeDatabase, getDatabase, getRawDatabase } from './expo'
 import { applyChangeSet, writeTradeState } from './persist'
 import { createWriteQueue } from './queue'
 
@@ -37,19 +36,36 @@ export function seedPersistedState(state: TradeState): void {
 const enqueue = createWriteQueue()
 
 /**
- * 原生文件系统，注入给 `database-file` 的替换逻辑。
+ * 覆盖前的回滚点：把当前库整页复制到这里。
  *
- * `move` 的源与目标都包成 `File`：走的是同盘改名，不复制字节。
+ * 用 SQLite 自己的备份接口而不是文件改名：复制走的是 `sqlite3_backup`，
+ * 不经过 `expo-file-system` 的权限，Expo Go 里也能落盘。
  */
-const nativeFileOps: FileOps = {
-  exists: (path) => new File(path).exists,
-  remove: (path) => {
-    const file = new File(path)
-    if (file.exists) file.delete()
-  },
-  move: (from, to) => {
-    new File(from).move(new File(to))
-  },
+const BACKUP_DB_NAME = 'tradetrace.db.bak'
+
+/** 把 `source` 整页复制进 `dest`，dest 里原有的内容被替换 */
+async function copyDatabase(source: SQLite.SQLiteDatabase, dest: SQLite.SQLiteDatabase): Promise<void> {
+  await SQLite.backupDatabaseAsync({ sourceDatabase: source, destDatabase: dest })
+}
+
+/** 当前库 → 回滚点。失败要抛出去：没有回滚点就不该做覆盖 */
+async function snapshotToBackup(live: SQLite.SQLiteDatabase): Promise<void> {
+  const backup = await SQLite.openDatabaseAsync(BACKUP_DB_NAME)
+  try {
+    await copyDatabase(live, backup)
+  } finally {
+    await backup.closeAsync()
+  }
+}
+
+/** 回滚点 → 当前库。只在换入失败时调用 */
+async function restoreFromBackup(live: SQLite.SQLiteDatabase): Promise<void> {
+  const backup = await SQLite.openDatabaseAsync(BACKUP_DB_NAME)
+  try {
+    await copyDatabase(backup, live)
+  } finally {
+    await backup.closeAsync()
+  }
 }
 
 /**
@@ -106,16 +122,10 @@ function retireBackup(loaded: boolean): void {
   keepBackupUntilNextBoot = false
 
   if (!shouldRetireBackup({ loaded, justAdopted })) return
-  const targetPath = getDatabasePath()
-  if (!targetPath) return
-  try {
-    if (dropBackup(targetPath, nativeFileOps)) {
-      console.log('[TradeTrace] 上次覆盖的备份已确认无用，已清理')
-    }
-  } catch (error) {
-    // 清不掉只是占一份空间，不该让启动失败
-    console.warn('[TradeTrace] 清理覆盖备份失败', error)
-  }
+  // 清不掉只是占一份空间，不该让启动失败
+  SQLite.deleteDatabaseAsync(BACKUP_DB_NAME)
+    .then(() => console.log('[TradeTrace] 上次覆盖的回滚点已确认无用，已清理'))
+    .catch((error: unknown) => console.warn('[TradeTrace] 清理覆盖回滚点失败', error))
 }
 
 /**
@@ -154,35 +164,46 @@ export function flushWrites(): Promise<void> {
 }
 
 /**
- * 用一份新的库文件整体替换本机库，替换后重新加载并返回新的状态。
+ * 用云端那份库整体替换本机，替换后重新加载并返回新的状态。
  *
  * 顺序不能变：
- * 1. 排空写队列——否则未落盘的变更会随着旧连接一起消失；
- * 2. 关闭连接——SQLite 打开着文件时替换会失败或坏库；
- * 3. 把旧库改名成 `.bak` 留作回滚点（同盘改名，不删），移入新文件；
- * 4. 清空增量基线并重新加载——库整个换了，旧的 diff 基线和内存状态都失效了。
+ * 1. 排空写队列——否则未落盘的变更会随着覆盖一起消失；
+ * 2. 先把现库整页复制成回滚点（`tradetrace.db.bak`），再往里换新内容；
+ * 3. 关掉连接重新打开——整库被替换过，旧连接的 schema 缓存不能再用；
+ * 4. 清空增量基线——库整个换了，旧的 diff 基线和内存状态都失效了。
  *
- * 回滚点不在这一步删除：覆盖是不可逆动作，要等下一次成功启动才退休它。
+ * 这里刻意不删回滚点：覆盖是不可逆动作，要等下一次成功启动才退休它。
  */
-export async function adoptDatabaseFile(sourcePath: string): Promise<LoadStateResult> {
-  const targetPath = getDatabasePath()
-  if (!targetPath) throw new Error('数据库尚未打开，无法替换文件')
-
+export async function adoptDatabaseBytes(bytes: Uint8Array): Promise<LoadStateResult> {
   await flushWrites()
-  await closeDatabase()
+  const live = await getRawDatabase()
 
   keepBackupUntilNextBoot = true
+  let swapped = false
   try {
-    swapDatabaseFile(targetPath, sourcePath, nativeFileOps)
+    await snapshotToBackup(live)
+    const remote = await SQLite.deserializeDatabaseAsync(bytes)
+    try {
+      await copyDatabase(remote, live)
+    } finally {
+      await remote.closeAsync()
+    }
+    swapped = true
   } catch (error) {
-    // 换入失败时 swap 已经把旧库换回来了，这次没有回滚点需要保留
-    keepBackupUntilNextBoot = false
+    // 换入失败：把回滚点换回来，别把用户停在一份换了一半的库上
+    try {
+      await restoreFromBackup(live)
+    } catch (restoreError) {
+      console.warn('[TradeTrace] 回滚点恢复失败，本机库可能不完整', restoreError)
+    }
+    throw error
+  } finally {
+    // 无论成败都要重开连接；只有换入成功时回滚点才需要留到下次启动
+    keepBackupUntilNextBoot = swapped
+    await closeDatabase()
     persisted = null
     booting = null
-    throw error
   }
 
-  persisted = null
-  booting = null
   return bootstrapStore()
 }

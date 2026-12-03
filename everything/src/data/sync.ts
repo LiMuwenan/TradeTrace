@@ -1,7 +1,7 @@
-import { adoptDatabaseFile } from './db/store'
+import { adoptDatabaseBytes } from './db/store'
 import { SCHEMA_VERSION } from './db/schema'
 import { appendSyncOverride } from './repository'
-import { deleteTempFileQuietly, downloadDatabaseFile, uploadDatabaseFile } from './remote-file'
+import { downloadDatabaseFile, uploadDatabaseFile } from './remote-file'
 import { isSyncConfigured } from './sync-config'
 import type { SyncConfig } from './sync-config'
 import {
@@ -15,9 +15,11 @@ import type { RevisionRelation } from './sync-file'
 import type { TradeState } from './types'
 
 /**
- * 坚果云同步：上传 / 下载整个 SQLite 库文件。
+ * 坚果云同步：上传 / 下载整库，**按字节收发**。
  *
- * 与旧实现的根本差别：云端不再放 JSON 快照，所以不可能再做「按实体合并」。
+ * 与更早实现的根本差别：云端不再放 JSON 快照，所以不可能再做「按实体合并」；
+ * 也不再把库当磁盘文件搬运（Expo Go 里文件 API 无权访问 SQLite 目录），
+ * 而是 `serializeAsync` 取字节、`deserializeDatabaseAsync` 校验后整库写回。
  * 冲突处理降级为「整库替换 + 用户裁决」——覆盖是不可逆动作，必须由用户点确认。
  */
 
@@ -28,7 +30,8 @@ export interface PushResult {
 
 /** 已下载并校验通过、等待用户裁决的一次覆盖 */
 export interface PendingPull {
-  path: string
+  /** 云端那份库的完整字节；等待裁决期间只存在内存里 */
+  bytes: Uint8Array
   relation: RevisionRelation
   localRevision: number
   remoteRevision: number
@@ -73,7 +76,8 @@ export async function pushToCloud(config: SyncConfig, localRevision: number): Pr
  * 下载远端库并判断该怎么处理。**不改动本机数据**。
  *
  * 分两步是为了让「覆盖」成为用户的显式决定：先把远端拉下来看清版本关系，
- * 再决定要不要替换。
+ * 再决定要不要替换。字节留在 `pending` 里，用户取消就随对象一起被回收，
+ * 不需要清临时文件。
  */
 export async function preparePull(
   config: SyncConfig,
@@ -82,14 +86,13 @@ export async function preparePull(
   if (!isSyncConfigured(config)) return { ok: false, message: '请先填写坚果云账号与应用密码' }
   if (!config.remoteDeviceId) return { ok: false, message: '请先填写远程设备 ID' }
 
-  const downloaded = await downloadDatabaseFile(config, config.remoteDeviceId, 'prepare')
-  if (!downloaded.ok || !downloaded.path) {
+  const downloaded = await downloadDatabaseFile(config, config.remoteDeviceId, 'inspect')
+  if (!downloaded.ok || !downloaded.bytes) {
     return { ok: false, message: downloaded.message }
   }
 
   const remoteSchema = downloaded.schemaVersion ?? 0
   if (!isSchemaCompatible(SCHEMA_VERSION, remoteSchema)) {
-    await discardPull(downloaded.path)
     return { ok: false, message: describeIncompatibleSchema(SCHEMA_VERSION, remoteSchema) }
   }
 
@@ -101,7 +104,6 @@ export async function preparePull(
   const detail = schemaNote ? `${relationDetail}\n${schemaNote}` : relationDetail
 
   if (relation === 'same') {
-    await discardPull(downloaded.path)
     return { ok: true, message: detail, detail }
   }
 
@@ -109,18 +111,23 @@ export async function preparePull(
     ok: true,
     message: '已在云端找到可用的数据，请确认是否覆盖本机',
     detail,
-    pending: { path: downloaded.path, relation, localRevision, remoteRevision },
+    pending: {
+      bytes: downloaded.bytes,
+      relation,
+      localRevision,
+      remoteRevision,
+    },
   }
 }
 
 /**
- * 用户确认后用远端库整体替换本机库。
+ * 用户确认后用云端库整体替换本机库。
  *
  * 覆盖记录也在这里写：它属于「同步做了什么」的一部分，不该散到页面里。
  */
 export async function applyPull(config: SyncConfig, pending: PendingPull): Promise<PullResult> {
   try {
-    const result = await adoptDatabaseFile(pending.path)
+    const result = await adoptDatabaseBytes(pending.bytes)
     await appendSyncOverride({
       at: new Date().toISOString(),
       direction: 'pull',
@@ -134,15 +141,9 @@ export async function applyPull(config: SyncConfig, pending: PendingPull): Promi
       state: result.state,
     }
   } catch (error) {
-    await discardPull(pending.path)
     return {
       ok: false,
       message: `替换本机数据失败：${error instanceof Error ? error.message : String(error)}`,
     }
   }
-}
-
-/** 用户取消或放弃时清掉临时文件，别在数据库目录里留垃圾 */
-export async function discardPull(path: string): Promise<void> {
-  deleteTempFileQuietly(path)
 }

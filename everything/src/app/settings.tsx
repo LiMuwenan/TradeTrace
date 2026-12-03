@@ -5,7 +5,7 @@ import { Button, Card, ConfirmDialog, Field, Loading, Screen, TopBar } from '@/c
 import { loadMarketConfig, saveMarketConfig, validateMarketUrl } from '@/data/market-config'
 import type { MarketConfig } from '@/data/market-config'
 import { loadStockDictionary, testMarketConnection } from '@/data/market-service'
-import { applyPull, discardPull, preparePull, pushToCloud } from '@/data/sync'
+import { applyPull, preparePull, pushToCloud } from '@/data/sync'
 import type { PendingPull } from '@/data/sync'
 import {
   DEFAULT_WEBDAV_URL,
@@ -163,8 +163,7 @@ export default function SettingsScreen() {
     try {
       const saved = await persist()
       if (!saved) {
-        // 配置没保存成功就不替换，临时文件也要清掉，否则会留在数据库目录里
-        await discardPull(pending.path)
+        // 配置没保存成功就不替换；云端的字节只存在内存里，丢掉 pending 即可
         return
       }
       const result = await applyPull(saved, pending)
@@ -186,7 +185,7 @@ export default function SettingsScreen() {
 
   function cancelDownload() {
     setConfirming(false)
-    if (pending) void discardPull(pending.path)
+    // 没有临时文件要清：云端字节随 pending 一起被丢弃
     setPending(null)
   }
 

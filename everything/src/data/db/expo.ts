@@ -13,8 +13,8 @@ import type { Db, SqlParam } from './types'
 const DATABASE_NAME = 'tradetrace.db'
 
 let opening: Promise<Db> | null = null
-/** 当前打开的连接与其磁盘路径。`null` 表示还没打开或已关闭 */
-let handle: { database: SQLite.SQLiteDatabase; path: string } | null = null
+/** 当前打开的连接。`null` 表示还没打开或已关闭 */
+let handle: { database: SQLite.SQLiteDatabase } | null = null
 
 /** 进程内单例：同一时刻只应有一个写连接，避免 `database is locked` */
 export function getDatabase(): Promise<Db> {
@@ -29,7 +29,7 @@ export function getDatabase(): Promise<Db> {
 
 async function openDatabase(): Promise<Db> {
   const database = await SQLite.openDatabaseAsync(DATABASE_NAME)
-  handle = { database, path: database.databasePath }
+  handle = { database }
 
   // 不启用 WAL：单文件即完整真相，上传备份不需要先 checkpoint
   await database.execAsync('PRAGMA journal_mode = DELETE')
@@ -48,9 +48,28 @@ async function openDatabase(): Promise<Db> {
   return db
 }
 
-/** 库文件在磁盘上的绝对路径；未打开时返回 `null`（同步上传备份要用） */
-export function getDatabasePath(): string | null {
-  return handle?.path ?? null
+/**
+ * 当前连接的原生句柄。
+ *
+ * 普通读写一律走 `Db` 接口；只有「整库」级别的操作（序列化、备份）才需要句柄，
+ * 因为这两件事在 SQL 层面无法表达。
+ */
+export async function getRawDatabase(): Promise<SQLite.SQLiteDatabase> {
+  await getDatabase()
+  if (!handle) throw new Error('数据库尚未就绪')
+  return handle.database
+}
+
+/**
+ * 把整个库序列化成字节，用作上传内容。
+ *
+ * 这是同步链路唯一取「完整库」的方式：读盘文件要过 expo-file-system 的权限，
+ * 而 Expo Go 里 SQLite 库在宿主的沙盒中、文件 API 访问不到（`missing read permission`）。
+ * 走 SQLite 自己的 serialize 不涉及任何文件权限。
+ */
+export async function serializeDatabase(): Promise<Uint8Array> {
+  const database = await getRawDatabase()
+  return database.serializeAsync()
 }
 
 /**
