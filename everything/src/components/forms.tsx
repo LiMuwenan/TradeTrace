@@ -15,6 +15,7 @@ import {
   parseCommissionRateBp,
   parseMoneyInput,
 } from '@/data/fee-config'
+import { calculateFee, canAutoCalcFee, feeText } from '@/data/fee-calc'
 import { useTrade } from '@/data/trade-context'
 import { availableBuys, tTradesBySell } from '@/data/stats'
 import {
@@ -56,6 +57,9 @@ interface FeeSideFields {
   min: string
   transfer: boolean
 }
+
+/** 手续费字段的三种归属：自动算 / 用户手填后锁定 / 刚被清空待失焦重算 */
+type FeeMode = 'auto' | 'manual' | 'blank'
 
 interface FeeFormState {
   buy: FeeSideFields
@@ -248,12 +252,18 @@ export function TransactionForm({
   editing: TransactionTrade | null
   onClose: () => void
 }) {
-  const { actions } = useTrade()
+  const { state, actions } = useTrade()
   const [date, setDate] = useState(todayString())
   const [type, setType] = useState<TransactionKind>('买入')
   const [price, setPrice] = useState('')
   const [shares, setShares] = useState('')
   const [commission, setCommission] = useState('')
+  /**
+   * 手续费由谁决定：`auto` 跟随规则重算、`manual` 用户手填后锁定、
+   * `blank` 刚被清空但还没失焦（此时保持空白，不立刻回填）。
+   * 这是表单内的会话状态，不进数据模型。
+   */
+  const [feeMode, setFeeMode] = useState<FeeMode>('auto')
   const [dividend, setDividend] = useState('')
   const [note, setNote] = useState('')
   const [useExpected, setUseExpected] = useState(false)
@@ -264,9 +274,33 @@ export function TransactionForm({
   const [sellHigh, setSellHigh] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
 
+  // 费率跟着股票所属账户走；账户没配过费率就是 undefined，一律不自动计算
+  const feeConfig = useMemo(() => {
+    const stock = state.stocks.find((item) => item.id === stockId && !item.deletedAt)
+    return stock ? activeFeeConfig(state, stock.accountId) : undefined
+  }, [state, stockId])
+
+  // 导入与 OCR 手续费来自对账单，历史交易编辑时也保持用户已有的数字
+  const autoAllowed = canAutoCalcFee({
+    source: editing?.source ?? 'manual',
+    editing: editing !== null,
+  })
+
+  const autoFee = useMemo(
+    () =>
+      calculateFee({
+        side: type === '卖出' ? 'sell' : 'buy',
+        price: parseNumber(price) ?? 0,
+        shares: parseNumber(shares) ?? 0,
+        config: feeConfig,
+      }),
+    [type, price, shares, feeConfig],
+  )
+
   useEffect(() => {
     if (!visible) return
     setErrors({})
+    setFeeMode('auto')
     if (editing) {
       setDate(editing.date)
       setType(editing.type)
@@ -299,6 +333,45 @@ export function TransactionForm({
   }, [visible, editing])
 
   const isDividend = type === '股息'
+
+  // 价格、股数、买卖方向或费率一变就重算；用户手填过（manual）或刚清空（blank）时不覆盖
+  useEffect(() => {
+    if (!visible || isDividend || !autoAllowed || feeMode !== 'auto') return
+    setCommission(feeText(autoFee))
+  }, [visible, isDividend, autoAllowed, feeMode, autoFee])
+
+  /** 手填任意值（含 0）即进入 manual，不再被覆盖；清空则进入 blank，等失焦再重算 */
+  function changeCommission(text: string) {
+    setCommission(text)
+    setFeeMode(text.trim() === '' ? 'blank' : 'manual')
+  }
+
+  function blurCommission() {
+    // 只有「清空后失焦」才按规则补；不参与自动计算的来源保持空白
+    if (feeMode !== 'blank' || !autoAllowed) return
+    setFeeMode('auto')
+    setCommission(feeText(autoFee))
+  }
+
+  function recalcFee() {
+    setFeeMode('auto')
+    setCommission(feeText(autoFee))
+  }
+
+  /** 手续费那一行下面的说明：说清现在是谁在决定这个数字 */
+  function feeHint(): string {
+    if (!feeConfig) return '该账户未配置交易费率，手续费请手动填写'
+    if (!autoAllowed) {
+      return editing ? '历史交易不自动计算，保留原有手续费' : '该来源的交易不自动计算手续费'
+    }
+    if (feeMode === 'manual') return '手续费已手动填写，改价格或股数不会覆盖'
+    if (feeMode === 'blank') return '手续费已清空，离开输入框后按规则重算'
+    if (!autoFee) return '填好价格与股数后自动计算'
+    const parts = [`佣金 ${formatNumber(autoFee.commission, 2)}`]
+    if (autoFee.transferFee > 0) parts.push(`过户费 ${formatNumber(autoFee.transferFee, 2)}`)
+    if (autoFee.stampDuty > 0) parts.push(`印花税 ${formatNumber(autoFee.stampDuty, 2)}`)
+    return parts.join(' + ')
+  }
 
   function calculateFromRatio(nextPrice = price, nextRatio = ratio) {
     const base = parseNumber(nextPrice)
@@ -455,11 +528,18 @@ export function TransactionForm({
           <Field
             label="手续费"
             value={commission}
-            onChangeText={setCommission}
+            onChangeText={changeCommission}
+            onBlur={blurCommission}
             keyboardType="decimal-pad"
             placeholder="0.00"
             error={errors.commission}
           />
+          <View style={styles.feeHintRow}>
+            <Text style={styles.feeHint}>{feeHint()}</Text>
+            {autoAllowed && feeConfig ? (
+              <Button label="按规则重算" variant="ghost" small onPress={recalcFee} />
+            ) : null}
+          </View>
 
           <SwitchRow
             label="预期价格"
@@ -852,6 +932,15 @@ const styles = {
   },
   sellText: { ...typography.body, color: colors.ink } as const,
   hint: { ...typography.caption, color: colors.inkTertiary } as const,
+  feeHintRow: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    gap: spacing.sm,
+    marginTop: -spacing.sm,
+    marginBottom: spacing.md,
+  },
+  feeHint: { ...typography.caption, color: colors.inkTertiary, flex: 1 } as const,
   groupLabel: {
     ...typography.label,
     color: colors.inkSecondary,
