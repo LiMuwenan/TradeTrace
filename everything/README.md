@@ -123,13 +123,24 @@ src/
 在与 lianghua 后端对接之前，用坚果云 WebDAV 替代云同步：
 
 - 云端路径：`TradeTrace/{上传方设备ID}/tradetrace.sqlite`
-- 上传：先等本地写入队列排空，再把整个库文件 PUT 上去；上传后回读比对字节长度与 SHA-256，避免「服务端返回成功但文件没落地」
-- 下载：先把云端库拉到临时文件并读出它的 `revision`，与本机比较后弹窗——**覆盖不可撤销，必须由你确认**；表结构版本不一致时拒绝覆盖
+- 上传：先等本地写入队列排空，再用 `db.serializeAsync()` 取**整库字节** PUT 上去；上传后回读比对字节长度与校验和，避免「服务端返回成功但文件没落地」
+- 下载：先取云端字节、在内存里打开校验（是不是本应用的库、`revision` 多少），与本机比较后弹窗——**覆盖不可撤销，必须由你确认**；确认后先把现库整页备份成 `tradetrace.db.bak`，再用 `sqlite3_backup` 整库写回
+- 全程按字节处理、不读写磁盘文件：Expo Go 里 `expo-file-system` 无权访问 SQLite 目录（`missing read permission`），文件级搬运在调试环境里跑不通
 - 不做自动合并：两台设备都改过数据时，只能选一端覆盖另一端
 - 配置（含应用密码）仅保存在本机 AsyncStorage，不随库文件上传
+
+## 旧版库转换
+
+旧版 App（`t_accounts` / `t_stocks` / `t_transaction_trades` / `t_trades` 那套表）的库不能直接当新版库用，需要转换一次：
+
+```bash
+npm run convert:legacy -- "G:/备份/tradetrace.sqlite"    # 输出同目录的 tradetrace.converted.sqlite
+```
+
+脚本按 `src/data/migrate.ts` 的口径映射（稳定 UUID、`legacy_id`、`dedupe_key` 与 App 内算法一致，有测试盯着），结束后报告行数、外键冲突与被跳过的行。把产物上传到云端 `TradeTrace/<设备ID>/tradetrace.sqlite`，App 里点「下载云端数据」确认覆盖即可。密码管理（`t_password_account`）不转换，新版已无该模块。
 
 ## 说明
 
 - 应用已移除旧版 Flutter 工程中的「密码管理」；坚果云同步保留并改写为 RN 实现。
-- 既有 Flutter 数据（`stock_trading.db`）不迁移，新系统从零开始。
+- 旧版 Flutter 库（`t_*` 表结构）不做自动迁移，需要时用 `npm run convert:legacy` 转换后经云端导入（见上一节）。
 - 旧版本（v1 / v2）的 AsyncStorage 数据会在首次启动时自动导入 SQLite，无需手动处理。
