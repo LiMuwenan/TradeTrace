@@ -300,6 +300,8 @@ function normalizeV2(raw: Record<string, unknown>, deviceId: string, now: string
     stocks,
     transactions,
     tTrades,
+    // 旧 JSON 里没有费率配置，迁移时也不造默认值：没配过就是「未配置」
+    feeConfigs: [],
   }
 }
 

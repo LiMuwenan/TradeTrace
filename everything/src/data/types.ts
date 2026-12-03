@@ -59,6 +59,41 @@ export interface TransactionTrade extends EntityMeta {
   note?: string
 }
 
+/**
+ * 一侧（买入或卖出）的费率。
+ *
+ * 佣金率单位是**万分之**（万 2.5 记作 2.5）：与用户口中的说法一致，
+ * 界面、落库、后续计算全程同一单位，中间不做百分比换算，避免「万 2.5 写成 2.5%」这类错位。
+ */
+export interface AccountFeeSide {
+  /** 佣金率，单位「万分之」；万 2.5 = 2.5，上限 30（即 0.3%） */
+  commissionRateBp: number
+  /** 最低佣金，元/笔；0 表示不设最低 */
+  minCommission: number
+  /** 是否收过户费（费率固定，不由配置决定） */
+  transferFee: boolean
+}
+
+/** 卖出组比买入组多一个印花税开关：印花税只在卖出单边征收 */
+export interface AccountSellFee extends AccountFeeSide {
+  stampDuty: boolean
+}
+
+/** 账户级费率配置，与账户一对一；没有这份记录就是「未配置」，不写任何默认值 */
+export interface AccountFeeConfig extends EntityMeta {
+  accountId: string
+  /** 佣金是否已含规费（经手费 + 证管费）；关闭即「净佣」，计算时要另补规费 */
+  commissionIncludesRegFee: boolean
+  buy: AccountFeeSide
+  sell: AccountSellFee
+}
+
+/** 保存费率时的输入：id 与审计字段由 state 层补齐 */
+export type AccountFeeInput = Omit<
+  AccountFeeConfig,
+  'id' | 'createdAt' | 'updatedAt' | 'deletedAt' | 'legacyId'
+>
+
 /** 做T关联：一笔卖出 ←→ 一笔买入的份额 */
 export interface TTrade extends EntityMeta {
   buyTransactionId: string
@@ -78,6 +113,8 @@ export interface TradeState {
   stocks: Stock[]
   transactions: TransactionTrade[]
   tTrades: TTrade[]
+  /** 账户费率配置，与账户一对一；老库读出来是空集合，不因缺表判成非法 */
+  feeConfigs: AccountFeeConfig[]
 }
 
 export function createEmptyState(deviceId = '', updatedAt = ''): TradeState {
@@ -90,6 +127,7 @@ export function createEmptyState(deviceId = '', updatedAt = ''): TradeState {
     stocks: [],
     transactions: [],
     tTrades: [],
+    feeConfigs: [],
   }
 }
 

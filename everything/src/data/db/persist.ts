@@ -3,9 +3,11 @@ import type { CollectionChange, TradeChangeSet } from './diff'
 import type { TradeState } from '../types'
 import {
   ACCOUNT_COLUMNS,
+  ACCOUNT_FEE_COLUMNS,
   STOCK_COLUMNS,
   TRANSACTION_COLUMNS,
   TTRADE_COLUMNS,
+  accountFeeParams,
   accountParams,
   stockParams,
   transactionParams,
@@ -32,6 +34,7 @@ export const UPSERT_ACCOUNT = buildUpsert('accounts', ACCOUNT_COLUMNS)
 export const UPSERT_STOCK = buildUpsert('stocks', STOCK_COLUMNS)
 export const UPSERT_TRANSACTION = buildUpsert('transactions', TRANSACTION_COLUMNS)
 export const UPSERT_TTRADE = buildUpsert('t_trades', TTRADE_COLUMNS)
+export const UPSERT_ACCOUNT_FEE = buildUpsert('account_fees', ACCOUNT_FEE_COLUMNS)
 
 export const UPSERT_META = `INSERT INTO meta (id, device_id, revision, updated_at) VALUES (1, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
@@ -43,14 +46,15 @@ ON CONFLICT(id) DO UPDATE SET
  * 把变更集写进库：单事务，任一语句失败则整批回滚。
  *
  * 顺序是刻意的：
- * - 删除按 **子表 → 父表**（先清 `t_trades` 再清流水、股票、账户），否则外键会拦；
- * - 写入按 **父表 → 子表**（先账户再股票、流水、做T），新行的外键才找得到目标。
+ * - 删除按 **子表 → 父表**（先清 `t_trades`、费率再清流水、股票、账户），否则外键会拦；
+ * - 写入按 **父表 → 子表**（先账户再股票、流水、做T、费率），新行的外键才找得到目标。
  */
 export async function applyChangeSet(db: Db, change: TradeChangeSet): Promise<void> {
   // 关外键的原因与全量写入相同：库里可能残留历史孤儿行，被更新时外键会拒绝整批写入
   await withForeignKeysDisabled(db, () =>
     db.withTransactionAsync(async () => {
       await deleteMany(db, 't_trades', change.tTrades.deletes)
+      await deleteMany(db, 'account_fees', change.feeConfigs.deletes)
       await deleteMany(db, 'transactions', change.transactions.deletes)
       await deleteMany(db, 'stocks', change.stocks.deletes)
       await deleteMany(db, 'accounts', change.accounts.deletes)
@@ -59,6 +63,7 @@ export async function applyChangeSet(db: Db, change: TradeChangeSet): Promise<vo
       await upsertAll(db, UPSERT_STOCK, stockParams, change.stocks)
       await upsertAll(db, UPSERT_TRANSACTION, transactionParams, change.transactions)
       await upsertAll(db, UPSERT_TTRADE, tTradeParams, change.tTrades)
+      await upsertAll(db, UPSERT_ACCOUNT_FEE, accountFeeParams, change.feeConfigs)
 
       if (change.meta) {
         await db.runAsync(UPSERT_META, [
@@ -71,7 +76,7 @@ export async function applyChangeSet(db: Db, change: TradeChangeSet): Promise<vo
   )
 }
 
-type SqlTable = 'accounts' | 'stocks' | 'transactions' | 't_trades'
+type SqlTable = 'accounts' | 'stocks' | 'transactions' | 't_trades' | 'account_fees'
 
 async function deleteMany(db: Db, table: SqlTable, ids: string[]): Promise<void> {
   for (const id of ids) {
@@ -111,6 +116,9 @@ async function writeAll(db: Db, state: TradeState): Promise<void> {
   for (const tTrade of state.tTrades) {
     await db.runAsync(UPSERT_TTRADE, tTradeParams(tTrade))
   }
+  for (const fee of state.feeConfigs) {
+    await db.runAsync(UPSERT_ACCOUNT_FEE, accountFeeParams(fee))
+  }
   await db.runAsync(UPSERT_META, [state.deviceId, state.revision, state.updatedAt] as SqlParam[])
   await pruneMissing(db, state)
 }
@@ -127,6 +135,7 @@ async function writeAll(db: Db, state: TradeState): Promise<void> {
 async function pruneMissing(db: Db, state: TradeState): Promise<void> {
   const plan: [string, Set<string>][] = [
     ['t_trades', new Set(state.tTrades.map((item) => item.id))],
+    ['account_fees', new Set(state.feeConfigs.map((item) => item.id))],
     ['transactions', new Set(state.transactions.map((item) => item.id))],
     ['stocks', new Set(state.stocks.map((item) => item.id))],
     ['accounts', new Set(state.accounts.map((item) => item.id))],

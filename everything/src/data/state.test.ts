@@ -10,11 +10,12 @@ import {
   deleteTTrade,
   deleteTTradesBySell,
   deleteTransaction,
+  saveFeeConfig,
   updateStock,
   updateTransaction,
 } from './state'
 import { createEmptyState } from './types'
-import type { TradeState } from './types'
+import type { AccountFeeInput, TradeState } from './types'
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const T0 = '2026-01-01T00:00:00.000Z'
@@ -151,5 +152,92 @@ describe('更新实体', () => {
     expect(next.transactions[0].note).toBe('补录')
     expect(next.transactions[0].updatedAt).toBe(T4)
     expect(next.transactions[0].createdAt).toBe(trade.createdAt)
+  })
+})
+
+describe('账户费率', () => {
+  function feeInput(accountId: string): AccountFeeInput {
+    return {
+      accountId,
+      commissionIncludesRegFee: true,
+      buy: { commissionRateBp: 2.5, minCommission: 5, transferFee: true },
+      sell: { commissionRateBp: 2.5, minCommission: 5, transferFee: true, stampDuty: true },
+    }
+  }
+
+  it('保存后写入一份配置：UUID、审计字段、revision 前进', () => {
+    const state = buildState()
+    const accountId = state.accounts[0].id
+    const next = saveFeeConfig(state, feeInput(accountId), T4)
+
+    expect(next.feeConfigs).toHaveLength(1)
+    expect(next.feeConfigs[0].id).toMatch(UUID_V4)
+    expect(next.feeConfigs[0].accountId).toBe(accountId)
+    expect(next.feeConfigs[0].createdAt).toBe(T4)
+    expect(next.feeConfigs[0].buy.minCommission).toBe(5)
+    expect(next.feeConfigs[0].sell.stampDuty).toBe(true)
+    expect(next.revision).toBe(state.revision + 1)
+  })
+
+  it('同一账户再存一次是改写那一份，不会变成两份', () => {
+    const state = buildState()
+    const accountId = state.accounts[0].id
+    const once = saveFeeConfig(state, feeInput(accountId), T4)
+    const id = once.feeConfigs[0].id
+
+    const twice = saveFeeConfig(
+      once,
+      {
+        ...feeInput(accountId),
+        commissionIncludesRegFee: false,
+        buy: { commissionRateBp: 1.2, minCommission: 0, transferFee: false },
+      },
+      T5,
+    )
+
+    expect(twice.feeConfigs).toHaveLength(1)
+    expect(twice.feeConfigs[0].id).toBe(id)
+    expect(twice.feeConfigs[0].createdAt).toBe(T4)
+    expect(twice.feeConfigs[0].updatedAt).toBe(T5)
+    expect(twice.feeConfigs[0].buy.commissionRateBp).toBe(1.2)
+    expect(twice.feeConfigs[0].buy.transferFee).toBe(false)
+    // 没动的那一侧保持原值
+    expect(twice.feeConfigs[0].sell.commissionRateBp).toBe(2.5)
+    expect(twice.feeConfigs[0].commissionIncludesRegFee).toBe(false)
+  })
+
+  it('不同账户各自一份配置', () => {
+    const state = addAccount(buildState(), '第二账户', T4)
+    const [first, second] = state.accounts
+    const withFirst = saveFeeConfig(state, feeInput(first.id), T4)
+    const both = saveFeeConfig(withFirst, feeInput(second.id), T5)
+
+    expect(both.feeConfigs).toHaveLength(2)
+    expect(both.feeConfigs.map((item) => item.accountId)).toEqual([first.id, second.id])
+  })
+
+  it('删除账户时费率配置一并写墓碑，不留下能算的配置', () => {
+    const state = buildState()
+    const accountId = state.accounts[0].id
+    const withFee = saveFeeConfig(state, feeInput(accountId), T4)
+
+    const next = deleteAccount(withFee, accountId, T5)
+
+    expect(next.feeConfigs).toHaveLength(1)
+    expect(next.feeConfigs[0].deletedAt).toBe(T5)
+  })
+
+  it('删除后再保存会复活原来那一份，不产生两条同账户记录', () => {
+    const state = buildState()
+    const accountId = state.accounts[0].id
+    const withFee = saveFeeConfig(state, feeInput(accountId), T4)
+    const id = withFee.feeConfigs[0].id
+    const deleted = deleteAccount(withFee, accountId, T5)
+
+    const revived = saveFeeConfig(deleted, feeInput(accountId), T5)
+
+    expect(revived.feeConfigs).toHaveLength(1)
+    expect(revived.feeConfigs[0].id).toBe(id)
+    expect(revived.feeConfigs[0].deletedAt).toBeUndefined()
   })
 })

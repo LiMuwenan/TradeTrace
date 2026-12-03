@@ -2,6 +2,8 @@ import { createId } from './ids'
 import { computeDedupeKey } from './types'
 import type {
   Account,
+  AccountFeeConfig,
+  AccountFeeInput,
   EntityMeta,
   Stock,
   StockInput,
@@ -12,7 +14,10 @@ import type {
   TTradeInput,
 } from './types'
 
-type MutableLists = Pick<TradeState, 'accounts' | 'stocks' | 'transactions' | 'tTrades'>
+type MutableLists = Pick<
+  TradeState,
+  'accounts' | 'stocks' | 'transactions' | 'tTrades' | 'feeConfigs'
+>
 
 /** 任何变更都推进快照版本，供同步合并判断新旧 */
 function touch(state: TradeState, now: string, patch: Partial<MutableLists>): TradeState {
@@ -59,6 +64,35 @@ export function deleteAccount(state: TradeState, accountId: string, now: string)
         transactionIds.has(item.buyTransactionId) || transactionIds.has(item.sellTransactionId),
       now,
     ),
+    feeConfigs: tombstone(state.feeConfigs, (item) => item.accountId === accountId, now),
+  })
+}
+
+/**
+ * 保存账户费率：与账户一对一，存在就改写那一行，没有才新增。
+ *
+ * 墓碑过的那份会被「复活」成同一行（保留 id）而不是再插一条，
+ * 否则同一个账户会读出两份配置，谁生效全靠运气。
+ */
+export function saveFeeConfig(
+  state: TradeState,
+  input: AccountFeeInput,
+  now: string,
+): TradeState {
+  const existing = state.feeConfigs.find((item) => item.accountId === input.accountId)
+  const next: AccountFeeConfig = {
+    id: existing?.id ?? createId(),
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+    accountId: input.accountId,
+    commissionIncludesRegFee: input.commissionIncludesRegFee,
+    buy: { ...input.buy },
+    sell: { ...input.sell },
+  }
+  return touch(state, now, {
+    feeConfigs: existing
+      ? state.feeConfigs.map((item) => (item.id === existing.id ? next : item))
+      : [...state.feeConfigs, next],
   })
 }
 

@@ -3,9 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { sampleState } from './fixtures'
 import {
   ACCOUNT_COLUMNS,
+  ACCOUNT_FEE_COLUMNS,
   STOCK_COLUMNS,
   TRANSACTION_COLUMNS,
   TTRADE_COLUMNS,
+  accountFeeFromRow,
+  accountFeeParams,
   accountFromRow,
   accountParams,
   stockFromRow,
@@ -76,6 +79,21 @@ describe('mappers 往返', () => {
     const tTrade = sample.tTrades[0]
     expect(tTradeFromRow(rowFrom(TTRADE_COLUMNS, tTradeParams(tTrade)))).toEqual(tTrade)
   })
+
+  it('费率：两侧不同费率、开关为假的往返一致', () => {
+    const fee = sample.feeConfigs[1]
+    const back = accountFeeFromRow(rowFrom(ACCOUNT_FEE_COLUMNS, accountFeeParams(fee)))
+    expect(back).toEqual(fee)
+    expect(back.buy.transferFee).toBe(false)
+    expect(back.sell.stampDuty).toBe(false)
+  })
+
+  it('费率：墓碑记录往返一致', () => {
+    const fee = sample.feeConfigs[1]
+    const back = accountFeeFromRow(rowFrom(ACCOUNT_FEE_COLUMNS, accountFeeParams(fee)))
+    expect(back.deletedAt).toBe(fee.deletedAt)
+    expect(back.legacyId).toBe(3)
+  })
 })
 
 describe('mappers 边界', () => {
@@ -108,6 +126,20 @@ describe('mappers 边界', () => {
 
   it('数值列是脏数据时抛错，而不是静默变成 0', () => {
     expect(() => transactionFromRow(tradeRow({ price: null }))).toThrow(/price/)
+  })
+
+  it('费率的开关落库是 0/1，不是字符串', () => {
+    const fee = sampleState().feeConfigs[0]
+    const row = rowFrom(ACCOUNT_FEE_COLUMNS, accountFeeParams(fee))
+    expect(row.commission_includes_reg_fee).toBe(0)
+    expect(row.buy_transfer_fee).toBe(1)
+    expect(row.sell_stamp_duty).toBe(1)
+  })
+
+  it('费率的布尔列是脏数据时抛错，不猜一个真假', () => {
+    const fee = sampleState().feeConfigs[0]
+    const row = rowFrom(ACCOUNT_FEE_COLUMNS, accountFeeParams(fee))
+    expect(() => accountFeeFromRow({ ...row, sell_stamp_duty: 2 })).toThrow(/sell_stamp_duty/)
   })
 
   it('可选字段写入为 null 而不是字符串 "undefined"', () => {

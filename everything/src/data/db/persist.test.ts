@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import type { Db } from './types'
 import type { TradeState } from '../types'
 import { sampleState } from './fixtures'
-import { addTransaction } from '../state'
+import { addTransaction, saveFeeConfig } from '../state'
 import { diffState, isNoopChange } from './diff'
-import { readStoredMeta } from './load'
+import { readStoredMeta, readTradeState } from './load'
 import { applyChangeSet, countOrphans, importFullState, importIfEmpty, writeTradeState } from './persist'
 import { countRows, freshDb } from './test-helpers'
 
@@ -25,7 +25,7 @@ async function imported() {
 }
 
 describe('importFullState', () => {
-  it('四张表的行数与 state 一一对应，meta 记录版本信息', async () => {
+  it('各表行数与 state 一一对应，meta 记录版本信息', async () => {
     const state = sampleState()
     const db = await freshDb()
     await importFullState(db, state)
@@ -34,11 +34,21 @@ describe('importFullState', () => {
     expect(await countRows(db, 'stocks')).toBe(state.stocks.length)
     expect(await countRows(db, 'transactions')).toBe(state.transactions.length)
     expect(await countRows(db, 't_trades')).toBe(state.tTrades.length)
+    expect(await countRows(db, 'account_fees')).toBe(state.feeConfigs.length)
     expect(await countRows(db, 'meta')).toBe(1)
 
     const meta = await readMeta(db)
     expect(meta?.device_id).toBe(state.deviceId)
     expect(meta?.revision).toBe(state.revision)
+    db.close()
+  })
+
+  it('读回来的 state 与写进去的完全一致（含费率配置）', async () => {
+    const state = sampleState()
+    const db = await freshDb()
+    await importFullState(db, state)
+
+    expect(await readTradeState(db)).toEqual(state)
     db.close()
   })
 
@@ -154,6 +164,17 @@ describe('writeTradeState', () => {
 
     expect((await readMeta(db))?.revision).toBe(8)
     expect(await countRows(db, 'accounts')).toBe(next.accounts.length)
+    db.close()
+  })
+
+  it('费率配置从 state 里消失时，库里那一行也被删掉', async () => {
+    const state = sampleState()
+    const db = await imported()
+    expect(await countRows(db, 'account_fees')).toBe(state.feeConfigs.length)
+
+    await writeTradeState(db, { ...state, feeConfigs: state.feeConfigs.slice(0, 1) })
+
+    expect(await countRows(db, 'account_fees')).toBe(1)
     db.close()
   })
 
@@ -400,6 +421,38 @@ describe('applyChangeSet：只写变化的行', () => {
     expect(afterFirst).toBe(0)
     expect(await countRows(db, 't_trades')).toBe(0)
     expect(await countRows(db, 'transactions')).toBe(next.transactions.length)
+    db.close()
+  })
+
+  it('保存费率只写 1 条 upsert 加 1 条 meta，不碰其他表', async () => {
+    const state = sampleState()
+    const db = await freshDb()
+    await importFullState(db, state)
+
+    const next = saveFeeConfig(
+      state,
+      {
+        accountId: 'acc-1',
+        commissionIncludesRegFee: false,
+        buy: { commissionRateBp: 1.2, minCommission: 0, transferFee: true },
+        sell: { commissionRateBp: 1.2, minCommission: 0, transferFee: true, stampDuty: true },
+      },
+      NOW,
+    )
+    const change = diffState(state, next)
+    expect(change.accounts.inserts).toHaveLength(0)
+    expect(change.transactions.updates).toHaveLength(0)
+
+    const { db: wrapped, statements } = counting(db)
+    await applyChangeSet(wrapped, change)
+
+    expect(statements()).toBe(2)
+    const rows = await db.getAllAsync<{ buy_commission_bp: number; commission_includes_reg_fee: number }>(
+      'SELECT buy_commission_bp, commission_includes_reg_fee FROM account_fees WHERE account_id = ?',
+      ['acc-1'],
+    )
+    expect(rows).toEqual([{ buy_commission_bp: 1.2, commission_includes_reg_fee: 0 }])
+    expect(await countRows(db, 'account_fees')).toBe(state.feeConfigs.length)
     db.close()
   })
 

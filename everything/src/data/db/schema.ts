@@ -1,7 +1,7 @@
 import type { Db } from './types'
 
 /** 表结构版本，写入 `PRAGMA user_version`。加表/改列时 +1 并在 `ensureSchema` 里补迁移分支 */
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 /**
  * 建表语句。全部带 `IF NOT EXISTS`，可重复执行。
@@ -81,6 +81,24 @@ CREATE TABLE IF NOT EXISTS t_trades (
 );
 CREATE INDEX IF NOT EXISTS idx_tt_buy  ON t_trades(buy_transaction_id);
 CREATE INDEX IF NOT EXISTS idx_tt_sell ON t_trades(sell_transaction_id);
+
+CREATE TABLE IF NOT EXISTS account_fees (
+  id                          TEXT    PRIMARY KEY,
+  account_id                  TEXT    NOT NULL REFERENCES accounts(id),
+  commission_includes_reg_fee INTEGER NOT NULL CHECK (commission_includes_reg_fee IN (0, 1)),
+  buy_commission_bp           REAL    NOT NULL,
+  buy_min_commission          REAL    NOT NULL,
+  buy_transfer_fee            INTEGER NOT NULL CHECK (buy_transfer_fee IN (0, 1)),
+  sell_commission_bp          REAL    NOT NULL,
+  sell_min_commission         REAL    NOT NULL,
+  sell_transfer_fee           INTEGER NOT NULL CHECK (sell_transfer_fee IN (0, 1)),
+  sell_stamp_duty             INTEGER NOT NULL CHECK (sell_stamp_duty IN (0, 1)),
+  created_at                  TEXT    NOT NULL,
+  updated_at                  TEXT    NOT NULL,
+  deleted_at                  TEXT,
+  legacy_id                   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_account_fees_account ON account_fees(account_id);
 `
 
 async function readSchemaVersion(db: Db): Promise<number> {

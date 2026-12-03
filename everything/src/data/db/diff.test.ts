@@ -6,6 +6,7 @@ import {
   addTransaction,
   deleteStock,
   deleteTransaction,
+  saveFeeConfig,
   updateStock,
 } from '../state'
 import type { TradeState } from '../types'
@@ -133,6 +134,39 @@ describe('diffState：改动落在哪张表', () => {
     expect(change.tTrades.inserts[0]?.shares).toBe(20)
     expect(change.transactions.inserts).toHaveLength(0)
     expect(change.transactions.updates).toHaveLength(0)
+  })
+
+  it('保存费率只产生 1 条 update，其他表零变更', () => {
+    const state = sampleState()
+    const next = saveFeeConfig(
+      state,
+      {
+        accountId: 'acc-1',
+        commissionIncludesRegFee: true,
+        buy: { commissionRateBp: 1.2, minCommission: 5, transferFee: true },
+        sell: { commissionRateBp: 1.2, minCommission: 5, transferFee: true, stampDuty: true },
+      },
+      NOW,
+    )
+
+    const change = diffState(state, next)
+
+    expect(change.feeConfigs.updates.map((item) => item.id)).toEqual(['fee-1'])
+    expect(change.feeConfigs.inserts).toHaveLength(0)
+    expect(change.accounts.updates).toHaveLength(0)
+    expect(change.transactions.updates).toHaveLength(0)
+  })
+
+  it('只改嵌套里的一个开关也算改动', () => {
+    const state = sampleState()
+    const next = clone(state)
+    const fee = next.feeConfigs[0]
+    next.feeConfigs[0] = { ...fee, sell: { ...fee.sell, stampDuty: false } }
+
+    const change = diffState(state, next)
+
+    expect(change.feeConfigs.updates).toHaveLength(1)
+    expect(change.feeConfigs.updates[0]?.sell.stampDuty).toBe(false)
   })
 
   it('实体从 state 里消失时产生 delete', () => {

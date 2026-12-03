@@ -4,7 +4,14 @@ import type { ReactNode } from 'react'
 import { bootstrapStore, commitTradeState } from './db/store'
 import * as mutations from './state'
 import { createEmptyState } from './types'
-import type { Stock, TradeState, TransactionInput, TransactionTrade, TTrade } from './types'
+import type {
+  AccountFeeInput,
+  Stock,
+  TradeState,
+  TransactionInput,
+  TransactionTrade,
+  TTrade,
+} from './types'
 import { nowIso } from '@/utils/format'
 
 interface TradeActions {
@@ -16,6 +23,8 @@ interface TradeActions {
   createTransaction: (input: TransactionInput) => void
   editTransaction: (trade: TransactionTrade) => void
   removeTransaction: (transactionId: string) => void
+  /** 保存账户费率：账户一对一，已有就改写，没有才新建 */
+  saveFeeConfig: (input: AccountFeeInput) => void
   createTTrade: (input: Pick<TTrade, 'buyTransactionId' | 'sellTransactionId' | 'shares'>) => void
   removeTTrade: (ttradeId: string) => void
   removeTTradesBySell: (sellId: string) => void
@@ -99,6 +108,7 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       editTransaction: (trade) => commit((s, now) => mutations.updateTransaction(s, trade, now)),
       removeTransaction: (transactionId) =>
         commit((s, now) => mutations.deleteTransaction(s, transactionId, now)),
+      saveFeeConfig: (input) => commit((s, now) => mutations.saveFeeConfig(s, input, now)),
       createTTrade: (input) => commit((s, now) => mutations.addTTrade(s, input, now)),
       removeTTrade: (ttradeId) => commit((s, now) => mutations.deleteTTrade(s, ttradeId, now)),
       removeTTradesBySell: (sellId) =>

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { TransactionTrade } from '../types'
 import { sampleState } from './fixtures'
+import { readTradeState } from './load'
 import { transactionParams } from './mappers'
 import { openNodeDatabase } from './node-adapter'
 import { UPSERT_TRANSACTION, importFullState } from './persist'
@@ -16,7 +17,14 @@ describe('ensureSchema', () => {
     await ensureSchema(db)
 
     expect(await readUserVersion(db)).toBe(SCHEMA_VERSION)
-    const tables = ['meta', 'accounts', 'stocks', 'transactions', 't_trades'] as const
+    const tables = [
+      'meta',
+      'accounts',
+      'stocks',
+      'transactions',
+      't_trades',
+      'account_fees',
+    ] as const
     for (const table of tables) {
       expect(await countRows(db, table)).toBe(0)
     }
@@ -28,6 +36,27 @@ describe('ensureSchema', () => {
     await ensureSchema(db)
     await ensureSchema(db)
     expect(await readUserVersion(db)).toBe(SCHEMA_VERSION)
+    db.close()
+  })
+
+  it('老库（user_version=1、没有费率表）打开后补出费率表，原有数据不丢', async () => {
+    const db = openNodeDatabase()
+    await ensureSchema(db)
+    await importFullState(db, sampleState())
+
+    // 还原成 01 号票时代的库：没有 account_fees，版本停在 1
+    await db.execAsync('DROP TABLE account_fees')
+    await db.execAsync('PRAGMA user_version = 1')
+
+    await ensureSchema(db)
+
+    expect(await readUserVersion(db)).toBe(SCHEMA_VERSION)
+    expect(await countRows(db, 'account_fees')).toBe(0)
+    expect(await countRows(db, 'transactions')).toBe(sampleState().transactions.length)
+
+    const state = await readTradeState(db)
+    expect(state?.accounts).toHaveLength(sampleState().accounts.length)
+    expect(state?.feeConfigs).toEqual([])
     db.close()
   })
 

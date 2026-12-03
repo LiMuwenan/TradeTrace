@@ -5,6 +5,7 @@ import type { TradeState } from '../types'
  *
  * 刻意覆盖每一类可选字段：`time`、`sourceRef`、`expected*`、`note`、`dividend`、
  * `legacyId`、`deletedAt`——映射层最容易出错的地方就是这些字段的 NULL/undefined 往返。
+ * 费率配置同时覆盖「两侧不同费率」「开关为假」「已删除」三种形态。
  */
 export function sampleState(): TradeState {
   const createdAt = '2026-11-01T01:00:00.000Z'
@@ -92,6 +93,28 @@ export function sampleState(): TradeState {
         shares: 50,
         createdAt,
         updatedAt,
+      },
+    ],
+    feeConfigs: [
+      {
+        id: 'fee-1',
+        accountId: 'acc-1',
+        commissionIncludesRegFee: false,
+        buy: { commissionRateBp: 1.5, minCommission: 5, transferFee: true },
+        sell: { commissionRateBp: 2.25, minCommission: 0, transferFee: true, stampDuty: true },
+        createdAt,
+        updatedAt,
+      },
+      {
+        id: 'fee-2',
+        accountId: 'acc-2',
+        commissionIncludesRegFee: true,
+        buy: { commissionRateBp: 0, minCommission: 0, transferFee: false },
+        sell: { commissionRateBp: 2.5, minCommission: 5, transferFee: false, stampDuty: false },
+        createdAt,
+        updatedAt,
+        deletedAt: updatedAt,
+        legacyId: 3,
       },
     ],
   }

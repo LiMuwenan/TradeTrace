@@ -1,5 +1,13 @@
 import type { SqlParam } from './types'
-import type { Account, EntityMeta, SourceRef, Stock, TransactionTrade, TTrade } from '../types'
+import type {
+  Account,
+  AccountFeeConfig,
+  EntityMeta,
+  SourceRef,
+  Stock,
+  TransactionTrade,
+  TTrade,
+} from '../types'
 
 /**
  * 行 ↔ 实体的双向映射。
@@ -68,6 +76,23 @@ export const TTRADE_COLUMNS = [
   'legacy_id',
 ] as const
 
+export const ACCOUNT_FEE_COLUMNS = [
+  'id',
+  'account_id',
+  'commission_includes_reg_fee',
+  'buy_commission_bp',
+  'buy_min_commission',
+  'buy_transfer_fee',
+  'sell_commission_bp',
+  'sell_min_commission',
+  'sell_transfer_fee',
+  'sell_stamp_duty',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+  'legacy_id',
+] as const
+
 /** 必填文本：库里是 NOT NULL，读到 null 说明数据被外部改坏了，报错而不是兜成空串 */
 function requiredText(value: unknown, column: string): string {
   if (typeof value !== 'string') throw new Error(`列 ${column} 缺失或不是文本：${String(value)}`)
@@ -120,6 +145,21 @@ function textOrNull(value: string | undefined): SqlParam {
 
 function numberOrNull(value: number | undefined): SqlParam {
   return value === undefined ? null : value
+}
+
+/** 布尔落库为 0/1：SQLite 没有布尔类型，CHECK 约束替我们把取值域钉住 */
+function flag(value: boolean): SqlParam {
+  return value ? 1 : 0
+}
+
+/**
+ * 0/1 → 布尔。读到别的值说明数据被外部改坏了，报错而不是猜一个真假——
+ * 费率的开关猜错会直接算错钱。
+ */
+function requiredFlag(value: unknown, column: string): boolean {
+  if (value === 1 || value === true) return true
+  if (value === 0 || value === false) return false
+  throw new Error(`列 ${column} 不是布尔标志：${String(value)}`)
 }
 
 /** OCR 溯源信息存 JSON 文本列：只回填展示、不参与查询，拆列没有收益 */
@@ -286,4 +326,48 @@ export function tTradeFromRow(row: Row): TTrade {
     updatedAt: requiredText(row.updated_at, 'updated_at'),
   }
   return applyOptionalFields(row, tTrade)
+}
+
+export function accountFeeParams(fee: AccountFeeConfig): SqlParam[] {
+  return [
+    fee.id,
+    fee.accountId,
+    flag(fee.commissionIncludesRegFee),
+    fee.buy.commissionRateBp,
+    fee.buy.minCommission,
+    flag(fee.buy.transferFee),
+    fee.sell.commissionRateBp,
+    fee.sell.minCommission,
+    flag(fee.sell.transferFee),
+    flag(fee.sell.stampDuty),
+    fee.createdAt,
+    fee.updatedAt,
+    textOrNull(fee.deletedAt),
+    numberOrNull(fee.legacyId),
+  ]
+}
+
+export function accountFeeFromRow(row: Row): AccountFeeConfig {
+  const fee: AccountFeeConfig = {
+    id: requiredText(row.id, 'id'),
+    accountId: requiredText(row.account_id, 'account_id'),
+    commissionIncludesRegFee: requiredFlag(
+      row.commission_includes_reg_fee,
+      'commission_includes_reg_fee',
+    ),
+    buy: {
+      commissionRateBp: requiredNumber(row.buy_commission_bp, 'buy_commission_bp'),
+      minCommission: requiredNumber(row.buy_min_commission, 'buy_min_commission'),
+      transferFee: requiredFlag(row.buy_transfer_fee, 'buy_transfer_fee'),
+    },
+    sell: {
+      commissionRateBp: requiredNumber(row.sell_commission_bp, 'sell_commission_bp'),
+      minCommission: requiredNumber(row.sell_min_commission, 'sell_min_commission'),
+      transferFee: requiredFlag(row.sell_transfer_fee, 'sell_transfer_fee'),
+      stampDuty: requiredFlag(row.sell_stamp_duty, 'sell_stamp_duty'),
+    },
+    createdAt: requiredText(row.created_at, 'created_at'),
+    updatedAt: requiredText(row.updated_at, 'updated_at'),
+  }
+  return applyOptionalFields(row, fee)
 }
