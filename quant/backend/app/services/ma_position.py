@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from app.config import Settings
+from app.services import why
 from app.services.signals import TOUCH_NONE, touch_type
 from app.storage.parquet_store import MarketDataError, ParquetStore
 from app.storage.schema import normalize_code
@@ -221,6 +222,8 @@ def _ma_row(
         "touchType": None,
         "deltaPp": None,
         "streakDays": None,
+        # 数据不足时没有可比的值，明细留空，页面据此显示「暂无明细」
+        "why": [],
     }
     if len(adj) < window:
         return blank
@@ -256,6 +259,18 @@ def _ma_row(
         "touchType": touch,
         "deltaPp": _delta_pp(deviation, previous_ma, previous_close),
         "streakDays": _streak_days(adj, moving, above),
+        # 明细与判定同源：与 `/screenings/ma_touch` 的同一只票同一天逐字相同
+        "why": why.touch_rows(
+            ma=float(ma),
+            high=float(adj_high[-1]),
+            low=float(adj_low[-1]),
+            adj_open=float(adj_open[-1]),
+            close=close,
+            touch=touch,
+            prev_close=previous_close,
+            prev_ma=None if previous_ma is None else float(previous_ma),
+            window=window,
+        ),
     }
 
 

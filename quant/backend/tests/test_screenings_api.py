@@ -75,6 +75,16 @@ def test_trend_run_returns_items_with_names(local_settings):
     assert data["items"][0]["code"] == CODE
     assert data["items"][0]["name"] == "浦发银行"
     assert data["items"][0]["evidence"] == "60 日新高 +20.0%，量比 2.0"
+    # 明细随列表一起下发：展开不重新请求接口（06 号票）
+    assert [row["label"] for row in data["items"][0]["why"]] == [
+        "后复权收盘 vs 前 60 日最高",
+        "突破幅度",
+        "量比",
+        "成交额",
+        "换手率",
+        "涨跌停",
+        "除权日",
+    ]
 
 
 def test_oversold_run_and_threshold_validation(local_settings):

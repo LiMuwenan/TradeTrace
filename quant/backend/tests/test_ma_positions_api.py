@@ -65,6 +65,7 @@ def test_code_path_works_for_a_stock_outside_the_watchlist(local_settings):
         "touchType",
         "deltaPp",
         "streakDays",
+        "why",
     }
 
 

@@ -1,11 +1,12 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Loader2, RefreshCw, Star } from 'lucide-vue-next'
+import { Loader2, ChevronDown, RefreshCw, Star } from 'lucide-vue-next'
 import { fetchMaPositions, fetchWatchlist } from '../api/client'
 import { formatPrice } from '../lib/format'
 import { glossaryTerms, loadGlossaryTerms } from '../lib/glossary'
 import { ALIGN_LABELS, ALIGN_TONE, TOUCH_MARKS } from '../lib/ma'
+import { useRowExpansion } from '../lib/rowExpansion'
 import { SCOPE_PAGE_MA } from '../lib/screeningScope'
 import { loadScreeningPresets, presetExplainState } from '../lib/screeningPresets'
 import { cn } from '../lib/utils'
@@ -16,6 +17,7 @@ import Card from './ui/Card.vue'
 import CardContent from './ui/CardContent.vue'
 import PresetExplainPanel from './PresetExplainPanel.vue'
 import ScopeNote from './ScopeNote.vue'
+import WhyDetail from './WhyDetail.vue'
 
 /**
  * 「均线位置」自选全景页（02 号票）：一张表看完自选里每只股票站在 MA5 / MA20 / MA60 的哪一侧。
@@ -44,6 +46,8 @@ const sortWindow = ref(null)
 const sortDir = ref('desc')
 // 说明面板的展开态：纯展示，不进 URL，也不影响快照请求
 const explainOpen = ref(false)
+// 「为什么」的展开行：明细随快照一起下发，展开只是显隐，不额外请求
+const { isOpen: isWhyOpen, toggle: toggleWhy } = useRowExpansion()
 
 // 「均线到线」方案的说明与筛选页同一份元数据：判定条件与边界共用，前置过滤与截断不共用
 const { preset: touchPreset, failed: explainFailed, loading: explainLoading } =
@@ -199,6 +203,11 @@ function goDetail(code) {
   router.push(`/stocks/${code}`)
 }
 
+/** 一条股票三行明细（MA5 / MA20 / MA60）；数据不足的均线没有明细，整组不渲染。 */
+function whyGroups(item) {
+  return (item.mas || []).filter((row) => (row.why || []).length > 0)
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -299,7 +308,7 @@ onMounted(() => {
       </div>
 
       <div class="max-h-[calc(100vh-18rem)] overflow-auto">
-        <table class="w-full min-w-[1040px] text-sm">
+        <table class="w-full min-w-[1080px] text-sm">
           <thead class="sticky top-0 z-10 border-b bg-secondary text-xs text-muted-foreground">
             <tr>
               <th v-if="showRank" class="w-10 px-3 py-2.5 text-right font-medium" title="按 MA20 偏离绝对值排序的名次">#</th>
@@ -317,57 +326,83 @@ onMounted(() => {
               </th>
               <th class="px-4 py-2.5 text-left font-medium">排列状态</th>
               <th class="px-4 py-2.5 text-right font-medium" title="收盘位于 MA20 同一侧的连续交易日数">连续天数</th>
+              <th class="px-2 py-2.5 text-center font-medium" title="展开这一行的判定明细">为什么</th>
             </tr>
           </thead>
           <tbody>
-            <tr
-              v-for="(item, index) in sortedItems"
-              :key="item.code"
-              class="cursor-pointer border-b align-top last:border-b-0 hover:bg-accent/40"
-              @click="goDetail(item.code)"
-            >
-              <td v-if="showRank" class="px-3 py-3 text-right font-mono text-xs text-muted-foreground">
-                {{ index + 1 }}
-              </td>
-              <td class="px-4 py-3">
-                <div class="font-mono text-xs text-primary">{{ item.code }}</div>
-                <div class="mt-0.5">{{ item.name || '—' }}</div>
-              </td>
-              <td class="px-4 py-3 text-right font-mono">{{ formatPrice(item.close) }}</td>
-              <td v-for="window in WINDOWS" :key="window" class="px-3 py-3 text-right">
-                <template v-if="isBlank(maRow(item, window))">
-                  <span
-                    class="text-muted-foreground"
-                    :title="insufficientTitle(window)"
-                    :aria-label="insufficientTitle(window)"
-                  >—</span>
-                </template>
-                <template v-else>
-                  <div class="font-mono text-xs" :class="deviationTone(maRow(item, window))">
-                    {{ deviationText(maRow(item, window)) }}
-                    <span class="ml-0.5 text-[10px] text-muted-foreground" :title="sideTitle(maRow(item, window))">
-                      {{ sideArrow(maRow(item, window)) }}
-                    </span>
-                  </div>
-                  <div class="mt-1 flex items-center justify-end gap-1 text-[10px]">
+            <template v-for="(item, index) in sortedItems" :key="item.code">
+              <tr
+                class="cursor-pointer border-b align-top hover:bg-accent/40"
+                @click="goDetail(item.code)"
+              >
+                <td v-if="showRank" class="px-3 py-3 text-right font-mono text-xs text-muted-foreground">
+                  {{ index + 1 }}
+                </td>
+                <td class="px-4 py-3">
+                  <div class="font-mono text-xs text-primary">{{ item.code }}</div>
+                  <div class="mt-0.5">{{ item.name || '—' }}</div>
+                </td>
+                <td class="px-4 py-3 text-right font-mono">{{ formatPrice(item.close) }}</td>
+                <td v-for="window in WINDOWS" :key="window" class="px-3 py-3 text-right">
+                  <template v-if="isBlank(maRow(item, window))">
                     <span
-                      v-if="touchMark(maRow(item, window).touchType)"
-                      :class="cn('rounded px-1 text-[11px] font-medium leading-4', touchChip(maRow(item, window).touchType), touchTone(maRow(item, window).touchType))"
-                      :title="touchLabel(maRow(item, window).touchType)"
-                      :aria-label="touchLabel(maRow(item, window).touchType)"
-                    >{{ touchMark(maRow(item, window).touchType) }}</span>
-                    <span class="font-mono text-muted-foreground" title="较昨日偏离变化">{{ deltaText(maRow(item, window)) }}</span>
+                      class="text-muted-foreground"
+                      :title="insufficientTitle(window)"
+                      :aria-label="insufficientTitle(window)"
+                    >—</span>
+                  </template>
+                  <template v-else>
+                    <div class="font-mono text-xs" :class="deviationTone(maRow(item, window))">
+                      {{ deviationText(maRow(item, window)) }}
+                      <span class="ml-0.5 text-[10px] text-muted-foreground" :title="sideTitle(maRow(item, window))">
+                        {{ sideArrow(maRow(item, window)) }}
+                      </span>
+                    </div>
+                    <div class="mt-1 flex items-center justify-end gap-1 text-[10px]">
+                      <span
+                        v-if="touchMark(maRow(item, window).touchType)"
+                        :class="cn('rounded px-1 text-[11px] font-medium leading-4', touchChip(maRow(item, window).touchType), touchTone(maRow(item, window).touchType))"
+                        :title="touchLabel(maRow(item, window).touchType)"
+                        :aria-label="touchLabel(maRow(item, window).touchType)"
+                      >{{ touchMark(maRow(item, window).touchType) }}</span>
+                      <span class="font-mono text-muted-foreground" title="较昨日偏离变化">{{ deltaText(maRow(item, window)) }}</span>
+                    </div>
+                  </template>
+                </td>
+                <td class="px-4 py-3">
+                  <Badge v-if="item.alignment" variant="secondary" :class="cn('font-normal', alignmentTone(item))">{{ alignmentText(item) }}</Badge>
+                  <span v-else class="text-muted-foreground" title="三条均线尚未全部可用">—</span>
+                </td>
+                <td class="px-4 py-3 text-right font-mono text-xs" :title="streakTitle(item)">
+                  {{ streakText(item) }}
+                </td>
+                <td class="px-2 py-3 text-center">
+                  <button
+                    type="button"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+                    :aria-expanded="isWhyOpen(item.code) ? 'true' : 'false'"
+                    :aria-label="`${item.code} 的判定明细`"
+                    :title="isWhyOpen(item.code) ? '收起为什么' : '展开为什么'"
+                    @click.stop="toggleWhy(item.code)"
+                  >
+                    <ChevronDown :class="cn('h-4 w-4 transition-transform', isWhyOpen(item.code) && 'rotate-180')" />
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="isWhyOpen(item.code)" class="border-b bg-secondary/30">
+                <td :colspan="showRank ? 9 : 8" class="px-4 py-3">
+                  <div v-if="whyGroups(item).length" class="space-y-3">
+                    <WhyDetail
+                      v-for="row in whyGroups(item)"
+                      :key="row.window"
+                      :heading="`MA${row.window}`"
+                      :items="row.why"
+                    />
                   </div>
-                </template>
-              </td>
-              <td class="px-4 py-3">
-                <Badge v-if="item.alignment" variant="secondary" :class="cn('font-normal', alignmentTone(item))">{{ alignmentText(item) }}</Badge>
-                <span v-else class="text-muted-foreground" title="三条均线尚未全部可用">—</span>
-              </td>
-              <td class="px-4 py-3 text-right font-mono text-xs" :title="streakTitle(item)">
-                {{ streakText(item) }}
-              </td>
-            </tr>
+                  <WhyDetail v-else :items="[]" />
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Loader2, RefreshCw, Search } from 'lucide-vue-next'
+import { ChevronDown, Loader2, RefreshCw, Search } from 'lucide-vue-next'
 import {
   addToWatchlist,
   fetchWatchlist,
@@ -9,6 +9,7 @@ import {
 } from '../api/client'
 import { formatAmount, formatPercent, formatPrice, formatTurn, quoteClass } from '../lib/format'
 import { glossaryTerms, loadGlossaryTerms } from '../lib/glossary'
+import { useRowExpansion } from '../lib/rowExpansion'
 import { SCOPE_PAGE_SCREEN } from '../lib/screeningScope'
 import {
   loadScreeningPresets,
@@ -17,12 +18,14 @@ import {
   screeningPresets,
   presetExplainState,
 } from '../lib/screeningPresets'
+import { cn } from '../lib/utils'
 import AppShell from './AppShell.vue'
 import Button from './ui/Button.vue'
 import Card from './ui/Card.vue'
 import CardContent from './ui/CardContent.vue'
 import PresetExplainPanel from './PresetExplainPanel.vue'
 import ScopeNote from './ScopeNote.vue'
+import WhyDetail from './WhyDetail.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -42,6 +45,8 @@ const error = ref('')
 const paramError = ref('')
 const noData = ref(false)
 const result = ref(null)
+// 「为什么命中」的展开行：明细随列表一起下发，展开只是显隐，不触发任何请求
+const { isOpen: isWhyOpen, toggle: toggleWhy, reset: resetWhy } = useRowExpansion()
 const sortKey = ref('')
 const sortDir = ref('asc')
 const watchlistStatus = ref(new Map())
@@ -338,6 +343,7 @@ async function run() {
   try {
     result.value = await runScreening(presetId.value, params)
     resetSort()
+    resetWhy()
   } catch (err) {
     if (err.status === 404) {
       noData.value = true
@@ -641,7 +647,7 @@ onMounted(initialize)
         </button>
       </div>
       <div class="max-h-[calc(100vh-20rem)] overflow-auto">
-        <table class="w-full min-w-[980px] text-sm">
+        <table class="w-full min-w-[1040px] text-sm">
           <thead class="sticky top-0 z-10 border-b bg-secondary text-xs text-muted-foreground">
             <tr>
               <th class="px-4 py-2.5 text-left font-medium">
@@ -676,39 +682,57 @@ onMounted(initialize)
               </th>
               <th class="px-4 py-2.5 text-left font-medium">命中依据</th>
               <th class="hidden px-4 py-2.5 text-right font-medium lg:table-cell">数据日期</th>
+              <th class="px-2 py-2.5 text-center font-medium" title="展开这一行的判定明细">为什么</th>
               <th class="px-4 py-2.5 text-right font-medium">加入自选</th>
             </tr>
           </thead>
           <tbody>
-            <tr
-              v-for="item in sortedItems"
-              :key="item.code"
-              class="cursor-pointer border-b last:border-b-0 hover:bg-accent/40"
-              @click="goDetail(item.code)"
-            >
-              <td class="px-4 py-3 font-mono text-xs text-primary">{{ item.code }}</td>
-              <td class="px-4 py-3">{{ item.name || '—' }}</td>
-              <td class="px-4 py-3 text-right font-mono">{{ formatPrice(item.close) }}</td>
-              <td class="px-4 py-3 text-right font-mono" :class="quoteClass(item.pctChg)">
-                {{ formatPercent(item.pctChg) }}
-              </td>
-              <td class="hidden px-4 py-3 text-right font-mono lg:table-cell">{{ formatAmount(item.amount) }}</td>
-              <td class="hidden px-4 py-3 text-right font-mono lg:table-cell">{{ formatTurn(item.turn) }}</td>
-              <td class="px-4 py-3 text-xs text-muted-foreground">{{ item.evidence }}</td>
-              <td class="hidden px-4 py-3 text-right font-mono text-xs text-muted-foreground lg:table-cell">
-                {{ result.tradeDate }}
-              </td>
-              <td class="px-4 py-3 text-right">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  :disabled="watchlistStatus.has(item.code) || addingCode !== ''"
-                  @click.stop="addStock(item.code)"
-                >
-                  {{ watchlistButtonText(item.code) }}
-                </Button>
-              </td>
-            </tr>
+            <template v-for="item in sortedItems" :key="item.code">
+              <tr
+                class="cursor-pointer border-b hover:bg-accent/40"
+                @click="goDetail(item.code)"
+              >
+                <td class="px-4 py-3 font-mono text-xs text-primary">{{ item.code }}</td>
+                <td class="px-4 py-3">{{ item.name || '—' }}</td>
+                <td class="px-4 py-3 text-right font-mono">{{ formatPrice(item.close) }}</td>
+                <td class="px-4 py-3 text-right font-mono" :class="quoteClass(item.pctChg)">
+                  {{ formatPercent(item.pctChg) }}
+                </td>
+                <td class="hidden px-4 py-3 text-right font-mono lg:table-cell">{{ formatAmount(item.amount) }}</td>
+                <td class="hidden px-4 py-3 text-right font-mono lg:table-cell">{{ formatTurn(item.turn) }}</td>
+                <td class="px-4 py-3 text-xs text-muted-foreground">{{ item.evidence }}</td>
+                <td class="hidden px-4 py-3 text-right font-mono text-xs text-muted-foreground lg:table-cell">
+                  {{ result.tradeDate }}
+                </td>
+                <td class="px-2 py-3 text-center">
+                  <button
+                    type="button"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+                    :aria-expanded="isWhyOpen(item.code) ? 'true' : 'false'"
+                    :aria-label="`${item.code} 的命中明细`"
+                    :title="isWhyOpen(item.code) ? '收起为什么' : '展开为什么'"
+                    @click.stop="toggleWhy(item.code)"
+                  >
+                    <ChevronDown :class="cn('h-4 w-4 transition-transform', isWhyOpen(item.code) && 'rotate-180')" />
+                  </button>
+                </td>
+                <td class="px-4 py-3 text-right">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    :disabled="watchlistStatus.has(item.code) || addingCode !== ''"
+                    @click.stop="addStock(item.code)"
+                  >
+                    {{ watchlistButtonText(item.code) }}
+                  </Button>
+                </td>
+              </tr>
+              <tr v-if="isWhyOpen(item.code)" class="border-b bg-secondary/30">
+                <td colspan="10" class="px-4 py-3">
+                  <WhyDetail :items="item.why" />
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>

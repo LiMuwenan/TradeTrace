@@ -18,10 +18,12 @@ import numpy as np
 import pandas as pd
 
 from app.config import Settings
+from app.services import why
 from app.services.signals import (
     TOUCH_CROSS_DOWN,
     TOUCH_CROSS_UP,
     TOUCH_DOWN,
+    TOUCH_LABELS,
     TOUCH_NONE,
     TOUCH_UP,
     signal_at,
@@ -46,12 +48,7 @@ SIDE_TOUCH_TYPES = {
     SIDE_UP: (TOUCH_CROSS_UP, TOUCH_UP),
     SIDE_DOWN: (TOUCH_CROSS_DOWN, TOUCH_DOWN),
 }
-TOUCH_LABELS = {
-    TOUCH_CROSS_UP: "上穿",
-    TOUCH_CROSS_DOWN: "下穿",
-    TOUCH_UP: "上探未过",
-    TOUCH_DOWN: "下探回升",
-}
+
 
 # 硬过滤的门槛必须先于 PRESETS 定义：方案说明里的数值直接取这些常量，
 # 改阈值只改一处，说明不会留下旧数字（04 号票）。
@@ -521,7 +518,7 @@ def _in_universe(window: _Window, last: int, trade_date: str) -> bool:
     return True
 
 
-def _item(code: str, latest: dict, evidence: str) -> dict:
+def _item(code: str, latest: dict, evidence: str, why_items: list[dict]) -> dict:
     return {
         "code": code,
         "name": "",
@@ -530,7 +527,90 @@ def _item(code: str, latest: dict, evidence: str) -> dict:
         "amount": _number(latest.get("amount")),
         "turn": _number(latest.get("turn")),
         "evidence": evidence,
+        # 与 `evidence` 同一批数值派生：改判定只改一处，两处数字不会对不上
+        "why": why_items,
     }
+
+
+def _filter_why(
+    *,
+    code: str,
+    latest: dict,
+    ex_rights: bool,
+    turn_gate: float | None = None,
+    limit_gate: bool = False,
+) -> list[dict]:
+    """行级过滤结论：这一行是被哪些过滤条件放行的。
+
+    四项里只有成交额是所有方案共用的硬过滤；换手率、涨跌停、除权日是放量方案自己的剔除
+    条件（GLOSSARY「硬过滤」只指五条共用前置），所以这里不叫「硬过滤」。
+    `turn_gate` 为空、`limit_gate` 为假时照实写「本方案不使用」，`passed` 留空——
+    给没参与判定的条件打对勾，等于陈述不成立的事实。
+    """
+    amount_value = _number(latest.get("amount"))
+    turn_value = _number(latest.get("turn"))
+    pct_chg = _number(latest.get("pctChg"))
+
+    if turn_gate is None:
+        turn_row = why.item("换手率", why.percent(turn_value), "本方案不设门槛", None)
+    else:
+        turn_row = why.item(
+            "换手率",
+            why.percent(turn_value),
+            f"≥ {turn_gate:.1f}%",
+            turn_value is not None and turn_value >= turn_gate,
+        )
+
+    limit_hit = pct_chg is not None and _is_limit_move(code, pct_chg)
+    if pct_chg is None:
+        limit_text = why.MISSING
+    elif limit_hit:
+        limit_text = f"{'涨停' if pct_chg > 0 else '跌停'}（{pct_chg:+.1f}%）"
+    else:
+        limit_text = f"未涨跌停（{pct_chg:+.1f}%）"
+
+    return [
+        why.item(
+            "成交额",
+            why.amount(amount_value),
+            f"≥ {why.amount(MIN_AMOUNT)}",
+            amount_value is not None and amount_value >= MIN_AMOUNT,
+        ),
+        turn_row,
+        why.item(
+            "涨跌停",
+            limit_text,
+            "非涨跌停" if limit_gate else "本方案不剔除",
+            (not limit_hit) if limit_gate else None,
+            why.tone_of(pct_chg),
+        ),
+        why.item(
+            "除权日",
+            "是（今日复权因子有变化）" if ex_rights else "否",
+            "非除权日" if limit_gate else "本方案不剔除",
+            (not ex_rights) if limit_gate else None,
+        ),
+    ]
+
+
+def _ex_rights(window: _Window, start: int, last: int) -> bool:
+    """当日是否除权：复权因子与上一交易日不同（停牌行已不在窗口里）。"""
+    if last <= start:
+        return False
+    previous = window.back_factor[last - 1]
+    today = window.back_factor[last]
+    if not (np.isfinite(previous) and np.isfinite(today)):
+        return False
+    return abs(today - previous) > 1e-9
+
+
+def _volume_position(window: _Window, start: int, end: int) -> float | None:
+    """近 VOLUME_WINDOW 日区间里当日收盘的位置；区间退化（高 ≤ 低）时返回 None。"""
+    low = window.adj_low[max(start, end - VOLUME_WINDOW) : end].min()
+    high = window.adj_high[max(start, end - VOLUME_WINDOW) : end].max()
+    if not np.isfinite(low) or not np.isfinite(high) or high <= low:
+        return None
+    return (float(window.adj[end - 1]) - float(low)) / (float(high) - float(low))
 
 
 def _run_trend(store: ParquetStore, trade_date: str, n: int) -> dict:
@@ -580,7 +660,26 @@ def _run_trend(store: ParquetStore, trade_date: str, n: int) -> dict:
             continue
         code = str(window.codes[start])
         breakout_pct = (close_adj / high - 1) * 100
-        item = _item(code, latest, f"{n} 日新高 +{breakout_pct:.1f}%，量比 {ratio_value:.1f}")
+        why_items = [
+            why.item(
+                f"后复权收盘 vs 前 {n} 日最高",
+                why.price(close_adj),
+                f"> {why.price(high)}",
+                close_adj > high,
+            ),
+            why.item(
+                "突破幅度",
+                why.percent(breakout_pct, signed=True),
+                "> 0.0%",
+                breakout_pct > 0,
+                why.tone_of(breakout_pct),
+            ),
+            why.item("量比", why.ratio(ratio_value), "≥ 1.00", ratio_value >= 1.0),
+        ]
+        why_items += _filter_why(
+            code=code, latest=latest, ex_rights=_ex_rights(window, start, last)
+        )
+        item = _item(code, latest, f"{n} 日新高 +{breakout_pct:.1f}%，量比 {ratio_value:.1f}", why_items)
         items.append((breakout_pct, -latest_amount, code, item))
 
     items.sort(key=lambda row: (row[0], row[1], row[2]))
@@ -643,11 +742,38 @@ def _run_oversold(
         pct_chg = _number(latest.get("pctChg"))
         if pct_chg is None:
             continue
+        open_value = _number(latest.get("open"))
+        close_value = _number(latest.get("close"))
+        why_items = [
+            why.item(
+                "回撤幅度",
+                why.percent(signal.value),
+                f"≥ {threshold:.1f}%",
+                signal.value >= threshold,
+            ),
+            why.item(
+                "当日涨跌幅",
+                why.percent(pct_chg, signed=True),
+                "> 0.0%",
+                pct_chg > 0,
+                why.tone_of(pct_chg),
+            ),
+            why.item(
+                "开 / 收",
+                f"开 {why.price(open_value)} / 收 {why.price(close_value)}",
+                "收盘 > 开盘",
+                open_value is not None and close_value is not None and close_value > open_value,
+            ),
+        ]
+        why_items += _filter_why(
+            code=code, latest=latest, ex_rights=_ex_rights(window, start, end - 1)
+        )
         top.append(
             _item(
                 code,
                 latest,
                 f"{n} 日回撤 {signal.value:.1f}%，今日 {pct_chg:+.1f}%",
+                why_items,
             )
         )
 
@@ -692,12 +818,8 @@ def _run_volume(store: ParquetStore, trade_date: str, k: float) -> dict:
         if not np.isfinite(turn) or turn < VOLUME_MIN_TURN:
             continue
 
-        low = window.adj_low[max(start, end - VOLUME_WINDOW) : end].min()
-        high = window.adj_high[max(start, end - VOLUME_WINDOW) : end].max()
-        if not np.isfinite(low) or not np.isfinite(high) or high <= low:
-            continue
-        position = (window.adj[last] - low) / (high - low)
-        if position > VOLUME_MAX_POSITION:
+        position = _volume_position(window, start, end)
+        if position is None or position > VOLUME_MAX_POSITION:
             continue
 
         average = window.volume[end - 6 : end - 1].mean()
@@ -706,12 +828,15 @@ def _run_volume(store: ParquetStore, trade_date: str, k: float) -> dict:
         ratio = window.volume[last] / average
         if ratio < k:
             continue
-        hits.append((ratio, -float(window.amount[last]), code, start, end))
+        # 位置与涨跌幅一起带进候选，展示循环不再重算（重算只会多一处可能分叉的代码）
+        hits.append(
+            (ratio, -float(window.amount[last]), code, start, end, position, float(pct_chg))
+        )
 
     hits.sort(key=lambda row: (-row[0], row[1], row[2]))
     total = len(hits)
     top: list[dict] = []
-    for _, _, code, start, end in hits[:MAX_ITEMS]:
+    for _, _, code, start, end, position, pct_chg in hits[:MAX_ITEMS]:
         bars = trading_bars(window.frame.iloc[start:end].to_dict("records"))
         signal = signal_at(rule, bars, len(bars) - 1)
         if signal is None or not signal.satisfied or signal.value is None:
@@ -720,7 +845,30 @@ def _run_volume(store: ParquetStore, trade_date: str, k: float) -> dict:
         turn = _number(latest.get("turn"))
         if turn is None:
             continue
-        top.append(_item(code, latest, f"量比 {signal.value:.1f}，换手 {turn:.1f}%"))
+        why_items = [
+            why.item("量比", why.ratio(signal.value), f"≥ {k:.2f}", signal.value >= k),
+            why.item(
+                "当日涨跌幅",
+                why.percent(pct_chg, signed=True),
+                "> 0.0%",
+                pct_chg > 0,
+                why.tone_of(pct_chg),
+            ),
+            why.item(
+                f"近 {VOLUME_WINDOW} 日价格位置",
+                why.percent(position * 100),
+                f"≤ {VOLUME_MAX_POSITION * 100:.1f}%",
+                position <= VOLUME_MAX_POSITION,
+            ),
+        ]
+        why_items += _filter_why(
+            code=code,
+            latest=latest,
+            turn_gate=VOLUME_MIN_TURN,
+            limit_gate=True,
+            ex_rights=_ex_rights(window, start, end - 1),
+        )
+        top.append(_item(code, latest, f"量比 {signal.value:.1f}，换手 {turn:.1f}%", why_items))
 
     return _result(
         trade_date=trade_date,
@@ -786,9 +934,32 @@ def _run_value(store: ParquetStore, trade_date: str, pct: int) -> dict:
 
     total = max(1, math.ceil(len(filtered) * pct / 100)) if filtered else 0
     top: list[dict] = []
-    for ep, _, code, _, last, pe, _ in filtered[: min(total, MAX_ITEMS)]:
+    for ep, _, code, start, last, pe, market_cap in filtered[: min(total, MAX_ITEMS)]:
         latest = window.frame.iloc[last].to_dict()
-        top.append(_item(code, latest, f"E/P {ep * 100:.1f}%，PE {pe:.1f}"))
+        pb = _number(latest.get("pbMRQ"))
+        pcf = _number(latest.get("pcfNcfTTM"))
+        cap_passed = cap_cutoff is None or market_cap is None or market_cap >= cap_cutoff
+        cap_expected = (
+            f"≥ {why.amount(cap_cutoff)}（剔除最小 {VALUE_SHELL_QUANTILE * 100:.0f}%）"
+            if cap_cutoff is not None
+            else "市值分位不可用，未剔除"
+        )
+        why_items = [
+            why.item(
+                "PE(TTM)",
+                why.ratio(pe),
+                f"> 0 且 ≥ {VALUE_MIN_PE:g}",
+                pe > 0 and pe >= VALUE_MIN_PE,
+            ),
+            why.item("PB(MRQ)", why.ratio(pb), "> 0", pb is not None and pb > 0),
+            why.item("PCF(TTM)", why.ratio(pcf), "> 0", pcf is not None and pcf > 0),
+            why.item("E/P", why.percent(ep * 100), f"降序取前 {pct}%", True),
+            why.item("总市值（估算）", why.amount(market_cap), cap_expected, cap_passed),
+        ]
+        why_items += _filter_why(
+            code=code, latest=latest, ex_rights=_ex_rights(window, start, last)
+        )
+        top.append(_item(code, latest, f"E/P {ep * 100:.1f}%，PE {pe:.1f}", why_items))
 
     return _result(
         trade_date=trade_date,
@@ -849,10 +1020,26 @@ def _run_ma_touch(store: ParquetStore, trade_date: str, window_size: int, side: 
         close_adj = float(adj[-1])
         deviation = round((close_adj - ma) / ma * 100, 2)
         code = str(window.codes[start])
+        latest = window.frame.iloc[last].to_dict()
+        why_items = why.touch_rows(
+            ma=ma,
+            high=float(window.adj_high[last]),
+            low=float(window.adj_low[last]),
+            adj_open=float(window.open[last] * window.back_factor[last]),
+            close=close_adj,
+            touch=touch,
+            prev_close=float(adj[-2]),
+            prev_ma=previous_ma,
+            window=window_size,
+        )
+        why_items += _filter_why(
+            code=code, latest=latest, ex_rights=_ex_rights(window, start, last)
+        )
         item = _item(
             code,
-            window.frame.iloc[last].to_dict(),
+            latest,
             f"MA{window_size} {TOUCH_LABELS[touch]}，收盘 {deviation:+.1f}%",
+            why_items,
         )
         item.update({"ma": round(ma, 4), "deviationPct": deviation, "touchType": touch})
         # 收盘站上优先 → 成交额降序 → 代码升序

@@ -28,6 +28,15 @@ TOUCH_DOWN = "touch_down"
 TOUCH_NONE = "none"
 TOUCH_TYPES = (TOUCH_CROSS_UP, TOUCH_CROSS_DOWN, TOUCH_UP, TOUCH_DOWN, TOUCH_NONE)
 
+# 四态的中文词与判定放在同一处：筛选、均线位置、命中明细都从这里取，
+# 不再由使用方各写一份（06 号票把它们从 screening 移到这里）。
+TOUCH_LABELS = {
+    TOUCH_CROSS_UP: "上穿",
+    TOUCH_CROSS_DOWN: "下穿",
+    TOUCH_UP: "上探未过",
+    TOUCH_DOWN: "下探回升",
+}
+
 
 class RuleLike(Protocol):
     """信号内核只需要规则定义里的这三个字段；不依赖 storage 的 Rule 实体。"""
