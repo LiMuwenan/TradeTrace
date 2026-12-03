@@ -1,26 +1,9 @@
 import type { ParsedRow } from './types'
 import type { SourceRef, Stock, TransactionInput } from '../types'
+import { normalizeStockName } from '../types'
 
-/** 除权除息与风险标识：只在前缀位置剥离，避免误伤名称本身 */
-const PREFIXES = ['XD', 'XR', 'DR', '*ST', 'ST', 'N', 'C', 'U']
-
-export function normalizeStockName(raw: string): string {
-  let name = raw.replace(/[\s　]/g, '').trim()
-  let changed = true
-  while (changed && name.length > 2) {
-    changed = false
-    for (const prefix of PREFIXES) {
-      if (name.startsWith(prefix)) {
-        const rest = name.slice(prefix.length).replace(/^[-－—:：]/, '')
-        if (rest.length >= 2) {
-          name = rest
-          changed = true
-        }
-      }
-    }
-  }
-  return name
-}
+// 名称归一的唯一实现在领域模型里（幂等键也要用同一套），这里只做转出
+export { normalizeStockName }
 
 export interface LookupStock {
   id: string

@@ -1,5 +1,5 @@
 import { createStableId } from './ids'
-import { computeDedupeKey, createEmptyState } from './types'
+import { computeDedupeKey, createEmptyState, stockDedupeKey } from './types'
 import type {
   Account,
   EntityMeta,
@@ -76,7 +76,7 @@ export function migrateV1ToV2(raw: unknown, deviceId: string, now: string): Trad
   }
 
   const stockIds = new Map<number, string>()
-  const stockCodes = new Map<string, string>()
+  const stockKeys = new Map<string, string>()
   const stocks: Stock[] = []
   for (const item of Array.isArray(raw.stocks) ? raw.stocks : []) {
     if (!isRecord(item)) continue
@@ -95,7 +95,7 @@ export function migrateV1ToV2(raw: unknown, deviceId: string, now: string): Trad
       code: asString(item.code),
     }
     stockIds.set(legacyId, stock.id)
-    stockCodes.set(stock.id, stock.code)
+    stockKeys.set(stock.id, stockDedupeKey(stock))
     stocks.push(stock)
   }
 
@@ -134,7 +134,7 @@ export function migrateV1ToV2(raw: unknown, deviceId: string, now: string): Trad
       commission,
       type,
       source: 'manual',
-      dedupeKey: computeDedupeKey(stockCodes.get(stockId) ?? '', {
+      dedupeKey: computeDedupeKey(stockKeys.get(stockId) ?? '', {
         date,
         type,
         shares,
@@ -205,7 +205,7 @@ function normalizeStock(item: Record<string, unknown>, now: string): Stock | nul
 function normalizeTransaction(
   item: Record<string, unknown>,
   now: string,
-  stockCodes: Map<string, string>,
+  stockKeys: Map<string, string>,
 ): TransactionTrade | null {
   const meta = baseMeta(item, now)
   if (!meta || typeof item.stockId !== 'string' || !item.stockId) return null
@@ -238,7 +238,7 @@ function normalizeTransaction(
     source: asSource(item.source),
     dedupeKey:
       asString(item.dedupeKey) ||
-      computeDedupeKey(stockCodes.get(item.stockId) ?? '', {
+      computeDedupeKey(stockKeys.get(item.stockId) ?? '', {
         date,
         type,
         shares,
@@ -297,7 +297,7 @@ function normalizeV2(raw: Record<string, unknown>, deviceId: string, now: string
     .filter(isRecord)
     .map((item) => normalizeStock(item, now))
     .filter((item): item is Stock => item !== null)
-  const stockCodes = new Map(stocks.map((stock) => [stock.id, stock.code]))
+  const stockKeys = new Map(stocks.map((stock) => [stock.id, stockDedupeKey(stock)]))
 
   const accounts = (Array.isArray(raw.accounts) ? raw.accounts : [])
     .filter(isRecord)
@@ -306,7 +306,7 @@ function normalizeV2(raw: Record<string, unknown>, deviceId: string, now: string
 
   const transactions = (Array.isArray(raw.transactions) ? raw.transactions : [])
     .filter(isRecord)
-    .map((item) => normalizeTransaction(item, now, stockCodes))
+    .map((item) => normalizeTransaction(item, now, stockKeys))
     .filter((item): item is TransactionTrade => item !== null)
 
   const tTrades = (Array.isArray(raw.tTrades) ? raw.tTrades : [])

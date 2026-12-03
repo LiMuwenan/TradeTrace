@@ -10,6 +10,8 @@ export interface SourceRef {
   imageHash: string
   templateId: string
   lineNo?: number
+  /** 批次标识：同一次导入的所有流水共用一个值，供将来整批撤销用 */
+  batchId?: string
 }
 
 /** 所有实体的公共审计字段 */
@@ -165,25 +167,67 @@ export function transactionCost(trade: TransactionTrade): number {
   return -trade.price * trade.shares - trade.commission
 }
 
+/** 除权除息与风险标识：只在前缀位置剥离，避免误伤名称本身 */
+const STOCK_NAME_PREFIXES = ['XD', 'XR', 'DR', '*ST', 'ST', 'N', 'C', 'U']
+
+/**
+ * 股票名称归一：剥离 XD / XR / DR / ST 等前缀。
+ *
+ * 放在领域模型里是因为两处都需要同一套归一：截图解析后的名称匹配，
+ * 以及幂等键在无代码时的名称兜底。两份实现一旦漂移，
+ * 就会出现「匹配到了这只股票，却按另一个键判重」的错位。
+ */
+export function normalizeStockName(raw: string): string {
+  let name = raw.replace(/[\s　]/g, '').trim()
+  let changed = true
+  while (changed && name.length > 2) {
+    changed = false
+    for (const prefix of STOCK_NAME_PREFIXES) {
+      if (name.startsWith(prefix)) {
+        const rest = name.slice(prefix.length).replace(/^[-－—:：]/, '')
+        if (rest.length >= 2) {
+          name = rest
+          changed = true
+        }
+      }
+    }
+  }
+  return name
+}
+
 /**
  * 幂等键：把同一笔交易的字段规范化为字符串。
  * 价格与手续费保留两位，避免不同来源的浮点尾差导致重复判定失败。
+ *
+ * 第一个参数是**股票键**（见 `stockDedupeKey`），不是裸代码：
+ * 无代码时用归一后的股票名兜底，否则两只都没有代码的股票会互相判重。
  */
 export function computeDedupeKey(
-  code: string,
+  stockKey: string,
   input: Pick<TransactionTrade, 'date' | 'type' | 'shares' | 'price' | 'commission' | 'dividend'>,
 ): string {
   if (input.type === '股息') {
-    return [code, input.date, input.type, input.shares, (input.dividend ?? 0).toFixed(2)].join('|')
+    return [stockKey, input.date, input.type, input.shares, (input.dividend ?? 0).toFixed(2)].join('|')
   }
   return [
-    code,
+    stockKey,
     input.date,
     input.type,
     input.shares,
     input.price.toFixed(2),
     input.commission.toFixed(2),
   ].join('|')
+}
+
+/**
+ * 股票键：幂等键里代表「是哪只股票」的那一段。
+ *
+ * 代码优先，代码为空时用归一后的名称兜底——代码是截图上可能读不到的字段，
+ * 而空字符串会让所有无代码股票的相同交易撞在一起。
+ */
+export function stockDedupeKey(stock: Pick<Stock, 'name' | 'code'>): string {
+  const code = stock.code.trim()
+  return code !== '' ? code : normalizeStockName(stock.name)
 }
 
 /** 新增交易时由 state 层补齐 id / createdAt / updatedAt / source / dedupeKey */
@@ -198,3 +242,66 @@ export type TransactionInput = Omit<
 export type StockInput = Omit<Stock, 'id' | 'createdAt' | 'updatedAt'>
 
 export type TTradeInput = Omit<TTrade, 'id' | 'createdAt' | 'updatedAt'>
+
+/**
+ * 批量入库的一笔：确认页上被勾选、编辑完的待确认笔。
+ *
+ * 不带 id / dedupeKey / createdAt：这些都归入库入口生成，
+ * 页面不参与幂等键的拼装，否则页面一改口径就会与单笔新增分叉。
+ */
+export interface BatchTradeDraft {
+  /** 确认页已指定股票时直接挂过去；缺省按名称在账户内新建或复用 */
+  stockId?: string
+  /** 归一后的股票名称，用于复用与新建 */
+  stockName: string
+  /** 截图上读到的代码，可为空 */
+  stockCode?: string
+  /** 交易日期 yyyy-MM-dd */
+  date: string
+  /** 成交时间 HH:mm:ss */
+  time?: string
+  type: TransactionKind
+  price: number
+  shares: number
+  commission: number
+  dividend?: number
+  note?: string
+  /** 溯源：批次标识由入库入口统一补齐，必填以免丢批次线索 */
+  sourceRef: Omit<SourceRef, 'batchId'>
+  /** 来源标识，缺省 ocr */
+  source?: TransactionSource
+}
+
+export interface BatchIngestInput {
+  accountId: string
+  trades: BatchTradeDraft[]
+  /** 批次标识，缺省由入库入口生成 */
+  batchId?: string
+}
+
+/**
+ * 跳过原因：
+ * - `merged`：与本批前面某笔撞键，视为截图重叠，已合并为一条
+ * - `duplicate`：与库内已有流水撞键，疑似已经导入过
+ * - `invalid`：字段本身不合法
+ */
+export type BatchSkipReason = 'merged' | 'duplicate' | 'invalid'
+
+export interface BatchSkip {
+  /** 在本次输入 trades 中的下标 */
+  index: number
+  reason: BatchSkipReason
+  /** 直接给人看的原因，结果页不必再翻译一遍 */
+  detail: string
+}
+
+export interface BatchIngestResult {
+  /** 本次调用产出的完整状态；一笔都没入库时原样返回入参状态 */
+  state: TradeState
+  batchId: string
+  /** 本批新写入的流水，顺序与输入一致 */
+  inserted: TransactionTrade[]
+  /** 本批新建的股票，同一只只出现一次 */
+  createdStocks: Stock[]
+  skipped: BatchSkip[]
+}

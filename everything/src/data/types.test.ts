@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { computeDedupeKey, createEmptyState, transactionCost } from './types'
+import { computeDedupeKey, createEmptyState, normalizeStockName, stockDedupeKey, transactionCost } from './types'
 import type { TransactionTrade } from './types'
 
 function trade(
@@ -82,5 +82,55 @@ describe('createEmptyState', () => {
       transfers: [],
       feeConfigs: [],
     })
+  })
+})
+
+describe('stockDedupeKey', () => {
+  const base = {
+    date: '2026-01-02',
+    type: '买入' as const,
+    shares: 100,
+    price: 10,
+    commission: 5,
+  }
+
+  it('有代码时用代码', () => {
+    expect(stockDedupeKey({ name: '贵州茅台', code: '600519' })).toBe('600519')
+    expect(stockDedupeKey({ name: '贵州茅台', code: ' 600519 ' })).toBe('600519')
+  })
+
+  it('无代码时用归一后的名称兜底', () => {
+    expect(stockDedupeKey({ name: 'XD贵州茅台', code: '' })).toBe('贵州茅台')
+    expect(stockDedupeKey({ name: 'ST工商银行', code: '   ' })).toBe('工商银行')
+  })
+
+  it('两只都没代码的不同股票不会互相判重', () => {
+    const a = computeDedupeKey(stockDedupeKey({ name: '工商银行', code: '' }), base)
+    const b = computeDedupeKey(stockDedupeKey({ name: '建设银行', code: '' }), base)
+    expect(a).not.toBe(b)
+    expect(a).toBe('工商银行|2026-01-02|买入|100|10.00|5.00')
+  })
+
+  it('有代码与无代码的同一只股票可能给出不同的键（已知取舍）', () => {
+    const withCode = computeDedupeKey(stockDedupeKey({ name: '贵州茅台', code: '600519' }), base)
+    const withoutCode = computeDedupeKey(stockDedupeKey({ name: '贵州茅台', code: '' }), base)
+    expect(withCode).not.toBe(withoutCode)
+  })
+})
+
+describe('normalizeStockName', () => {
+  it('只剥前缀，不动名称本体', () => {
+    expect(normalizeStockName('XD贵州茅台')).toBe('贵州茅台')
+    expect(normalizeStockName('*ST康得')).toBe('康得')
+    expect(normalizeStockName('贵州茅台')).toBe('贵州茅台')
+  })
+
+  it('剥完不足两字就保留原样，避免把名称剥没', () => {
+    expect(normalizeStockName('ST中')).toBe('ST中')
+    expect(normalizeStockName('N')).toBe('N')
+  })
+
+  it('去掉空白（含全角空格）', () => {
+    expect(normalizeStockName(' 贵州　茅台 ')).toBe('贵州茅台')
   })
 })

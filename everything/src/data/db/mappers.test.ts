@@ -60,6 +60,16 @@ describe('mappers 往返', () => {
     expect(back.sourceRef).toEqual(trade.sourceRef)
   })
 
+  it('交易：批次标识随溯源信息一起往返，不额外加列', () => {
+    const trade = {
+      ...sample.transactions[0],
+      sourceRef: { ...sample.transactions[0].sourceRef!, batchId: 'batch-7' },
+    }
+    const back = transactionFromRow(rowFrom(TRANSACTION_COLUMNS, transactionParams(trade)))
+    expect(back.sourceRef).toEqual(trade.sourceRef)
+    expect(back.sourceRef?.batchId).toBe('batch-7')
+  })
+
   it('交易：股息记录的 dividend 可为负，缺失的可选字段读回为 undefined', () => {
     const dividend = sample.transactions[1]
     const back = transactionFromRow(rowFrom(TRANSACTION_COLUMNS, transactionParams(dividend)))

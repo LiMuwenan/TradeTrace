@@ -60,8 +60,8 @@ npm run test       # vitest run
 | 删除 | 数组物理移除 | 写 `deletedAt` 墓碑，读取与统计统一过滤 |
 | 同步 | 整包覆盖本机 | 整库替换，比对 `revision` 后由用户裁决 |
 | 审计 | 无 | `createdAt` / `updatedAt` / `revision` / `deviceId` |
-| 去重 | 无 | `dedupeKey`（代码+日期+类型+数量+价格+手续费） |
-| OCR 溯源 | 无 | `source`（manual/ocr/import）+ `sourceRef` |
+| 去重 | 无 | `dedupeKey`（股票键+日期+类型+数量+价格+手续费）；股票键代码优先，无代码时用归一股票名兜底 |
+| OCR 溯源 | 无 | `source`（manual/ocr/import）+ `sourceRef`（图片哈希、模板、行号、批次标识） |
 
 - 数据存在 SQLite（`tradetrace.db`），每次变更只写变化的行。
 - 旧版 JSON（`tradetrace/state/v2`，回退 `v1`）只在首次启动时读取一次，导入成功后改名为 `*.migrated` 保留、永不删除。
@@ -88,7 +88,7 @@ src/
     ids.ts                  # UUID v4 生成（纯 TS，无依赖）
     types.ts                # 领域模型 v2（实体审计字段、dedupeKey、费用口径）
     migrate.ts              # v1 → v2 迁移与 v2 校验/归一化
-    state.ts                # 纯函数状态变换（增删改 + 软删除级联）
+    state.ts                # 纯函数状态变换（增删改 + 软删除级联 + 批量入库 ingestBatch）
     stats.ts                # 汇总与收益统计（统一过滤墓碑）
     transfer.ts             # 转账输入校验 + 浏览口径（筛选、汇总、净额）
     legacy-storage.ts       # 旧 JSON 的只读入口（迁移完成后即不再使用）

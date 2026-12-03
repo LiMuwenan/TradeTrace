@@ -79,6 +79,36 @@ describe('新增实体', () => {
     expect(buy.updatedAt).toBe(T1)
     expect(buy.deletedAt).toBeUndefined()
   })
+
+  it('股票没有代码时，单笔新增的幂等键用归一名称兜底', () => {
+    const base = addAccount(createEmptyState('device-1', T0), '华泰', T0)
+    const withStock = addStock(base, { accountId: base.accounts[0].id, name: 'XD工商银行', code: '' }, T0)
+    const next = addTransaction(
+      withStock,
+      {
+        stockId: withStock.stocks[0].id,
+        date: '2026-01-02',
+        price: 5,
+        shares: 100,
+        commission: 1,
+        type: '买入',
+      },
+      T1,
+    )
+    expect(next.transactions[0].dedupeKey).toBe('工商银行|2026-01-02|买入|100|5.00|1.00')
+  })
+
+  it('修改交易时按当前股票键重算幂等键，改到无代码股票上也不会留空键', () => {
+    const base = addAccount(createEmptyState('device-1', T0), '华泰', T0)
+    const withStock = addStock(base, { accountId: base.accounts[0].id, name: '工商银行', code: '' }, T0)
+    const withTrade = addTransaction(
+      withStock,
+      { stockId: withStock.stocks[0].id, date: '2026-01-02', price: 5, shares: 100, commission: 1, type: '买入' },
+      T1,
+    )
+    const next = updateTransaction(withTrade, { ...withTrade.transactions[0], price: 6 }, T2)
+    expect(next.transactions[0].dedupeKey).toBe('工商银行|2026-01-02|买入|100|6.00|1.00')
+  })
 })
 
 describe('软删除', () => {

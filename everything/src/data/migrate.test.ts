@@ -157,6 +157,14 @@ describe('migrateV1ToV2', () => {
     expect(dividend?.dedupeKey).toBe('600519|2026-01-20|股息|0|50.00')
   })
 
+  it('旧数据里代码为空的股票，迁移出的幂等键按归一名称兜底', () => {
+    const raw = v1State()
+    raw.stocks[0].code = ''
+    const migratedWithBlankCode = migrateV1ToV2(raw, DEVICE, NOW)
+    const buy = migratedWithBlankCode.transactions.find((item) => item.legacyId === 1)
+    expect(buy?.dedupeKey).toBe('贵州茅台|2026-01-01|买入|100|10.00|5.00')
+  })
+
   it('贵州茅台六项指标与迁移前口径一致', () => {
     const stock = migrated.stocks.find((item) => item.legacyId === 1)
     const trades = migrated.transactions.filter((item) => item.stockId === stock?.id)

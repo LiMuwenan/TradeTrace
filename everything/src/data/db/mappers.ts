@@ -198,6 +198,7 @@ function sourceRefFromJson(value: unknown): SourceRef | undefined {
     }
     const ref: SourceRef = { imageHash: record.imageHash, templateId: record.templateId }
     if (typeof record.lineNo === 'number') ref.lineNo = record.lineNo
+    if (typeof record.batchId === 'string') ref.batchId = record.batchId
     return ref
   } catch {
     // 溯源信息坏了不该让整条流水读不出来，降级为「无溯源信息」
