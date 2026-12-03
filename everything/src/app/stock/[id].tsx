@@ -12,7 +12,6 @@ import {
   Fab,
   IconButton,
   Loading,
-  Money,
   Pill,
   RowButton,
   Screen,
@@ -27,9 +26,9 @@ import {
   tTradeDetails,
   tTradesBySell,
 } from '@/data/stats'
+import { tradeRowLines } from '@/data/trade-amounts'
 import { useTrade } from '@/data/trade-context'
 import type { TransactionTrade } from '@/data/types'
-import { transactionCost } from '@/data/types'
 import { colors, spacing, typography } from '@/theme/tokens'
 import { formatNumber, formatPrice, shortDate } from '@/utils/format'
 import { goBack } from '@/utils/navigation'
@@ -166,7 +165,8 @@ export default function StockDetailScreen() {
         <View style={styles.list}>
           {transactions.map((trade) => {
             const tLabel = tLabelFor(trade.id)
-            const cost = transactionCost(trade)
+            const amountLines = tradeRowLines(trade)
+            const hasMeta = trade.source === 'ocr' || Boolean(trade.time) || Boolean(trade.note)
             return (
               <RowButton key={trade.id} onPress={() => openEdit(trade)}>
                 <Card style={styles.tradeCard}>
@@ -184,21 +184,27 @@ export default function StockDetailScreen() {
                         </Text>
                       )}
                     </View>
-                    <View style={styles.tradeMetaRow}>
-                      {trade.commission > 0 ? (
-                        <Text style={styles.tradeMeta}>
-                          手续费 {formatNumber(trade.commission, 2)}
-                        </Text>
-                      ) : null}
-                      {trade.source === 'ocr' ? (
-                        <Text style={styles.tradeMeta}>OCR 识别</Text>
-                      ) : null}
-                      {trade.time ? <Text style={styles.tradeMeta}>{trade.time}</Text> : null}
-                      {trade.note ? <Text style={styles.tradeMeta}>{trade.note}</Text> : null}
-                    </View>
+                    {amountLines.length > 0 ? (
+                      <View style={styles.amountBlock}>
+                        {amountLines.map((line) => (
+                          <View key={line.label} style={styles.amountRow}>
+                            <Text style={styles.amountLabel}>{line.label}</Text>
+                            <Text style={styles.amountValue}>{formatNumber(line.value, 2)}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+                    {hasMeta ? (
+                      <View style={styles.tradeMetaRow}>
+                        {trade.source === 'ocr' ? (
+                          <Text style={styles.tradeMeta}>OCR 识别</Text>
+                        ) : null}
+                        {trade.time ? <Text style={styles.tradeMeta}>{trade.time}</Text> : null}
+                        {trade.note ? <Text style={styles.tradeMeta}>{trade.note}</Text> : null}
+                      </View>
+                    ) : null}
                     {tLabel ? <Text style={styles.tLink}>↓ 做T: {tLabel}</Text> : null}
                   </View>
-                  <Money value={cost} />
                   <IconButton
                     glyph="···"
                     label="交易操作"
@@ -342,6 +348,15 @@ const styles = StyleSheet.create({
   },
   tradeDate: { ...typography.caption, color: colors.inkTertiary, ...typography.number },
   tradeMain: { ...typography.body, color: colors.ink, ...typography.number },
+  amountBlock: { marginTop: spacing.xs },
+  amountRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  amountLabel: { ...typography.caption, color: colors.inkTertiary },
+  amountValue: { ...typography.body, color: colors.ink, ...typography.number },
   tradeMetaRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
