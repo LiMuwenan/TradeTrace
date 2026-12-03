@@ -112,6 +112,24 @@ export function addTransfer(state: TradeState, input: TransferInput, now: string
   return touch(state, now, { transfers: [...(state.transfers ?? []), transfer] })
 }
 
+/**
+ * 编辑转账：按 id 原地替换那一行，只刷新 `updatedAt`。
+ * 转账可以改账户、方向、金额、日期与备注——它不参与任何收益计算，改哪一项都不牵连别的表。
+ */
+export function updateTransfer(state: TradeState, transfer: Transfer, now: string): TradeState {
+  const updated: Transfer = { ...transfer, updatedAt: now }
+  return touch(state, now, {
+    transfers: (state.transfers ?? []).map((item) => (item.id === updated.id ? updated : item)),
+  })
+}
+
+/** 删除转账：只写墓碑，不物理移除，另一台设备上的旧副本不会把这一笔复活 */
+export function deleteTransfer(state: TradeState, transferId: string, now: string): TradeState {
+  return touch(state, now, {
+    transfers: tombstone(state.transfers ?? [], (item) => item.id === transferId, now),
+  })
+}
+
 export function addStock(state: TradeState, input: StockInput, now: string): TradeState {
   const stock: Stock = {
     ...input,

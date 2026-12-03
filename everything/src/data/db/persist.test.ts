@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Db } from './types'
 import type { TradeState } from '../types'
 import { sampleState } from './fixtures'
-import { addTransaction, addTransfer, saveFeeConfig } from '../state'
+import { addTransaction, addTransfer, deleteTransfer, saveFeeConfig, updateTransfer } from '../state'
 import { diffState, isNoopChange } from './diff'
 import { readStoredMeta, readTradeState } from './load'
 import { applyChangeSet, countOrphans, importFullState, importIfEmpty, writeTradeState } from './persist'
@@ -240,6 +240,58 @@ describe('writeTradeState', () => {
       [next.transfers?.[2]?.id ?? ''],
     )
     expect(added[0]).toEqual({ amount: 8888, direction: 'in' })
+    db.close()
+  })
+
+  it('编辑转账后增量写入新的金额与备注，不新增行', async () => {
+    const state = sampleState()
+    const db = await imported()
+    const target = state.transfers?.[0]
+    if (!target) throw new Error('用例准备失败：样例数据里没有转账')
+
+    const next = updateTransfer(
+      state,
+      { ...target, direction: 'out', amount: 3000.5, note: '改过的一笔' },
+      '2026-11-07T00:00:00.000Z',
+    )
+    await applyChangeSet(db, diffState(state, next))
+
+    expect(await countRows(db, 'transfers')).toBe(state.transfers?.length ?? 0)
+    const rows = await db.getAllAsync<{
+      amount: number
+      direction: string
+      note: string | null
+      updated_at: string
+      deleted_at: string | null
+    }>('SELECT amount, direction, note, updated_at, deleted_at FROM transfers WHERE id = ?', [
+      target.id,
+    ])
+    expect(rows[0]).toEqual({
+      amount: 3000.5,
+      direction: 'out',
+      note: '改过的一笔',
+      updated_at: '2026-11-07T00:00:00.000Z',
+      deleted_at: null,
+    })
+    db.close()
+  })
+
+  it('删除转账只落墓碑，行还在库里', async () => {
+    const state = sampleState()
+    const db = await imported()
+    const target = state.transfers?.[0]
+    if (!target) throw new Error('用例准备失败：样例数据里没有转账')
+
+    const next = deleteTransfer(state, target.id, '2026-11-08T00:00:00.000Z')
+    await applyChangeSet(db, diffState(state, next))
+
+    expect(await countRows(db, 'transfers')).toBe(state.transfers?.length ?? 0)
+    const rows = await db.getAllAsync<{ amount: number; deleted_at: string | null }>(
+      'SELECT amount, deleted_at FROM transfers WHERE id = ?',
+      [target.id],
+    )
+    expect(rows[0]?.amount).toBe(target.amount)
+    expect(rows[0]?.deleted_at).toBe('2026-11-08T00:00:00.000Z')
     db.close()
   })
 

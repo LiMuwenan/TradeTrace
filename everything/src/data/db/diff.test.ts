@@ -8,8 +8,10 @@ import {
   deleteAccount,
   deleteStock,
   deleteTransaction,
+  deleteTransfer,
   saveFeeConfig,
   updateStock,
+  updateTransfer,
 } from '../state'
 import type { TradeState } from '../types'
 import { diffState, isNoopChange } from './diff'
@@ -209,6 +211,34 @@ describe('diffState：改动落在哪张表', () => {
     const next = deleteAccount(state, 'acc-1', NOW)
 
     const change = diffState(state, next)
+
+    expect(change.transfers.updates.map((item) => item.id)).toEqual(['tr-1'])
+    expect(change.transfers.updates[0]?.deletedAt).toBe(NOW)
+    expect(change.transfers.deletes).toEqual([])
+  })
+
+  it('改一笔转账的金额只产生 1 条 update，其它转账不动', () => {
+    const state = sampleState()
+    const target = state.transfers?.[0]
+    if (!target) throw new Error('用例准备失败：样例数据里没有转账')
+
+    const next = updateTransfer(state, { ...target, amount: 66666.66 }, NOW)
+
+    const change = diffState(state, next)
+
+    expect(change.transfers.updates).toHaveLength(1)
+    expect(change.transfers.updates[0]?.amount).toBe(66666.66)
+    expect(change.transfers.updates[0]?.updatedAt).toBe(NOW)
+    expect(change.transfers.inserts).toHaveLength(0)
+    expect(change.transfers.deletes).toEqual([])
+  })
+
+  it('删除单笔转账走 update（墓碑），不是 delete', () => {
+    const state = sampleState()
+    const target = state.transfers?.[0]
+    if (!target) throw new Error('用例准备失败：样例数据里没有转账')
+
+    const change = diffState(state, deleteTransfer(state, target.id, NOW))
 
     expect(change.transfers.updates.map((item) => item.id)).toEqual(['tr-1'])
     expect(change.transfers.updates[0]?.deletedAt).toBe(NOW)
