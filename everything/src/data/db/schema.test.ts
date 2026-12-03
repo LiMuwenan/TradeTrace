@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import type { TransactionTrade } from '../types'
 import { sampleState } from './fixtures'
 import { readTradeState } from './load'
-import { transactionParams } from './mappers'
+import { accountFeeParams, transactionParams } from './mappers'
 import { openNodeDatabase } from './node-adapter'
-import { UPSERT_TRANSACTION, importFullState } from './persist'
+import { UPSERT_ACCOUNT_FEE, UPSERT_TRANSACTION, importFullState } from './persist'
 import { SCHEMA_VERSION, ensureSchema } from './schema'
 import { countRows, readUserVersion } from './test-helpers'
 
@@ -96,6 +96,18 @@ describe('ensureSchema', () => {
     await expect(
       db.runAsync(UPSERT_TRANSACTION, transactionParams(trade as unknown as TransactionTrade)),
     ).rejects.toThrow(/CHECK/i)
+    db.close()
+  })
+
+  it('同一账户只允许一份费率配置（唯一索引兜底）', async () => {
+    const db = openNodeDatabase()
+    await ensureSchema(db)
+    await importFullState(db, sampleState())
+
+    const duplicate = { ...sampleState().feeConfigs[0], id: 'fee-dup' }
+    await expect(db.runAsync(UPSERT_ACCOUNT_FEE, accountFeeParams(duplicate))).rejects.toThrow(
+      /UNIQUE/i,
+    )
     db.close()
   })
 

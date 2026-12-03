@@ -60,12 +60,12 @@ export interface TransactionTrade extends EntityMeta {
 }
 
 /**
- * 一侧（买入或卖出）的费率。
+ * 买入侧的费率。
  *
  * 佣金率单位是**万分之**（万 2.5 记作 2.5）：与用户口中的说法一致，
  * 界面、落库、后续计算全程同一单位，中间不做百分比换算，避免「万 2.5 写成 2.5%」这类错位。
  */
-export interface AccountFeeSide {
+export interface AccountBuyFee {
   /** 佣金率，单位「万分之」；万 2.5 = 2.5，上限 30（即 0.3%） */
   commissionRateBp: number
   /** 最低佣金，元/笔；0 表示不设最低 */
@@ -75,7 +75,7 @@ export interface AccountFeeSide {
 }
 
 /** 卖出组比买入组多一个印花税开关：印花税只在卖出单边征收 */
-export interface AccountSellFee extends AccountFeeSide {
+export interface AccountSellFee extends AccountBuyFee {
   stampDuty: boolean
 }
 
@@ -84,7 +84,7 @@ export interface AccountFeeConfig extends EntityMeta {
   accountId: string
   /** 佣金是否已含规费（经手费 + 证管费）；关闭即「净佣」，计算时要另补规费 */
   commissionIncludesRegFee: boolean
-  buy: AccountFeeSide
+  buy: AccountBuyFee
   sell: AccountSellFee
 }
 

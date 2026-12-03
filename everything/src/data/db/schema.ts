@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS account_fees (
   deleted_at                  TEXT,
   legacy_id                   INTEGER
 );
-CREATE INDEX IF NOT EXISTS idx_account_fees_account ON account_fees(account_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_account_fees_account ON account_fees(account_id);
 `
 
 async function readSchemaVersion(db: Db): Promise<number> {

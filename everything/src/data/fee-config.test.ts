@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import {
   COMMISSION_RATE_MAX_BP,
+  REG_FEE_RATE_PERCENT,
+  STAMP_DUTY_RATE_PERCENT,
+  TRANSFER_FEE_RATE_PERCENT,
   REFERENCE_COMMISSION_BP,
   REFERENCE_MIN_COMMISSION,
   activeFeeConfig,
@@ -57,6 +60,12 @@ describe('佣金率的单位与解析', () => {
     expect(formatCommissionRateBp(2.5)).toBe('2.5')
     expect(formatCommissionRateBp(3)).toBe('3')
     expect(formatCommissionRateBp(0.85)).toBe('0.85')
+  })
+
+  it('固定费率与调研结论一致，界面文案与 06 的计算共用这一份', () => {
+    expect(TRANSFER_FEE_RATE_PERCENT).toBe(0.001)
+    expect(STAMP_DUTY_RATE_PERCENT).toBe(0.05)
+    expect(REG_FEE_RATE_PERCENT).toBe(0.00541)
   })
 
   it('参考默认值只用于界面提示，是万 2.5 与最低 5 元', () => {

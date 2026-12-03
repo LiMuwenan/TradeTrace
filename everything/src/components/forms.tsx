@@ -1,10 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Text, View } from 'react-native'
 
-import { Button, Field, Pill, RowButton, Segmented, Sheet, SwitchRow } from '@/components/ui'
+import { Button, Divider, Field, Pill, RowButton, Segmented, Sheet, SwitchRow } from '@/components/ui'
+import {
+  DEFAULT_FEE_FLAGS,
+  REFERENCE_COMMISSION_BP,
+  REFERENCE_MIN_COMMISSION,
+  REG_FEE_RATE_PERCENT,
+  STAMP_DUTY_RATE_PERCENT,
+  TRANSFER_FEE_RATE_PERCENT,
+  activeFeeConfig,
+  formatCommissionRateBp,
+  formatMoneyInput,
+  parseCommissionRateBp,
+  parseMoneyInput,
+} from '@/data/fee-config'
 import { useTrade } from '@/data/trade-context'
 import { availableBuys, tTradesBySell } from '@/data/stats'
-import type { TransactionKind, TransactionTrade } from '@/data/types'
+import type { AccountFeeConfig, TransactionKind, TransactionTrade } from '@/data/types'
 import { colors, radius, spacing, typography } from '@/theme/tokens'
 import { formatNumber, formatPrice, isValidDateString, shortDate, todayString } from '@/utils/format'
 
@@ -21,6 +34,192 @@ function parseNumber(value: string): number | undefined {
 
 function fixed(value: number): string {
   return value.toFixed(3)
+}
+
+interface FeeSideFields {
+  rate: string
+  min: string
+  transfer: boolean
+}
+
+interface FeeFormState {
+  buy: FeeSideFields
+  sell: FeeSideFields & { stamp: boolean }
+  includesRegFee: boolean
+}
+
+/** 未配置时不预填任何默认值：佣金率与最低佣金留空，只有开关给初值 */
+function feeFormOf(config: AccountFeeConfig | undefined): FeeFormState {
+  if (!config) {
+    return {
+      buy: { rate: '', min: '', transfer: DEFAULT_FEE_FLAGS.transferFee },
+      sell: {
+        rate: '',
+        min: '',
+        transfer: DEFAULT_FEE_FLAGS.transferFee,
+        stamp: DEFAULT_FEE_FLAGS.stampDuty,
+      },
+      includesRegFee: DEFAULT_FEE_FLAGS.commissionIncludesRegFee,
+    }
+  }
+  return {
+    buy: {
+      rate: formatCommissionRateBp(config.buy.commissionRateBp),
+      min: formatMoneyInput(config.buy.minCommission),
+      transfer: config.buy.transferFee,
+    },
+    sell: {
+      rate: formatCommissionRateBp(config.sell.commissionRateBp),
+      min: formatMoneyInput(config.sell.minCommission),
+      transfer: config.sell.transferFee,
+      stamp: config.sell.stampDuty,
+    },
+    includesRegFee: config.commissionIncludesRegFee,
+  }
+}
+
+/** 账户费率表单：买入组没有印花税，卖出组才有 */
+export function AccountFeeSheet({
+  visible,
+  accountId,
+  onClose,
+}: {
+  visible: boolean
+  accountId: string
+  onClose: () => void
+}) {
+  const { state, actions } = useTrade()
+  const config = useMemo(() => activeFeeConfig(state, accountId), [state, accountId])
+  const [form, setForm] = useState<FeeFormState>(() => feeFormOf(undefined))
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!visible) return
+    setForm(feeFormOf(config))
+    setError('')
+  }, [visible, config])
+
+  function patchBuy(patch: Partial<FeeSideFields>) {
+    setForm((current) => ({ ...current, buy: { ...current.buy, ...patch } }))
+    setError('')
+  }
+
+  function patchSell(patch: Partial<FeeSideFields & { stamp: boolean }>) {
+    setForm((current) => ({ ...current, sell: { ...current.sell, ...patch } }))
+    setError('')
+  }
+
+  function submit() {
+    const buyRate = parseCommissionRateBp(form.buy.rate)
+    if (buyRate === null) {
+      setError('买入佣金率请填 0～30 的数字，单位是万分之（万 2.5 填 2.5）')
+      return
+    }
+    const sellRate = parseCommissionRateBp(form.sell.rate)
+    if (sellRate === null) {
+      setError('卖出佣金率请填 0～30 的数字，单位是万分之（万 2.5 填 2.5）')
+      return
+    }
+    // 最低佣金留空按 0 处理（不设最低）；整份配置不存在才是「未配置」
+    const buyMin = form.buy.min.trim() ? parseMoneyInput(form.buy.min) : 0
+    if (buyMin === null) {
+      setError('买入最低佣金请填不小于 0 的金额，最多两位小数')
+      return
+    }
+    const sellMin = form.sell.min.trim() ? parseMoneyInput(form.sell.min) : 0
+    if (sellMin === null) {
+      setError('卖出最低佣金请填不小于 0 的金额，最多两位小数')
+      return
+    }
+    actions.saveFeeConfig({
+      accountId,
+      commissionIncludesRegFee: form.includesRegFee,
+      buy: { commissionRateBp: buyRate, minCommission: buyMin, transferFee: form.buy.transfer },
+      sell: {
+        commissionRateBp: sellRate,
+        minCommission: sellMin,
+        transferFee: form.sell.transfer,
+        stampDuty: form.sell.stamp,
+      },
+    })
+    onClose()
+  }
+
+  return (
+    <Sheet
+      visible={visible}
+      title="交易费率"
+      onClose={onClose}
+      footer={
+        <>
+          <Button label="取消" variant="secondary" onPress={onClose} />
+          <Button label="保存" onPress={submit} />
+        </>
+      }
+    >
+      <Text style={styles.groupLabel}>买入</Text>
+      <Field
+        label="佣金率（万分之）"
+        value={form.buy.rate}
+        onChangeText={(text) => patchBuy({ rate: text })}
+        keyboardType="decimal-pad"
+        placeholder={`例如 ${REFERENCE_COMMISSION_BP}，即万 ${REFERENCE_COMMISSION_BP}`}
+      />
+      <Field
+        label="最低佣金（元）"
+        value={form.buy.min}
+        onChangeText={(text) => patchBuy({ min: text })}
+        keyboardType="decimal-pad"
+        placeholder={`例如 ${REFERENCE_MIN_COMMISSION}；留空表示不设最低`}
+      />
+      <SwitchRow
+        label="收过户费"
+        description={`费率固定 ${TRANSFER_FEE_RATE_PERCENT}%，沪深 A 股双边收取`}
+        value={form.buy.transfer}
+        onToggle={(value) => patchBuy({ transfer: value })}
+      />
+
+      <Text style={styles.groupLabel}>卖出</Text>
+      <Field
+        label="佣金率（万分之）"
+        value={form.sell.rate}
+        onChangeText={(text) => patchSell({ rate: text })}
+        keyboardType="decimal-pad"
+        placeholder={`例如 ${REFERENCE_COMMISSION_BP}，即万 ${REFERENCE_COMMISSION_BP}`}
+      />
+      <Field
+        label="最低佣金（元）"
+        value={form.sell.min}
+        onChangeText={(text) => patchSell({ min: text })}
+        keyboardType="decimal-pad"
+        placeholder={`例如 ${REFERENCE_MIN_COMMISSION}；留空表示不设最低`}
+      />
+      <SwitchRow
+        label="收过户费"
+        description={`费率固定 ${TRANSFER_FEE_RATE_PERCENT}%，沪深 A 股双边收取`}
+        value={form.sell.transfer}
+        onToggle={(value) => patchSell({ transfer: value })}
+      />
+      <SwitchRow
+        label="收印花税"
+        description={`费率固定 ${STAMP_DUTY_RATE_PERCENT}%，只在卖出单边征收`}
+        value={form.sell.stamp}
+        onToggle={(value) => patchSell({ stamp: value })}
+      />
+
+      <Divider />
+      <SwitchRow
+        label="佣金已含规费"
+        description={`全佣账户保持开启；净佣账户关闭，计算时另加规费 ${REG_FEE_RATE_PERCENT}%`}
+        value={form.includesRegFee}
+        onToggle={(value) => {
+          setForm((current) => ({ ...current, includesRegFee: value }))
+          setError('')
+        }}
+      />
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+    </Sheet>
+  )
 }
 
 export function TransactionForm({
@@ -496,6 +695,13 @@ const styles = {
   },
   sellText: { ...typography.body, color: colors.ink } as const,
   hint: { ...typography.caption, color: colors.inkTertiary } as const,
+  groupLabel: {
+    ...typography.label,
+    color: colors.inkSecondary,
+    marginTop: spacing.lg,
+    marginBottom: spacing.sm,
+  } as const,
+  errorText: { ...typography.caption, color: colors.profit, marginTop: spacing.sm } as const,
   buyRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
   buyTitle: { ...typography.body, color: colors.ink } as const,
   buySub: { ...typography.caption, color: colors.inkTertiary, marginTop: 2 } as const,

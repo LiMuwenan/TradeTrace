@@ -1,4 +1,4 @@
-import type { AccountFeeConfig, AccountSellFee, AccountFeeSide, TradeState } from './types'
+import type { AccountBuyFee, AccountFeeConfig, AccountSellFee, TradeState } from './types'
 
 /**
  * 账户费率的纯逻辑：单位换算、输入解析、摘要文案。
@@ -9,6 +9,14 @@ import type { AccountFeeConfig, AccountSellFee, AccountFeeSide, TradeState } fro
 
 /** 监管上限：佣金不超过成交额的 0.3%，即万 30 */
 export const COMMISSION_RATE_MAX_BP = 30
+
+/**
+ * 固定费率（百分比），用户不可配置，只决定「收不收」。
+ * 集中在这里，界面文案与 06 的计算共用同一份，避免两处各写一个 0.001%。
+ */
+export const TRANSFER_FEE_RATE_PERCENT = 0.001
+export const STAMP_DUTY_RATE_PERCENT = 0.05
+export const REG_FEE_RATE_PERCENT = 0.00541
 
 /** 参考默认值：只用于界面提示与占位符，**不预填**进表单 */
 export const REFERENCE_COMMISSION_BP = 2.5
@@ -65,13 +73,13 @@ export function activeFeeConfig(
   return state.feeConfigs.find((item) => item.accountId === accountId && !item.deletedAt)
 }
 
-function describeRate(buy: AccountFeeSide, sell: AccountSellFee): string {
+function describeRate(buy: AccountBuyFee, sell: AccountSellFee): string {
   const buyText = `万 ${formatCommissionRateBp(buy.commissionRateBp)}`
   if (buy.commissionRateBp === sell.commissionRateBp) return buyText
   return `买 ${buyText} / 卖 万 ${formatCommissionRateBp(sell.commissionRateBp)}`
 }
 
-function describeMin(buy: AccountFeeSide, sell: AccountSellFee): string {
+function describeMin(buy: AccountBuyFee, sell: AccountSellFee): string {
   if (buy.minCommission === sell.minCommission) {
     return buy.minCommission === 0 ? '无最低' : `最低 ${formatMoneyInput(buy.minCommission)} 元`
   }

@@ -7,7 +7,6 @@ import {
   Button,
   Card,
   ConfirmDialog,
-  Divider,
   EmptyState,
   Fab,
   Field,
@@ -17,64 +16,17 @@ import {
   RowButton,
   Screen,
   Sheet,
-  SwitchRow,
   TopBar,
 } from '@/components/ui'
 import type { ActionItem } from '@/components/ui'
-import {
-  DEFAULT_FEE_FLAGS,
-  REFERENCE_COMMISSION_BP,
-  REFERENCE_MIN_COMMISSION,
-  activeFeeConfig,
-  describeFeeConfig,
-  formatCommissionRateBp,
-  formatMoneyInput,
-  parseCommissionRateBp,
-  parseMoneyInput,
-} from '@/data/fee-config'
+import { AccountFeeSheet } from '@/components/forms'
+import { activeFeeConfig, describeFeeConfig } from '@/data/fee-config'
 import { accountProfit, stockCycleSummary, stockProfit, stockTransactions } from '@/data/stats'
 import { useTrade } from '@/data/trade-context'
-import type { AccountFeeConfig, Stock } from '@/data/types'
+import type { Stock } from '@/data/types'
 import { colors, spacing, typography } from '@/theme/tokens'
 import { formatNumber, formatPrice } from '@/utils/format'
 import { goBack } from '@/utils/navigation'
-
-interface FeeForm {
-  buyRate: string
-  buyMin: string
-  buyTransfer: boolean
-  sellRate: string
-  sellMin: string
-  sellTransfer: boolean
-  sellStamp: boolean
-  includesRegFee: boolean
-}
-
-/** 未配置时不预填任何默认值：佣金率留空、最低佣金留空，只有开关给初值 */
-function feeFormOf(config: AccountFeeConfig | undefined): FeeForm {
-  if (!config) {
-    return {
-      buyRate: '',
-      buyMin: '',
-      buyTransfer: DEFAULT_FEE_FLAGS.transferFee,
-      sellRate: '',
-      sellMin: '',
-      sellTransfer: DEFAULT_FEE_FLAGS.transferFee,
-      sellStamp: DEFAULT_FEE_FLAGS.stampDuty,
-      includesRegFee: DEFAULT_FEE_FLAGS.commissionIncludesRegFee,
-    }
-  }
-  return {
-    buyRate: formatCommissionRateBp(config.buy.commissionRateBp),
-    buyMin: formatMoneyInput(config.buy.minCommission),
-    buyTransfer: config.buy.transferFee,
-    sellRate: formatCommissionRateBp(config.sell.commissionRateBp),
-    sellMin: formatMoneyInput(config.sell.minCommission),
-    sellTransfer: config.sell.transferFee,
-    sellStamp: config.sell.stampDuty,
-    includesRegFee: config.commissionIncludesRegFee,
-  }
-}
 
 export default function AccountDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
@@ -89,8 +41,6 @@ export default function AccountDetailScreen() {
   const [menuStock, setMenuStock] = useState<Stock | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Stock | null>(null)
   const [feeVisible, setFeeVisible] = useState(false)
-  const [feeForm, setFeeForm] = useState<FeeForm>(() => feeFormOf(undefined))
-  const [feeError, setFeeError] = useState('')
 
   const account = state.accounts.find((item) => item.id === accountId && !item.deletedAt)
 
@@ -134,45 +84,7 @@ export default function AccountDetailScreen() {
   }
 
   function openFee() {
-    setFeeForm(feeFormOf(feeConfig))
-    setFeeError('')
     setFeeVisible(true)
-  }
-
-  function submitFee() {
-    const buyRate = parseCommissionRateBp(feeForm.buyRate)
-    if (buyRate === null) {
-      setFeeError('买入佣金率请填 0～30 的数字，单位是万分之（万 2.5 填 2.5）')
-      return
-    }
-    const sellRate = parseCommissionRateBp(feeForm.sellRate)
-    if (sellRate === null) {
-      setFeeError('卖出佣金率请填 0～30 的数字，单位是万分之（万 2.5 填 2.5）')
-      return
-    }
-    // 留空表示不设最低佣金，不是「还没填」——真正没配过费率是整份配置都不存在
-    const buyMin = feeForm.buyMin.trim() ? parseMoneyInput(feeForm.buyMin) : 0
-    if (buyMin === null) {
-      setFeeError('买入最低佣金请填不小于 0 的金额，最多两位小数')
-      return
-    }
-    const sellMin = feeForm.sellMin.trim() ? parseMoneyInput(feeForm.sellMin) : 0
-    if (sellMin === null) {
-      setFeeError('卖出最低佣金请填不小于 0 的金额，最多两位小数')
-      return
-    }
-    actions.saveFeeConfig({
-      accountId,
-      commissionIncludesRegFee: feeForm.includesRegFee,
-      buy: { commissionRateBp: buyRate, minCommission: buyMin, transferFee: feeForm.buyTransfer },
-      sell: {
-        commissionRateBp: sellRate,
-        minCommission: sellMin,
-        transferFee: feeForm.sellTransfer,
-        stampDuty: feeForm.sellStamp,
-      },
-    })
-    setFeeVisible(false)
   }
 
   function submitStock() {
@@ -323,88 +235,11 @@ export default function AccountDetailScreen() {
         <Field label="股票代码" value={stockCode} onChangeText={setStockCode} placeholder="例如：600519" />
       </Sheet>
 
-      <Sheet
+      <AccountFeeSheet
         visible={feeVisible}
-        title="交易费率"
+        accountId={accountId}
         onClose={() => setFeeVisible(false)}
-        footer={
-          <>
-            <Button label="取消" variant="secondary" onPress={() => setFeeVisible(false)} />
-            <Button label="保存" onPress={submitFee} />
-          </>
-        }
-      >
-        <Text style={styles.feeGroup}>买入</Text>
-        <Field
-          label="佣金率（万分之）"
-          value={feeForm.buyRate}
-          onChangeText={(text) => {
-            setFeeForm((form) => ({ ...form, buyRate: text }))
-            setFeeError('')
-          }}
-          keyboardType="decimal-pad"
-          placeholder={`例如 ${REFERENCE_COMMISSION_BP}，即万 ${REFERENCE_COMMISSION_BP}`}
-        />
-        <Field
-          label="最低佣金（元）"
-          value={feeForm.buyMin}
-          onChangeText={(text) => {
-            setFeeForm((form) => ({ ...form, buyMin: text }))
-            setFeeError('')
-          }}
-          keyboardType="decimal-pad"
-          placeholder={`例如 ${REFERENCE_MIN_COMMISSION}；留空表示不设最低`}
-        />
-        <SwitchRow
-          label="收过户费"
-          description="费率固定 0.001%，沪深 A 股双边收取"
-          value={feeForm.buyTransfer}
-          onToggle={(value) => setFeeForm((form) => ({ ...form, buyTransfer: value }))}
-        />
-
-        <Text style={styles.feeGroup}>卖出</Text>
-        <Field
-          label="佣金率（万分之）"
-          value={feeForm.sellRate}
-          onChangeText={(text) => {
-            setFeeForm((form) => ({ ...form, sellRate: text }))
-            setFeeError('')
-          }}
-          keyboardType="decimal-pad"
-          placeholder={`例如 ${REFERENCE_COMMISSION_BP}，即万 ${REFERENCE_COMMISSION_BP}`}
-        />
-        <Field
-          label="最低佣金（元）"
-          value={feeForm.sellMin}
-          onChangeText={(text) => {
-            setFeeForm((form) => ({ ...form, sellMin: text }))
-            setFeeError('')
-          }}
-          keyboardType="decimal-pad"
-          placeholder={`例如 ${REFERENCE_MIN_COMMISSION}；留空表示不设最低`}
-        />
-        <SwitchRow
-          label="收过户费"
-          description="费率固定 0.001%，沪深 A 股双边收取"
-          value={feeForm.sellTransfer}
-          onToggle={(value) => setFeeForm((form) => ({ ...form, sellTransfer: value }))}
-        />
-        <SwitchRow
-          label="收印花税"
-          description="费率固定 0.05%，只在卖出单边征收"
-          value={feeForm.sellStamp}
-          onToggle={(value) => setFeeForm((form) => ({ ...form, sellStamp: value }))}
-        />
-
-        <Divider />
-        <SwitchRow
-          label="佣金已含规费"
-          description="全佣账户保持开启；净佣账户关闭，计算时另加规费 0.00541%"
-          value={feeForm.includesRegFee}
-          onToggle={(value) => setFeeForm((form) => ({ ...form, includesRegFee: value }))}
-        />
-        {feeError ? <Text style={styles.feeError}>{feeError}</Text> : null}
-      </Sheet>
+      />
 
       <ActionSheet
         visible={menuStock !== null}
@@ -447,15 +282,8 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
   },
   feeLabel: { ...typography.body, fontWeight: '600', color: colors.ink },
-  feeValue: { ...typography.caption, color: colors.inkSecondary, marginTop: 4 },
-  feeChevron: { fontSize: 22, color: colors.inkTertiary },
-  feeGroup: {
-    ...typography.label,
-    color: colors.inkSecondary,
-    marginTop: spacing.lg,
-    marginBottom: spacing.sm,
-  },
-  feeError: { ...typography.caption, color: colors.profit, marginTop: spacing.sm },
+  feeValue: { ...typography.caption, color: colors.inkSecondary, marginTop: spacing.xs },
+  feeChevron: { ...typography.title, color: colors.inkTertiary },
   list: { gap: spacing.sm },
   stockCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   stockTitleRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
