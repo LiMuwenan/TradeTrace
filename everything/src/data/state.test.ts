@@ -6,6 +6,7 @@ import {
   addTransaction,
   addTransfer,
   addTTrade,
+  accountDeleteImpact,
   deleteAccount,
   deleteStock,
   deleteTransfer,
@@ -134,6 +135,70 @@ describe('软删除', () => {
 
     const byId = deleteTTrade(state, state.tTrades[0].id, T4)
     expect(byId.tTrades[0].deletedAt).toBe(T4)
+  })
+})
+
+describe('删除影响计数', () => {
+  it('空账户：0 只股票、0 笔流水', () => {
+    const state = addAccount(createEmptyState('device-1', T0), '空账户', T0)
+    const impact = accountDeleteImpact(state, state.accounts[0].id)
+    expect(impact).toEqual({ stockCount: 0, transactionCount: 0 })
+  })
+
+  it('只有墓碑时不计数（已删股票与已删流水都排除）', () => {
+    const state = buildState()
+    const accountId = state.accounts[0].id
+    const stockId = state.stocks[0].id
+    // 先单独删一笔流水（写墓碑），再删股票（级联把剩余流水写墓碑）
+    const afterTx = deleteTransaction(state, state.transactions[0].id, T4)
+    const allTombstoned = deleteStock(afterTx, stockId, T4)
+    expect(allTombstoned.stocks.every((item) => item.deletedAt === T4)).toBe(true)
+    expect(accountDeleteImpact(allTombstoned, accountId)).toEqual({
+      stockCount: 0,
+      transactionCount: 0,
+    })
+  })
+
+  it('多股票合计流水，且排除已删流水与其它账户', () => {
+    let state = addAccount(createEmptyState('device-1', T0), '华泰', T0)
+    const accountId = state.accounts[0].id
+    state = addStock(state, { accountId, name: 'A', code: '000001' }, T0)
+    state = addStock(state, { accountId, name: 'B', code: '000002' }, T0)
+    const [stockA, stockB] = state.stocks
+    state = addTransaction(
+      state,
+      { stockId: stockA.id, date: '2026-01-02', price: 10, shares: 100, commission: 5, type: '买入' },
+      T1,
+    )
+    state = addTransaction(
+      state,
+      { stockId: stockA.id, date: '2026-01-03', price: 11, shares: -100, commission: 5, type: '卖出' },
+      T2,
+    )
+    state = addTransaction(
+      state,
+      { stockId: stockB.id, date: '2026-01-04', price: 20, shares: 200, commission: 5, type: '买入' },
+      T3,
+    )
+    // 另起一个账户，带上自己的股票与流水，验证不串味
+    state = addAccount(state, '别的账户', T3)
+    const otherAccountId = state.accounts[1].id
+    state = addStock(state, { accountId: otherAccountId, name: 'C', code: '000003' }, T3)
+    const otherStock = state.stocks[2]
+    state = addTransaction(
+      state,
+      { stockId: otherStock.id, date: '2026-01-05', price: 5, shares: 100, commission: 5, type: '买入' },
+      T4,
+    )
+    // 目标账户一只活股票下删掉一笔流水，计数应随之减一
+    const beforeDelete = accountDeleteImpact(state, accountId)
+    expect(beforeDelete).toEqual({ stockCount: 2, transactionCount: 3 })
+
+    const withTombstone = deleteTransaction(state, state.transactions[1].id, T4)
+    expect(accountDeleteImpact(withTombstone, accountId)).toEqual({
+      stockCount: 2,
+      transactionCount: 2,
+    })
   })
 })
 

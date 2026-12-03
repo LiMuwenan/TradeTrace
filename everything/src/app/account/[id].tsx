@@ -22,6 +22,7 @@ import type { ActionItem } from '@/components/ui'
 import { AccountFeeSheet } from '@/components/forms'
 import { activeFeeConfig, describeFeeConfig } from '@/data/fee-config'
 import { accountProfit, stockCycleSummary, stockProfit, stockTransactions } from '@/data/stats'
+import { accountDeleteImpact } from '@/data/state'
 import { useTrade } from '@/data/trade-context'
 import type { Stock } from '@/data/types'
 import { colors, spacing, typography } from '@/theme/tokens'
@@ -41,6 +42,8 @@ export default function AccountDetailScreen() {
   const [menuStock, setMenuStock] = useState<Stock | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Stock | null>(null)
   const [feeVisible, setFeeVisible] = useState(false)
+  const [accountMenuVisible, setAccountMenuVisible] = useState(false)
+  const [pendingDeleteAccount, setPendingDeleteAccount] = useState(false)
 
   const account = state.accounts.find((item) => item.id === accountId && !item.deletedAt)
 
@@ -65,6 +68,7 @@ export default function AccountDetailScreen() {
 
   const profit = useMemo(() => accountProfit(state, accountId), [state, accountId])
   const feeConfig = useMemo(() => activeFeeConfig(state, accountId), [state, accountId])
+  const deleteImpact = useMemo(() => accountDeleteImpact(state, accountId), [state, accountId])
   const holdingCount = stocks.filter((row) => row.summary.totalShares > 0).length
 
   function openCreate() {
@@ -123,9 +127,28 @@ export default function AccountDetailScreen() {
       ]
     : []
 
+  const accountMenuItems: ActionItem[] = [
+    {
+      label: '删除账户',
+      danger: true,
+      onPress: () => setPendingDeleteAccount(true),
+    },
+  ]
+
   return (
     <Screen scroll fab={<Fab label="添加股票" onPress={openCreate} />}>
-      <TopBar title={account.name} subtitle="账户详情" onBack={goBack} />
+      <TopBar
+        title={account.name}
+        subtitle="账户详情"
+        onBack={goBack}
+        right={
+          <IconButton
+            glyph="···"
+            label="账户操作"
+            onPress={() => setAccountMenuVisible(true)}
+          />
+        }
+      />
 
       <Card style={styles.summaryCard}>
         <View style={styles.summaryItem}>
@@ -256,6 +279,25 @@ export default function AccountDetailScreen() {
         onConfirm={() => {
           if (pendingDelete) actions.removeStock(pendingDelete.id)
           setPendingDelete(null)
+        }}
+      />
+
+      <ActionSheet
+        visible={accountMenuVisible}
+        title={account.name}
+        items={accountMenuItems}
+        onClose={() => setAccountMenuVisible(false)}
+      />
+
+      <ConfirmDialog
+        visible={pendingDeleteAccount}
+        title="删除账户"
+        message={`确定删除账户「${account.name}」？将连带删除 ${deleteImpact.stockCount} 只股票、${deleteImpact.transactionCount} 笔流水。`}
+        onCancel={() => setPendingDeleteAccount(false)}
+        onConfirm={() => {
+          actions.removeAccount(accountId)
+          setPendingDeleteAccount(false)
+          goBack()
         }}
       />
     </Screen>

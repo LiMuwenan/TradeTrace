@@ -73,6 +73,32 @@ export function deleteAccount(state: TradeState, accountId: string, now: string)
   })
 }
 
+/** 删除账户会连带影响的规模，供删除前确认框展示 */
+export interface AccountDeleteImpact {
+  /** 将连带删除的股票数（不含已写墓碑的） */
+  stockCount: number
+  /** 这些股票下将连带删除的流水数（不含已写墓碑的） */
+  transactionCount: number
+}
+
+/**
+ * 统计删除某账户会连带删掉多少股票与流水。
+ *
+ * 与 `deleteAccount` 的级联口径对齐：只数「未写墓碑」的股票与流水，
+ * 已删除的墓碑不进入计数，否则确认框会把历史坟头也算成人头。
+ */
+export function accountDeleteImpact(state: TradeState, accountId: string): AccountDeleteImpact {
+  const stockIds = new Set(
+    state.stocks
+      .filter((item) => item.accountId === accountId && !item.deletedAt)
+      .map((item) => item.id),
+  )
+  const transactionCount = state.transactions.filter(
+    (item) => stockIds.has(item.stockId) && !item.deletedAt,
+  ).length
+  return { stockCount: stockIds.size, transactionCount }
+}
+
 /**
  * 保存账户费率：与账户一对一，存在就改写那一行，没有才新增。
  *
