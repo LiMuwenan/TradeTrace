@@ -269,8 +269,8 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '600',
   },
-  heroMetaLabel: { ...typography.caption, color: '#8F949D', marginTop: 2 },
-  heroNote: { ...typography.caption, color: '#8F949D', marginTop: spacing.sm },
+  heroMetaLabel: { ...typography.caption, color: colors.inkOnAccentMuted, marginTop: 2 },
+  heroNote: { ...typography.caption, color: colors.inkOnAccentMuted, marginTop: spacing.sm },
   list: { gap: spacing.sm },
   sectionActions: { flexDirection: 'row', gap: spacing.xs },
   accountCard: {

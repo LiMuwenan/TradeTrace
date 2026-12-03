@@ -25,3 +25,9 @@
 - **刻意不改的地方**：删除语义一行未动（软删除 + 级联已在 state 层实现）；表结构未动，`SCHEMA_VERSION` 未变（仍为 3），本票不触发任何库迁移。
 - **验证**：`npx.cmd tsc --noEmit` 0 error；`npx.cmd vitest run` 25 个文件 238 条用例全绿（新增 3 条：空账户 0/0、只有墓碑不计数、多股票合计流水且排除已删流水与其它账户）；`npx.cmd expo export -p android` 构建成功（2.9MB hbc）。计数用例写在 `state.test.ts`，用相对路径 `./state` 引入，未用 `@/` 别名。
 - **未做的验证**：真机 / Expo Go 上的实际点击走查（右上角「···」打开、菜单项、确认框数字、确认后是否回到上一级、首页与账户管理页是否已消失），本机无可用设备，与其它号票同样挂着。
+
+## Review 修正（2026-12-03，合并入 main 后）
+
+三票并行开发、合入 main 后对整体 diff 跑了双轴审查，本票相关修正：
+
+- **删除后先回退再删**：原来先 `removeAccount` 再 `goBack`，`account` 会在一次渲染里变成 `undefined`，屏幕上可能闪一帧「账户不存在」。改成 `setPendingDeleteAccount(false)` → `goBack()` → `removeAccount`，页面直接退出，不再有中间态；删除动作仍由 Provider 的 action 完成，不依赖页面是否还挂在栈上。

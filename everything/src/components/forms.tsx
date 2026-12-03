@@ -358,10 +358,15 @@ export function TransactionForm({
   }
 
   function blurCommission() {
-    // 只有「清空后失焦」才按规则补；不参与自动计算的来源保持空白
-    if (feeMode !== 'blank' || !autoAllowed) return
-    setFeeMode('auto')
-    setCommission(feeText(autoFee))
+    if (feeMode !== 'blank') return
+    if (autoAllowed) {
+      setFeeMode('auto')
+      setCommission(feeText(autoFee))
+      return
+    }
+    // 不参与自动计算的来源：清空后失焦退回原值，避免「清空后直接保存」把已存的手续费静默写成 0
+    setFeeMode('manual')
+    setCommission(editing?.commission ? String(editing.commission) : '')
   }
 
   function recalcFee() {

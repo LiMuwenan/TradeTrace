@@ -72,7 +72,7 @@ everything/
 
 - **只有 `src/app/` 下的文件是路由**，组件、hooks、工具一律放在 `src/app/` 之外。
 - 路径别名 `@/*` 指向 `src/*`。
-- 统计逻辑只能写在 `src/data/stats.ts`，页面只负责展示，不得在页面里另行计算收益。
+- **收益口径**只能写在 `src/data/stats.ts`，页面只负责展示，不得在页面里另行计算收益；其他领域的汇总（如转账的转入 / 转出 / 净额在 `data/transfer.ts`）放在各自的领域模块，同样不由页面累加。
 - 数据读写统一走 `TradeProvider` 的 `actions`，页面不要直接调用 `legacy-storage.ts` 或 `db/`。
 
 ## AI 规划文档与执行文档

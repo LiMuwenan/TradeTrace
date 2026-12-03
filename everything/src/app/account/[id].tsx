@@ -295,9 +295,10 @@ export default function AccountDetailScreen() {
         message={`确定删除账户「${account.name}」？将连带删除 ${deleteImpact.stockCount} 只股票、${deleteImpact.transactionCount} 笔流水。`}
         onCancel={() => setPendingDeleteAccount(false)}
         onConfirm={() => {
-          actions.removeAccount(accountId)
+          // 先回退再删：删完 account 立刻为 undefined，会先闪一帧「账户不存在」空态
           setPendingDeleteAccount(false)
           goBack()
+          actions.removeAccount(accountId)
         }}
       />
     </Screen>

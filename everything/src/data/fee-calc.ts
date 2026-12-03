@@ -76,7 +76,7 @@ export function calculateFee(input: FeeInput): FeeBreakdown | null {
     commission,
     transferFee,
     stampDuty,
-    total: commission + transferFee + stampDuty,
+    total: roundToCent(commission + transferFee + stampDuty),
   }
 }
 

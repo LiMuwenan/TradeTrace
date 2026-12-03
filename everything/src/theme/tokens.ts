@@ -6,6 +6,8 @@ export const colors = {
   ink: '#16181B',
   inkSecondary: '#5B6068',
   inkTertiary: '#8E9299',
+  /** accent 深色底（收益卡）上的次要文字 */
+  inkOnAccentMuted: '#8F949D',
   line: '#E3DFD4',
   accent: '#123B66',
   accentSoft: '#E7EDF5',
