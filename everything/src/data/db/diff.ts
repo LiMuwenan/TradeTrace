@@ -4,6 +4,7 @@ import type {
   Stock,
   TradeState,
   TransactionTrade,
+  Transfer,
   TTrade,
 } from '../types'
 
@@ -31,6 +32,7 @@ export interface TradeChangeSet {
   stocks: CollectionChange<Stock>
   transactions: CollectionChange<TransactionTrade>
   tTrades: CollectionChange<TTrade>
+  transfers: CollectionChange<Transfer>
   feeConfigs: CollectionChange<AccountFeeConfig>
 }
 
@@ -102,6 +104,19 @@ const TTRADE_FIELDS: Record<keyof TTrade, true> = {
   buyTransactionId: true,
   sellTransactionId: true,
   shares: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+  legacyId: true,
+}
+
+const TRANSFER_FIELDS: Record<keyof Transfer, true> = {
+  id: true,
+  accountId: true,
+  direction: true,
+  amount: true,
+  date: true,
+  note: true,
   createdAt: true,
   updatedAt: true,
   deletedAt: true,
@@ -201,7 +216,13 @@ export function diffState(prev: TradeState, next: TradeState): TradeChangeSet {
     stocks: diffCollection(prev.stocks, next.stocks, STOCK_FIELDS),
     transactions: diffCollection(prev.transactions, next.transactions, TRANSACTION_FIELDS),
     tTrades: diffCollection(prev.tTrades, next.tTrades, TTRADE_FIELDS),
-    feeConfigs: diffCollection(prev.feeConfigs, next.feeConfigs, ACCOUNT_FEE_FIELDS),
+    // 转账与费率都是可选集合：两边都可能没有这个键，缺失视为空集合
+    transfers: diffCollection(prev.transfers ?? [], next.transfers ?? [], TRANSFER_FIELDS),
+    feeConfigs: diffCollection(
+      prev.feeConfigs ?? [],
+      next.feeConfigs ?? [],
+      ACCOUNT_FEE_FIELDS,
+    ),
   }
 }
 
@@ -211,6 +232,7 @@ export function isNoopChange(change: TradeChangeSet): boolean {
     change.stocks,
     change.transactions,
     change.tTrades,
+    change.transfers,
     change.feeConfigs,
   ]
   return (

@@ -89,7 +89,7 @@ export async function loadState(db: Db | null): Promise<LoadStateResult> {
   try {
     const orphans = await importFullState(db, state)
     // 孤儿行不影响页面（账户页从账户出发遍历股票），如实报数即可，不删除、不阻塞启动
-    if (orphans.stocks + orphans.transactions + orphans.tTrades > 0) {
+    if (orphans.stocks + orphans.transactions + orphans.tTrades + orphans.transfers > 0) {
       console.warn('[TradeTrace] 旧数据迁移完成，存在悬空外键', orphans)
     }
   } catch (error) {

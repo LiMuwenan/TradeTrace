@@ -1,5 +1,5 @@
 import { transactionCost } from './types'
-import type { TradeState, TransactionTrade, TTrade } from './types'
+import type { TradeState, TransactionTrade, Transfer, TTrade } from './types'
 
 export interface StockSummary {
   totalShares: number
@@ -49,6 +49,24 @@ export function sortTransactionsAsc(trades: TransactionTrade[]): TransactionTrad
 /** 个股流水倒序展示：最新交易在最上面 */
 export function sortTransactionsDesc(trades: TransactionTrade[]): TransactionTrade[] {
   return sortTransactionsAsc(trades).reverse()
+}
+
+/**
+ * 转账倒序：日期新的在上，同日按创建时间、id 兜底，保证多次渲染顺序稳定。
+ *
+ * 只做排序，不做汇总——筛选与「转入/转出/净额」在 03 号票里补。
+ */
+export function sortTransfersDesc(transfers: Transfer[]): Transfer[] {
+  return [...transfers].sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date)
+    if (a.createdAt !== b.createdAt) return b.createdAt.localeCompare(a.createdAt)
+    return b.id.localeCompare(a.id)
+  })
+}
+
+/** 未删除的转账，按时间倒序 */
+export function transfersDesc(state: TradeState): Transfer[] {
+  return sortTransfersDesc((state.transfers ?? []).filter((item) => !item.deletedAt))
 }
 
 /** 简单汇总：SUM(shares) 与 SUM(-price*shares-commission) */

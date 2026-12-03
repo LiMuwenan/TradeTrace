@@ -3,6 +3,7 @@ import {
   accountFeeFromRow,
   accountFromRow,
   stockFromRow,
+  transferFromRow,
   tTradeFromRow,
   transactionFromRow,
 } from './mappers'
@@ -42,6 +43,7 @@ export async function readTradeState(db: Db): Promise<TradeState | null> {
   const stocks = await db.getAllAsync<Row>('SELECT * FROM stocks ORDER BY rowid')
   const transactions = await db.getAllAsync<Row>('SELECT * FROM transactions ORDER BY rowid')
   const tTrades = await db.getAllAsync<Row>('SELECT * FROM t_trades ORDER BY rowid')
+  const transfers = await db.getAllAsync<Row>('SELECT * FROM transfers ORDER BY rowid')
   const feeConfigs = await db.getAllAsync<Row>('SELECT * FROM account_fees ORDER BY rowid')
 
   return {
@@ -53,6 +55,7 @@ export async function readTradeState(db: Db): Promise<TradeState | null> {
     stocks: stocks.map(stockFromRow),
     transactions: transactions.map(transactionFromRow),
     tTrades: tTrades.map(tTradeFromRow),
+    transfers: transfers.map(transferFromRow),
     feeConfigs: feeConfigs.map(accountFeeFromRow),
   }
 }

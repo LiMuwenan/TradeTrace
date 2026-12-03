@@ -70,7 +70,9 @@ export function activeFeeConfig(
   state: TradeState,
   accountId: string,
 ): AccountFeeConfig | undefined {
-  return state.feeConfigs.find((item) => item.accountId === accountId && !item.deletedAt)
+  return (state.feeConfigs ?? []).find(
+    (item) => item.accountId === accountId && !item.deletedAt,
+  )
 }
 
 function describeRate(buy: AccountBuyFee, sell: AccountSellFee): string {

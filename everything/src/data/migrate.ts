@@ -8,6 +8,7 @@ import type {
   TransactionKind,
   TransactionSource,
   TransactionTrade,
+  Transfer,
   TTrade,
 } from './types'
 
@@ -269,6 +270,28 @@ function normalizeTTrade(item: Record<string, unknown>, now: string): TTrade | n
   }
 }
 
+/**
+ * 转账校验：金额必须为正、方向必须合法。金额为 0 或负数的行是脏数据，
+ * 宁可丢掉也不要让它把「净转入」算歪。
+ */
+function normalizeTransfer(item: Record<string, unknown>, now: string): Transfer | null {
+  const meta = baseMeta(item, now)
+  if (!meta || typeof item.accountId !== 'string' || !item.accountId) return null
+  if (item.direction !== 'in' && item.direction !== 'out') return null
+  const amount = asNumber(item.amount)
+  if (amount <= 0) return null
+  if (typeof item.date !== 'string' || !item.date) return null
+  const note = optionalString(item.note).value
+  return {
+    ...meta,
+    accountId: item.accountId,
+    direction: item.direction,
+    amount,
+    date: item.date,
+    ...(note !== undefined ? { note } : {}),
+  }
+}
+
 function normalizeV2(raw: Record<string, unknown>, deviceId: string, now: string): TradeState {
   const stocks = (Array.isArray(raw.stocks) ? raw.stocks : [])
     .filter(isRecord)
@@ -291,6 +314,12 @@ function normalizeV2(raw: Record<string, unknown>, deviceId: string, now: string
     .map((item) => normalizeTTrade(item, now))
     .filter((item): item is TTrade => item !== null)
 
+  // 老版本写下的库与备份里没有 transfers：缺失即空集合，不视为非法数据
+  const transfers = (Array.isArray(raw.transfers) ? raw.transfers : [])
+    .filter(isRecord)
+    .map((item) => normalizeTransfer(item, now))
+    .filter((item): item is Transfer => item !== null)
+
   return {
     schemaVersion: 2,
     deviceId: asString(raw.deviceId) || deviceId,
@@ -300,7 +329,8 @@ function normalizeV2(raw: Record<string, unknown>, deviceId: string, now: string
     stocks,
     transactions,
     tTrades,
-    // 旧 JSON 里没有费率配置，迁移时也不造默认值：没配过就是「未配置」
+    transfers,
+    // 旧 JSON 里没有费率配置与转账，迁移时也不造默认值：没配过就是「未配置」
     feeConfigs: [],
   }
 }
@@ -308,7 +338,7 @@ function normalizeV2(raw: Record<string, unknown>, deviceId: string, now: string
 /** 原始数据版本：1 = 旧版数字 ID，2 = 当前 UUID 模型 */
 export type StateVersion = 1 | 2
 
-const STATE_ARRAY_KEYS = ['accounts', 'stocks', 'transactions', 'tTrades'] as const
+const STATE_ARRAY_KEYS = ['accounts', 'stocks', 'transactions', 'tTrades', 'transfers'] as const
 
 /** 结构上是状态对象（含至少一个实体数组） */
 export function isStateShape(value: unknown): value is Record<string, unknown> {

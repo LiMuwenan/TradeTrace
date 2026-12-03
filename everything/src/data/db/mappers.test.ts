@@ -6,6 +6,7 @@ import {
   ACCOUNT_FEE_COLUMNS,
   STOCK_COLUMNS,
   TRANSACTION_COLUMNS,
+  TRANSFER_COLUMNS,
   TTRADE_COLUMNS,
   accountFeeFromRow,
   accountFeeParams,
@@ -17,6 +18,8 @@ import {
   tTradeParams,
   transactionFromRow,
   transactionParams,
+  transferFromRow,
+  transferParams,
 } from './mappers'
 import type { SqlParam } from './types'
 
@@ -80,8 +83,14 @@ describe('mappers 往返', () => {
     expect(tTradeFromRow(rowFrom(TTRADE_COLUMNS, tTradeParams(tTrade)))).toEqual(tTrade)
   })
 
+  it('转账：含 note / legacyId / 墓碑的往返一致', () => {
+    for (const transfer of sample.transfers ?? []) {
+      expect(transferFromRow(rowFrom(TRANSFER_COLUMNS, transferParams(transfer)))).toEqual(transfer)
+    }
+  })
+
   it('费率：两侧不同费率、开关为假的往返一致', () => {
-    const fee = sample.feeConfigs[1]
+    const fee = (sample.feeConfigs ?? [])[1]
     const back = accountFeeFromRow(rowFrom(ACCOUNT_FEE_COLUMNS, accountFeeParams(fee)))
     expect(back).toEqual(fee)
     expect(back.buy.transferFee).toBe(false)
@@ -89,7 +98,7 @@ describe('mappers 往返', () => {
   })
 
   it('费率：墓碑记录往返一致', () => {
-    const fee = sample.feeConfigs[1]
+    const fee = (sample.feeConfigs ?? [])[1]
     const back = accountFeeFromRow(rowFrom(ACCOUNT_FEE_COLUMNS, accountFeeParams(fee)))
     expect(back.deletedAt).toBe(fee.deletedAt)
     expect(back.legacyId).toBe(3)
@@ -129,7 +138,7 @@ describe('mappers 边界', () => {
   })
 
   it('费率的开关落库是 0/1，不是字符串', () => {
-    const fee = sampleState().feeConfigs[0]
+    const fee = (sampleState().feeConfigs ?? [])[0]
     const row = rowFrom(ACCOUNT_FEE_COLUMNS, accountFeeParams(fee))
     expect(row.commission_includes_reg_fee).toBe(0)
     expect(row.buy_transfer_fee).toBe(1)
@@ -137,7 +146,7 @@ describe('mappers 边界', () => {
   })
 
   it('费率的布尔列是脏数据时抛错，不猜一个真假', () => {
-    const fee = sampleState().feeConfigs[0]
+    const fee = (sampleState().feeConfigs ?? [])[0]
     const row = rowFrom(ACCOUNT_FEE_COLUMNS, accountFeeParams(fee))
     expect(() => accountFeeFromRow({ ...row, sell_stamp_duty: 2 })).toThrow(/sell_stamp_duty/)
   })
@@ -149,5 +158,17 @@ describe('mappers 边界', () => {
     expect(row.source_ref).toBeNull()
     expect(row.note).toBeNull()
     expect(params).not.toContain('undefined')
+  })
+
+  it('转账：direction 是脏数据时抛错', () => {
+    const transfer = (sampleState().transfers ?? [])[0]
+    const row = rowFrom(TRANSFER_COLUMNS, transferParams(transfer))
+    expect(() => transferFromRow({ ...row, direction: '转入' })).toThrow(/direction/)
+  })
+
+  it('转账：金额列缺失时报错，不静默变成 0', () => {
+    const transfer = (sampleState().transfers ?? [])[0]
+    const row = rowFrom(TRANSFER_COLUMNS, transferParams(transfer))
+    expect(() => transferFromRow({ ...row, amount: null })).toThrow(/amount/)
   })
 })

@@ -4,6 +4,7 @@ import {
   addAccount,
   addStock,
   addTransaction,
+  addTransfer,
   addTTrade,
   deleteAccount,
   deleteStock,
@@ -155,7 +156,76 @@ describe('更新实体', () => {
   })
 })
 
+describe('银证转账', () => {
+  it('新增转账补齐 UUID 与审计字段，不动其它集合', () => {
+    const state = buildState()
+    const next = addTransfer(
+      state,
+      { accountId: state.accounts[0].id, direction: 'in', amount: 50000, date: '2026-01-05' },
+      T4,
+    )
+
+    expect(next.transfers).toHaveLength(1)
+    const transfer = next.transfers?.[0]
+    expect(transfer?.id).toMatch(UUID_V4)
+    expect(transfer?.amount).toBe(50000)
+    expect(transfer?.direction).toBe('in')
+    expect(transfer?.createdAt).toBe(T4)
+    expect(transfer?.updatedAt).toBe(T4)
+    expect(transfer?.deletedAt).toBeUndefined()
+    // 转账与交易互不影响
+    expect(next.transactions).toBe(state.transactions)
+    expect(next.revision).toBe(state.revision + 1)
+  })
+
+  it('连续两笔同额转账是两条独立记录，不合并', () => {
+    const state = buildState()
+    const accountId = state.accounts[0].id
+    const once = addTransfer(state, { accountId, direction: 'in', amount: 100, date: '2026-01-05' }, T4)
+    const twice = addTransfer(once, { accountId, direction: 'in', amount: 100, date: '2026-01-05' }, T5)
+
+    expect(twice.transfers).toHaveLength(2)
+    expect(twice.transfers?.[0].id).not.toBe(twice.transfers?.[1].id)
+  })
+
+  it('删除账户时该账户的转账一并软删除', () => {
+    const state = buildState()
+    const accountId = state.accounts[0].id
+    const withTransfer = addTransfer(
+      state,
+      { accountId, direction: 'out', amount: 800, date: '2026-01-05', note: '转回银行' },
+      T4,
+    )
+
+    const next = deleteAccount(withTransfer, accountId, T5)
+
+    expect(next.transfers).toHaveLength(1)
+    expect(next.transfers?.[0].deletedAt).toBe(T5)
+    expect(next.transfers?.[0].updatedAt).toBe(T5)
+    expect(next.transfers?.[0].note).toBe('转回银行')
+  })
+
+  it('删除股票不碰转账：转账只归属账户', () => {
+    const state = buildState()
+    const withTransfer = addTransfer(
+      state,
+      { accountId: state.accounts[0].id, direction: 'in', amount: 1000, date: '2026-01-05' },
+      T4,
+    )
+
+    const next = deleteStock(withTransfer, state.stocks[0].id, T5)
+
+    expect(next.transfers?.[0]).toBe(withTransfer.transfers?.[0])
+    expect(next.transfers?.[0].deletedAt).toBeUndefined()
+  })
+})
+
 describe('账户费率', () => {
+  /** 可选集合：用例里一律当数组读，省掉每处 `?? []` */
+  function feeList(state: TradeState) {
+    return state.feeConfigs ?? []
+  }
+
   function feeInput(accountId: string): AccountFeeInput {
     return {
       accountId,
@@ -170,12 +240,12 @@ describe('账户费率', () => {
     const accountId = state.accounts[0].id
     const next = saveFeeConfig(state, feeInput(accountId), T4)
 
-    expect(next.feeConfigs).toHaveLength(1)
-    expect(next.feeConfigs[0].id).toMatch(UUID_V4)
-    expect(next.feeConfigs[0].accountId).toBe(accountId)
-    expect(next.feeConfigs[0].createdAt).toBe(T4)
-    expect(next.feeConfigs[0].buy.minCommission).toBe(5)
-    expect(next.feeConfigs[0].sell.stampDuty).toBe(true)
+    expect(feeList(next)).toHaveLength(1)
+    expect(feeList(next)[0].id).toMatch(UUID_V4)
+    expect(feeList(next)[0].accountId).toBe(accountId)
+    expect(feeList(next)[0].createdAt).toBe(T4)
+    expect(feeList(next)[0].buy.minCommission).toBe(5)
+    expect(feeList(next)[0].sell.stampDuty).toBe(true)
     expect(next.revision).toBe(state.revision + 1)
   })
 
@@ -183,7 +253,7 @@ describe('账户费率', () => {
     const state = buildState()
     const accountId = state.accounts[0].id
     const once = saveFeeConfig(state, feeInput(accountId), T4)
-    const id = once.feeConfigs[0].id
+    const id = feeList(once)[0].id
 
     const twice = saveFeeConfig(
       once,
@@ -195,15 +265,15 @@ describe('账户费率', () => {
       T5,
     )
 
-    expect(twice.feeConfigs).toHaveLength(1)
-    expect(twice.feeConfigs[0].id).toBe(id)
-    expect(twice.feeConfigs[0].createdAt).toBe(T4)
-    expect(twice.feeConfigs[0].updatedAt).toBe(T5)
-    expect(twice.feeConfigs[0].buy.commissionRateBp).toBe(1.2)
-    expect(twice.feeConfigs[0].buy.transferFee).toBe(false)
+    expect(feeList(twice)).toHaveLength(1)
+    expect(feeList(twice)[0].id).toBe(id)
+    expect(feeList(twice)[0].createdAt).toBe(T4)
+    expect(feeList(twice)[0].updatedAt).toBe(T5)
+    expect(feeList(twice)[0].buy.commissionRateBp).toBe(1.2)
+    expect(feeList(twice)[0].buy.transferFee).toBe(false)
     // 没动的那一侧保持原值
-    expect(twice.feeConfigs[0].sell.commissionRateBp).toBe(2.5)
-    expect(twice.feeConfigs[0].commissionIncludesRegFee).toBe(false)
+    expect(feeList(twice)[0].sell.commissionRateBp).toBe(2.5)
+    expect(feeList(twice)[0].commissionIncludesRegFee).toBe(false)
   })
 
   it('不同账户各自一份配置', () => {
@@ -212,8 +282,8 @@ describe('账户费率', () => {
     const withFirst = saveFeeConfig(state, feeInput(first.id), T4)
     const both = saveFeeConfig(withFirst, feeInput(second.id), T5)
 
-    expect(both.feeConfigs).toHaveLength(2)
-    expect(both.feeConfigs.map((item) => item.accountId)).toEqual([first.id, second.id])
+    expect(feeList(both)).toHaveLength(2)
+    expect(feeList(both).map((item) => item.accountId)).toEqual([first.id, second.id])
   })
 
   it('删除账户时费率配置一并写墓碑，不留下能算的配置', () => {
@@ -223,21 +293,21 @@ describe('账户费率', () => {
 
     const next = deleteAccount(withFee, accountId, T5)
 
-    expect(next.feeConfigs).toHaveLength(1)
-    expect(next.feeConfigs[0].deletedAt).toBe(T5)
+    expect(feeList(next)).toHaveLength(1)
+    expect(feeList(next)[0].deletedAt).toBe(T5)
   })
 
   it('删除后再保存会复活原来那一份，不产生两条同账户记录', () => {
     const state = buildState()
     const accountId = state.accounts[0].id
     const withFee = saveFeeConfig(state, feeInput(accountId), T4)
-    const id = withFee.feeConfigs[0].id
+    const id = feeList(withFee)[0].id
     const deleted = deleteAccount(withFee, accountId, T5)
 
     const revived = saveFeeConfig(deleted, feeInput(accountId), T5)
 
-    expect(revived.feeConfigs).toHaveLength(1)
-    expect(revived.feeConfigs[0].id).toBe(id)
-    expect(revived.feeConfigs[0].deletedAt).toBeUndefined()
+    expect(feeList(revived)).toHaveLength(1)
+    expect(feeList(revived)[0].id).toBe(id)
+    expect(feeList(revived)[0].deletedAt).toBeUndefined()
   })
 })

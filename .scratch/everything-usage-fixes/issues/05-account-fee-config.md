@@ -20,14 +20,15 @@
 ## 实施记录
 
 - **佣金率的单位定成「万分之」**：字段名 `commissionRateBp`（万 2.5 = 2.5，上限 30 即 0.3%），界面输入、落库、后续 06 的计算全程同一单位，不做「万 2.5 ↔ 0.025%」的中间换算。费率单位是这条链路上最容易错 100 倍的地方，单位写进字段名比写进注释可靠。
-- **存储**：新增 `account_fees` 一张表，`user_version` 由 1 升到 2。纯加表，全部 `IF NOT EXISTS`，没有 `ALTER` 分支——这正是 spec 选择「单独建表而不是给 accounts 加列」的原因。布尔列存 0/1 并用 `CHECK (... IN (0,1))` 钉住取值域。
+- **存储**：新增 `account_fees` 一张表；与 02 的 `transfers` 合并后，`user_version` 由 1 升到 3（两张新表同处一个版本）。纯加表，全部 `IF NOT EXISTS`，没有 `ALTER` 分支——这正是 spec 选择「单独建表而不是给 accounts 加列」的原因。布尔列存 0/1 并用 `CHECK (... IN (0,1))` 钉住取值域。
 - **一对一靠 state 层保证**：`saveFeeConfig` 按 `accountId` 定位那一行，存在就改写（保留 `id` 与 `createdAt`），墓碑过的会被「复活」成同一行而不是再插一条；否则同账户会读出两份配置，谁生效全靠运气。`deleteAccount` 级联给费率写墓碑，账户没了不会留下还能算的配置。
 - **读写、增量、清理三处都接入**：`load.ts` 读表、`persist.ts` 全量写入与 `applyChangeSet`、`pruneMissing`，删除顺序仍是子表先于父表。`diff.ts` 的字段表用 `Record<keyof AccountFeeConfig, true>`，嵌套的 `buy` / `sell` 走结构化比较，只改一个开关也能识别成 update。
 - **脏数据不猜真假**：`requiredFlag` 遇到 0/1 之外的值直接抛错。费率的开关猜错会直接算错钱，宁可让这一行读不出来。
 - **界面**：账户详情页汇总卡下方加一行「交易费率」摘要（未配置时写「未配置 · 点此设置买入与卖出费率」），点开是同一页的 Sheet，不新增导航层级。表单里买入组没有印花税字段（类型上 `AccountBuyFee` 就没有这个键），卖出组才有。未配置时**不预填**任何默认值，占位符里只写参考值「例如 2.5 / 例如 5」；最低佣金留空按 0 处理（不设最低），与「还没配过费率」区分开。
-- **验证**：`npx tsc --noEmit` 0 error；`npx vitest run` 23 个文件 202 条用例全绿（新增 33 条：费率纯函数 17、state 5、mappers 3、diff 2、persist 3、schema 3）；`npx expo export -p android` 构建成功（2.9MB hbc）。
+- **验证**（合并 02 之前）：`npx tsc --noEmit` 0 error；`npx vitest run` 23 个文件 202 条用例全绿（新增 33 条：费率纯函数 17、state 5、mappers 3、diff 2、persist 3、schema 3）；`npx expo export -p android` 构建成功（2.9MB hbc）。
 - **未做的验证**：真机的「保存 → 杀进程重开 → 读数还在」，以及坚果云上传下载带费率配置的往返，本机无设备。同步本身不需要改代码：费率在同一个 `.sqlite` 文件里，跟着整库上传下载走。
-- **并行施工的合并风险（重要）**：本票在独立 worktree（`F:/Project/TradeTrace-05`）上做，基线是只有 `user_version=1` 的 main；02 号票同时在主工作区把库推到 `2`（加 `transfers`）。两个分支各自都写 `SCHEMA_VERSION = 2` 且 DDL 不同，**合并时必须把它统一成一个新版本（建议 3）并合并两张表的 DDL**，否则一份被标成 2 的库可能缺另一张表。合并前不要同时安装两个分支的构建。
+- **并行施工与合并**：本票在独立 worktree（`F:/Project/TradeTrace-05`）上做，基线是只有 `user_version=1` 的 main；02 号票同时在主工作区把库推到 `2`（加 `transfers`）。两条分支各自都写了 `SCHEMA_VERSION = 2` 且 DDL 不同，合并时已按计划统一成 **3**：`ensureSchema` 的 DDL 里 `transfers` 与 `account_fees` 并存，`TradeState` 里两个集合都按可选集合处理（读取侧 `?? []`，与 02 的写法一致）。
+- 合并后重新验证：`npx tsc --noEmit` 0 error；`npx vitest run` 24 个文件 227 条用例全绿；`npx expo export -p android` 构建成功。
 
 ## Review 修正（2026-12-03）
 

@@ -40,9 +40,10 @@ npm run test       # vitest run
 
 ## 已实现功能
 
-- 账户管理（增 / 删，删除级联清理股票、交易、做T）
+- 账户管理（增 / 删，删除级联清理股票、交易、做T、银证转账）
 - 账户下的股票管理（增 / 改 / 删）
 - 股票交易流水：买入、卖出、股息；编辑、删除；预期价格区间按比例自动换算
+- 银证转账：记录银行 ↔ 某个证券账户的转入 / 转出（金额恒为正、方向单独存），按时间倒序查看；**不计入任何收益口径**
 - 做T关联：卖出记录关联买入份额，按份额比例分摊手续费计算收益
 - 收益统计：按账户 / 按个股 / 合并账户 / 按做T 四个维度
 - 账户级交易费率：买入 / 卖出分别配佣金率、最低佣金、过户费与印花税（印花税仅卖出），另可标记佣金是否已含规费
@@ -75,19 +76,21 @@ src/
     _layout.tsx             # 根布局 + TradeProvider
     index.tsx               # 账户总览
     accounts.tsx            # 账户管理
+    transfers.tsx           # 银证转账（记一笔 + 倒序列表）
     summary.tsx             # 收益统计
     settings.tsx            # 应用设置（坚果云 WebDAV 同步）
     account/[id].tsx        # 账户详情（股票列表）
     stock/[id].tsx          # 个股详情（交易流水 / 做T）
   components/
     ui.tsx                  # 基础组件（卡片、按钮、弹层、表单控件）
-    forms.tsx               # 交易 / 做T 表单
+    forms.tsx               # 交易 / 做T / 转账 表单
   data/
     ids.ts                  # UUID v4 生成（纯 TS，无依赖）
     types.ts                # 领域模型 v2（实体审计字段、dedupeKey、费用口径）
     migrate.ts              # v1 → v2 迁移与 v2 校验/归一化
     state.ts                # 纯函数状态变换（增删改 + 软删除级联）
     stats.ts                # 汇总与收益统计（统一过滤墓碑）
+    transfer.ts             # 转账输入校验（金额、方向、日期）
     legacy-storage.ts       # 旧 JSON 的只读入口（迁移完成后即不再使用）
     db/                     # SQLite 存储层：建表、行映射、差异写入、库文件读写
     repository.ts           # 加载→必要时迁移、覆盖记录

@@ -95,6 +95,29 @@ export function sampleState(): TradeState {
         updatedAt,
       },
     ],
+    transfers: [
+      {
+        id: 'tr-1',
+        accountId: 'acc-1',
+        direction: 'in',
+        amount: 50000,
+        date: '2026-11-01',
+        note: '工资卡转入',
+        createdAt,
+        updatedAt,
+        legacyId: 1,
+      },
+      {
+        id: 'tr-2',
+        accountId: 'acc-2',
+        direction: 'out',
+        amount: 12000.5,
+        date: '2026-11-05',
+        createdAt,
+        updatedAt,
+        deletedAt: updatedAt,
+      },
+    ],
     feeConfigs: [
       {
         id: 'fee-1',

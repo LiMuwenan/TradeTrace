@@ -23,6 +23,7 @@ describe('ensureSchema', () => {
       'stocks',
       'transactions',
       't_trades',
+      'transfers',
       'account_fees',
     ] as const
     for (const table of tables) {
@@ -76,6 +77,55 @@ describe('ensureSchema', () => {
     db.close()
   })
 
+  it('版本落后的老库打开后自动补表，原有数据一行不丢', async () => {
+    const db = openNodeDatabase()
+    await ensureSchema(db)
+    await importFullState(db, sampleState())
+    // 还原成「01 版 App 写下的库」：没有 transfers 表，user_version 停在 1
+    await db.execAsync('DROP TABLE transfers')
+    await db.execAsync('PRAGMA user_version = 1')
+    expect(await readUserVersion(db)).toBe(1)
+
+    await ensureSchema(db)
+
+    const state = sampleState()
+    expect(await readUserVersion(db)).toBe(SCHEMA_VERSION)
+    expect(await countRows(db, 'accounts')).toBe(state.accounts.length)
+    expect(await countRows(db, 'stocks')).toBe(state.stocks.length)
+    expect(await countRows(db, 'transactions')).toBe(state.transactions.length)
+    expect(await countRows(db, 't_trades')).toBe(state.tTrades.length)
+    expect(await countRows(db, 'transfers')).toBe(0)
+    db.close()
+  })
+
+  it('转账的 direction 只接受 in / out', async () => {
+    const db = openNodeDatabase()
+    await ensureSchema(db)
+    await importFullState(db, sampleState())
+    await expect(
+      db.runAsync(
+        'INSERT INTO transfers (id, account_id, direction, amount, date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ['tr-bad', 'acc-1', '转入', 100, '2026-11-01', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'],
+      ),
+    ).rejects.toThrow(/CHECK/i)
+    db.close()
+  })
+
+  it('转账金额必须为正：0 与负数被库层拦住', async () => {
+    const db = openNodeDatabase()
+    await ensureSchema(db)
+    await importFullState(db, sampleState())
+    for (const amount of [0, -100]) {
+      await expect(
+        db.runAsync(
+          'INSERT INTO transfers (id, account_id, direction, amount, date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          ['tr-zero', 'acc-1', 'in', amount, '2026-11-01', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'],
+        ),
+      ).rejects.toThrow(/CHECK/i)
+    }
+    db.close()
+  })
+
   it('交易的 type 只接受三种取值', async () => {
     const db = openNodeDatabase()
     await ensureSchema(db)
@@ -104,7 +154,7 @@ describe('ensureSchema', () => {
     await ensureSchema(db)
     await importFullState(db, sampleState())
 
-    const duplicate = { ...sampleState().feeConfigs[0], id: 'fee-dup' }
+    const duplicate = { ...(sampleState().feeConfigs ?? [])[0], id: 'fee-dup' }
     await expect(db.runAsync(UPSERT_ACCOUNT_FEE, accountFeeParams(duplicate))).rejects.toThrow(
       /UNIQUE/i,
     )

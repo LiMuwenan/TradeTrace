@@ -10,13 +10,15 @@ import type {
   TradeState,
   TransactionInput,
   TransactionTrade,
+  Transfer,
+  TransferInput,
   TTrade,
   TTradeInput,
 } from './types'
 
 type MutableLists = Pick<
   TradeState,
-  'accounts' | 'stocks' | 'transactions' | 'tTrades' | 'feeConfigs'
+  'accounts' | 'stocks' | 'transactions' | 'tTrades' | 'transfers' | 'feeConfigs'
 >
 
 /** 任何变更都推进快照版本，供同步合并判断新旧 */
@@ -64,7 +66,10 @@ export function deleteAccount(state: TradeState, accountId: string, now: string)
         transactionIds.has(item.buyTransactionId) || transactionIds.has(item.sellTransactionId),
       now,
     ),
-    feeConfigs: tombstone(state.feeConfigs, (item) => item.accountId === accountId, now),
+    // 费率跟着账户走：账户删了，这份配置也不该再参与任何计算
+    feeConfigs: tombstone(state.feeConfigs ?? [], (item) => item.accountId === accountId, now),
+    // 转账归属账户：账户删了，这些钱也就不该再出现在任何视图里
+    transfers: tombstone(state.transfers ?? [], (item) => item.accountId === accountId, now),
   })
 }
 
@@ -79,7 +84,8 @@ export function saveFeeConfig(
   input: AccountFeeInput,
   now: string,
 ): TradeState {
-  const existing = state.feeConfigs.find((item) => item.accountId === input.accountId)
+  const feeConfigs = state.feeConfigs ?? []
+  const existing = feeConfigs.find((item) => item.accountId === input.accountId)
   const next: AccountFeeConfig = {
     id: existing?.id ?? createId(),
     createdAt: existing?.createdAt ?? now,
@@ -91,9 +97,19 @@ export function saveFeeConfig(
   }
   return touch(state, now, {
     feeConfigs: existing
-      ? state.feeConfigs.map((item) => (item.id === existing.id ? next : item))
-      : [...state.feeConfigs, next],
+      ? feeConfigs.map((item) => (item.id === existing.id ? next : item))
+      : [...feeConfigs, next],
   })
+}
+
+export function addTransfer(state: TradeState, input: TransferInput, now: string): TradeState {
+  const transfer: Transfer = {
+    ...input,
+    id: createId(),
+    createdAt: now,
+    updatedAt: now,
+  }
+  return touch(state, now, { transfers: [...(state.transfers ?? []), transfer] })
 }
 
 export function addStock(state: TradeState, input: StockInput, now: string): TradeState {

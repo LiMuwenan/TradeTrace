@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import {
   addAccount,
+  addTransfer,
   addTTrade,
   addTransaction,
+  deleteAccount,
   deleteStock,
   deleteTransaction,
   saveFeeConfig,
@@ -160,8 +162,8 @@ describe('diffState：改动落在哪张表', () => {
   it('只改嵌套里的一个开关也算改动', () => {
     const state = sampleState()
     const next = clone(state)
-    const fee = next.feeConfigs[0]
-    next.feeConfigs[0] = { ...fee, sell: { ...fee.sell, stampDuty: false } }
+    const fee = (next.feeConfigs ?? [])[0]
+    next.feeConfigs = [{ ...fee, sell: { ...fee.sell, stampDuty: false } }]
 
     const change = diffState(state, next)
 
@@ -181,6 +183,48 @@ describe('diffState：改动落在哪张表', () => {
 
     expect(change.tTrades.deletes).toEqual(['tt-1'])
     expect(change.transactions.deletes.sort()).toEqual(['tx-2', 'tx-3'])
+  })
+
+  it('加一笔转账只产生 1 条 insert，其余表零变更', () => {
+    const state = sampleState()
+    const next = addTransfer(
+      state,
+      { accountId: 'acc-1', direction: 'in', amount: 50000, date: '2026-12-01' },
+      NOW,
+    )
+
+    const change = diffState(state, next)
+
+    expect(change.transfers.inserts).toHaveLength(1)
+    expect(change.transfers.inserts[0]?.amount).toBe(50000)
+    expect(change.transfers.updates).toHaveLength(0)
+    expect(change.transfers.deletes).toHaveLength(0)
+    expect(change.transactions).toEqual({ inserts: [], updates: [], deletes: [] })
+    expect(change.stocks).toEqual({ inserts: [], updates: [], deletes: [] })
+    expect(change.meta).not.toBeNull()
+  })
+
+  it('删除账户时转账走 update（墓碑），不是 delete', () => {
+    const state = sampleState()
+    const next = deleteAccount(state, 'acc-1', NOW)
+
+    const change = diffState(state, next)
+
+    expect(change.transfers.updates.map((item) => item.id)).toEqual(['tr-1'])
+    expect(change.transfers.updates[0]?.deletedAt).toBe(NOW)
+    expect(change.transfers.deletes).toEqual([])
+  })
+
+  it('state 里没有 transfers 键时按空集合处理，不产生假变更', () => {
+    const base = sampleState()
+    const withoutKey: TradeState = { ...base }
+    delete withoutKey.transfers
+    const withoutKeyCopy: TradeState = { ...base }
+    delete withoutKeyCopy.transfers
+
+    expect(isNoopChange(diffState(withoutKey, withoutKeyCopy))).toBe(true)
+    // 键缺失与空数组等价
+    expect(isNoopChange(diffState(withoutKey, { ...withoutKey, transfers: [] }))).toBe(true)
   })
 })
 

@@ -13,6 +13,7 @@ export type TestTable =
   | 'stocks'
   | 'transactions'
   | 't_trades'
+  | 'transfers'
   | 'account_fees'
 
 /**

@@ -6,6 +6,7 @@ import type {
   SourceRef,
   Stock,
   TransactionTrade,
+  Transfer,
   TTrade,
 } from '../types'
 
@@ -93,6 +94,19 @@ export const ACCOUNT_FEE_COLUMNS = [
   'legacy_id',
 ] as const
 
+export const TRANSFER_COLUMNS = [
+  'id',
+  'account_id',
+  'direction',
+  'amount',
+  'date',
+  'note',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+  'legacy_id',
+] as const
+
 /** 必填文本：库里是 NOT NULL，读到 null 说明数据被外部改坏了，报错而不是兜成空串 */
 function requiredText(value: unknown, column: string): string {
   if (typeof value !== 'string') throw new Error(`列 ${column} 缺失或不是文本：${String(value)}`)
@@ -113,6 +127,11 @@ function parseKind(value: unknown): TransactionTrade['type'] {
 function parseSource(value: unknown): TransactionTrade['source'] {
   if (value === 'manual' || value === 'ocr' || value === 'import') return value
   throw new Error(`列 source 取值非法：${String(value)}`)
+}
+
+function parseDirection(value: unknown): Transfer['direction'] {
+  if (value === 'in' || value === 'out') return value
+  throw new Error(`列 direction 取值非法：${String(value)}`)
 }
 
 function requiredNumber(value: unknown, column: string): number {
@@ -186,7 +205,7 @@ function sourceRefFromJson(value: unknown): SourceRef | undefined {
   }
 }
 
-/** 四类实体的公共尾部字段，统一在这里收口，避免每张表抄一遍 */
+/** 各类实体的公共尾部字段，统一在这里收口，避免每张表抄一遍 */
 function applyOptionalFields<T extends EntityMeta>(row: Row, entity: T): T {
   const deletedAt = optionalText(row.deleted_at)
   if (deletedAt !== undefined) entity.deletedAt = deletedAt
@@ -370,4 +389,34 @@ export function accountFeeFromRow(row: Row): AccountFeeConfig {
     updatedAt: requiredText(row.updated_at, 'updated_at'),
   }
   return applyOptionalFields(row, fee)
+}
+
+export function transferParams(transfer: Transfer): SqlParam[] {
+  return [
+    transfer.id,
+    transfer.accountId,
+    transfer.direction,
+    transfer.amount,
+    transfer.date,
+    textOrNull(transfer.note),
+    transfer.createdAt,
+    transfer.updatedAt,
+    textOrNull(transfer.deletedAt),
+    numberOrNull(transfer.legacyId),
+  ]
+}
+
+export function transferFromRow(row: Row): Transfer {
+  const transfer: Transfer = {
+    id: requiredText(row.id, 'id'),
+    accountId: requiredText(row.account_id, 'account_id'),
+    direction: parseDirection(row.direction),
+    amount: requiredNumber(row.amount, 'amount'),
+    date: requiredText(row.date, 'date'),
+    createdAt: requiredText(row.created_at, 'created_at'),
+    updatedAt: requiredText(row.updated_at, 'updated_at'),
+  }
+  const note = optionalText(row.note)
+  if (note !== undefined) transfer.note = note
+  return applyOptionalFields(row, transfer)
 }
