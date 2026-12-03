@@ -6,6 +6,11 @@ docs/agent-log/.current-session.json
 .workbuddy/
 .trae/
 
+# 本地签名凭据，不入库
+credentials.json
+android/keystores/
+*.jks
+
 # 选股性能 benchmark 与截图，本地验证用，不合并
 .scratch/stock-screening/prototype/
 
