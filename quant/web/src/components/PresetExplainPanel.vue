@@ -20,6 +20,10 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
   failed: { type: Boolean, default: false },
   open: { type: Boolean, default: false },
+  // 前置硬过滤与排序截断是「全市场扫一遍」才成立的两段：/ma 是自选当日读数，
+  // 不过滤也不截断，所以关掉它们，只共用判定条件与边界说明（05 号票）
+  showFilters: { type: Boolean, default: true },
+  showRanking: { type: Boolean, default: true },
 })
 const emit = defineEmits(['update:open', 'retry'])
 
@@ -79,7 +83,7 @@ const textList = (value) => (Array.isArray(value) ? value.filter(Boolean) : [])
         </ul>
       </div>
 
-      <div v-if="textList(explain.filters).length">
+      <div v-if="showFilters && textList(explain.filters).length">
         <p class="font-medium text-foreground/70">前置硬过滤（所有方案共用，先过滤再比条件）</p>
         <ul class="mt-1 list-disc space-y-1 pl-4">
           <li v-for="(text, index) in textList(explain.filters)" :key="`filter-${index}`">
@@ -88,7 +92,7 @@ const textList = (value) => (Array.isArray(value) ? value.filter(Boolean) : [])
         </ul>
       </div>
 
-      <p v-if="explain.ranking">
+      <p v-if="showRanking && explain.ranking">
         <span class="font-medium text-foreground/70">排序与截断：</span>
         <GlossaryText :text="explain.ranking" :terms="terms" />
       </p>

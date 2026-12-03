@@ -9,13 +9,13 @@ import {
 } from '../api/client'
 import { formatAmount, formatPercent, formatPrice, formatTurn, quoteClass } from '../lib/format'
 import { glossaryTerms, loadGlossaryTerms } from '../lib/glossary'
-import { SCOPE_SUBJECT_SCREEN } from '../lib/screeningScope'
+import { SCOPE_PAGE_SCREEN } from '../lib/screeningScope'
 import {
   loadScreeningPresets,
   presetsById,
-  presetsError as presetsLoadError,
   presetsLoading,
   screeningPresets,
+  presetExplainState,
 } from '../lib/screeningPresets'
 import AppShell from './AppShell.vue'
 import Button from './ui/Button.vue'
@@ -65,8 +65,8 @@ const currentPreset = computed(
   () => presets.value.find((item) => item.id === presetId.value) || null
 )
 const presetParams = computed(() => currentPreset.value?.params || [])
-// 说明区只在「确实没有可渲染的说明」时降级，不因为一次刷新失败就把已有内容换成错误行
-const explainFailed = computed(() => Boolean(presetsLoadError.value) && !currentPreset.value?.explain)
+// 说明区的降级口径与 /ma 共用一处：只在确实没有可渲染的说明时才报失败/加载中
+const { failed: explainFailed, loading: explainLoading } = presetExplainState(presetId)
 
 // 各参数的展示单位：数字参数拼前后缀，字符串参数（方向）给中文名
 const PARAM_UNITS = {
@@ -498,13 +498,13 @@ onMounted(initialize)
       </button>
     </div>
     <!-- 筛选与预警的区别只讲一次，措辞在 lib/screeningScope.js，/ma 复用同一句 -->
-    <ScopeNote :subject="SCOPE_SUBJECT_SCREEN" />
+    <ScopeNote :page="SCOPE_PAGE_SCREEN" />
     <PresetExplainPanel
       v-model:open="explainOpen"
       :summary="currentPreset?.description"
       :explain="currentPreset?.explain"
       :terms="glossary"
-      :loading="loadingPresets"
+      :loading="explainLoading"
       :failed="explainFailed"
       @retry="retryPresets"
     />

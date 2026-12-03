@@ -44,3 +44,21 @@ export async function loadScreeningPresets(force = false) {
 export const presetsById = computed(() =>
   Object.fromEntries(screeningPresets.value.map((item) => [item.id, item]))
 )
+
+/**
+ * 说明面板要的三件东西：方案本身、加载中、失败。
+ *
+ * `/screen` 与 `/ma` 都用它，两页的降级口径才不会分叉：
+ * 只在「确实还没有可渲染的说明」时报失败/加载中，拿到过一次后刷新失败保留旧内容。
+ * `presetId` 可以是 ref，也可以直接给字符串。
+ */
+export function presetExplainState(presetId) {
+  const current = computed(() => {
+    const id = typeof presetId === 'string' ? presetId : presetId.value
+    return presetsById.value[id] || null
+  })
+  const failed = computed(() => Boolean(presetsError.value) && !current.value?.explain)
+  const loading = computed(() => presetsLoading.value && !current.value)
+
+  return { preset: current, failed, loading }
+}

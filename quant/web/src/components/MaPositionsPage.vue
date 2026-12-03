@@ -6,13 +6,8 @@ import { fetchMaPositions, fetchWatchlist } from '../api/client'
 import { formatPrice } from '../lib/format'
 import { glossaryTerms, loadGlossaryTerms } from '../lib/glossary'
 import { ALIGN_LABELS, ALIGN_TONE, TOUCH_MARKS } from '../lib/ma'
-import { SCOPE_SUBJECT_MA } from '../lib/screeningScope'
-import {
-  loadScreeningPresets,
-  presetsById,
-  presetsError as presetsLoadError,
-  presetsLoading,
-} from '../lib/screeningPresets'
+import { SCOPE_PAGE_MA } from '../lib/screeningScope'
+import { loadScreeningPresets, presetExplainState } from '../lib/screeningPresets'
 import { cn } from '../lib/utils'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
@@ -50,13 +45,10 @@ const sortDir = ref('desc')
 // 说明面板的展开态：纯展示，不进 URL，也不影响快照请求
 const explainOpen = ref(false)
 
-// 「均线到线」方案的说明就是筛选页那一套，同一份元数据，两端不各写一份
-const touchPreset = computed(() => presetsById.value.ma_touch || null)
-// 说明里的术语链接走共享词表（与 /screen 同一份），模板按数组传入
+// 「均线到线」方案的说明与筛选页同一份元数据：判定条件与边界共用，前置过滤与截断不共用
+const { preset: touchPreset, failed: explainFailed, loading: explainLoading } =
+  presetExplainState('ma_touch')
 const glossary = glossaryTerms
-// 只有「确实没有可渲染的说明」才降级；拿到过一次后刷新失败保留旧内容
-const explainFailed = computed(() => Boolean(presetsLoadError.value) && !touchPreset.value?.explain)
-const explainLoading = computed(() => presetsLoading.value && !touchPreset.value)
 
 const items = computed(() => snapshot.value?.items ?? [])
 const hasRows = computed(() => items.value.length > 0)
@@ -260,8 +252,8 @@ onMounted(() => {
       </Button>
     </div>
 
-    <!-- 与 /screen 同一句，只换主语；不可关闭 -->
-    <ScopeNote :subject="SCOPE_SUBJECT_MA" />
+    <!-- 与 /screen 同一句，只换主语与谓词；不可关闭 -->
+    <ScopeNote :page="SCOPE_PAGE_MA" />
     <PresetExplainPanel
       v-model:open="explainOpen"
       :summary="touchPreset?.description"
@@ -269,6 +261,8 @@ onMounted(() => {
       :terms="glossary"
       :loading="explainLoading"
       :failed="explainFailed"
+      :show-filters="false"
+      :show-ranking="false"
       @retry="loadExplain(true)"
     />
 

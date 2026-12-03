@@ -228,7 +228,7 @@ PRESETS: dict[str, dict] = {
                 "均线到线 = 当日振幅盖住均线：后复权最低 ≤ 均线 ≤ 后复权最高",
                 f"方向看当日后复权开盘价落在均线哪一侧，结果分四种：{_TOUCH_WORDS}",
                 "振幅整段落在均线一侧时（跳空），回退用「昨收 vs 昨日均线」判方向",
-                f"方向参数「{SIDE_LABELS[SIDE_UP]}」同时含「{TOUCH_LABELS[TOUCH_UP]}」，"
+                f"按方向收窄时：「{SIDE_LABELS[SIDE_UP]}」同时含「{TOUCH_LABELS[TOUCH_UP]}」，"
                 f"「{SIDE_LABELS[SIDE_DOWN]}」同时含「{TOUCH_LABELS[TOUCH_DOWN]}」",
             ],
             "filters": list(HARD_FILTERS),
