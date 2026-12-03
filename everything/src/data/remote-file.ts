@@ -174,13 +174,42 @@ export async function downloadDatabaseFile(
       schemaVersion: inspected.schemaVersion,
     }
   } catch (error) {
-    return {
-      ok: false,
-      status: 0,
-      // 坚果云对「父目录不存在」也返回错误，两种情况对用户是同一件事：云端还没有数据
-      message: `远程设备还没有上传过数据，或下载失败：${error instanceof Error ? error.message : String(error)}`,
-    }
+    const detail = error instanceof Error ? error.message : String(error)
+    // 下载失败时 `downloadFileAsync` 只抛一个笼统的错，看不出到底是没文件、密码错还是路径错。
+    // 补一次 HEAD 探测把状态码问出来——排查时这比堆栈有用得多。
+    const status = await probeStatus(url, config)
+    return { ok: false, status, message: describeDownloadFailure(status, url, detail) }
   }
+}
+
+/** 只在失败后调用：探测远端文件的状态码，用于解释失败原因 */
+async function probeStatus(url: string, config: SyncConfig): Promise<number> {
+  try {
+    const response = await fetch(url, {
+      method: 'HEAD',
+      headers: { Authorization: basicAuthHeader(config) },
+    })
+    return response.status
+  } catch {
+    return 0
+  }
+}
+
+function describeDownloadFailure(status: number, url: string, detail: string): string {
+  if (status === 401) return `账号或应用密码不正确（HTTP 401）。请求地址：${url}`
+  if (status === 403) return `账号没有该目录的读取权限，或请求太频繁（HTTP 403）。请求地址：${url}`
+  if (status === 404) {
+    return `云端没有这个文件（HTTP 404）。请确认「远程设备 ID」与目录名一致。请求地址：${url}`
+  }
+  if (status === 409) return `云端目录不存在（HTTP 409）。请求地址：${url}`
+  if (status === 200 || status === 206) {
+    // 文件确实在，但没能落盘：多半是本地目录不可写，或者传输中途被打断
+    return `云端文件存在但下载没有完成（${detail}）。请求地址：${url}`
+  }
+  if (status >= 500) return `坚果云服务端异常（HTTP ${status}），稍后重试。请求地址：${url}`
+  if (status > 0) return `下载失败（HTTP ${status}）：${detail}。请求地址：${url}`
+  // 探测也失败：多半是网络层就没通
+  return `无法连接坚果云（${detail}）。请求地址：${url}`
 }
 
 interface InspectResult {
@@ -207,9 +236,13 @@ async function readRemoteDatabase(name: string): Promise<InspectResult> {
     }
     return { ok: true, message: '读取成功', revision: meta.revision, updatedAt: meta.updated_at, schemaVersion }
   } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    const looksLikeText = /not a database|malformed|file is encrypted/i.test(detail)
     return {
       ok: false,
-      message: `云端文件无法作为数据库打开：${error instanceof Error ? error.message : String(error)}`,
+      message: looksLikeText
+        ? `云端那份文件不是 SQLite 数据库：${detail}。若它是旧版 App 上传的 JSON，需要改名回 tradetrace.json 并走旧数据导入，不能直接当库文件用。`
+        : `云端文件无法作为数据库打开：${detail}`,
       revision: 0,
       updatedAt: '',
       schemaVersion: 0,
