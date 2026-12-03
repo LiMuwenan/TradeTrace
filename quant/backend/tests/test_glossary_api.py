@@ -3,6 +3,8 @@
 
 术语正文是规则/筛选说明的最终落点，所以这里断言的不只是「接口能返回」，
 还包括：每条都要有「不是…」的反例、锚点是稳定英文 slug、related 只能指向本表已有的词。
+
+禁用词等跨来源的一致性约束在 `test_metadata_integrity.py`（07 号票），本文件不重复维护词表。
 """
 from __future__ import annotations
 
@@ -38,8 +40,6 @@ PINNED_ANCHORS = {
 }
 
 GROUPS = ("判定类", "数据口径类", "流程类")
-
-FORBIDDEN_WORDS = ("最强", "稳赚", "必涨", "保底", "无风险", "高胜率")
 
 SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
@@ -100,9 +100,3 @@ def test_all_three_groups_present(items):
     groups = [item["group"] for item in items]
     assert set(groups) == set(GROUPS)
 
-
-def test_no_absolute_wording(items):
-    for item in items:
-        text = item["definition"] + "".join(item["related"])
-        for word in FORBIDDEN_WORDS:
-            assert word not in text, f"{item['term']} 含禁用词：{word}"

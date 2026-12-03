@@ -4,6 +4,9 @@
 说明面板的文案是用户判断参数的唯一依据，所以这里不只断言「接口有返回」，
 还断言它没有跟 `signals.py` / `rule_store.py` 的口径分家：无阈值类型必须是
 `thresholdRole is null`，判定式的比较方向必须与求值分支一致。
+
+禁用词、长度上限、常量一致性这类跨三处（规则 / 方案 / 术语）的约束统一放在
+`test_metadata_integrity.py`（07 号票），本文件不再维护第二份词表。
 """
 from __future__ import annotations
 
@@ -30,9 +33,6 @@ FIELDS = {
 }
 
 PARAM_FIELDS = {"name", "label", "help", "unit", "min", "max", "step", "default"}
-
-FORBIDDEN_WORDS = ("最强", "稳赚", "必涨", "保底", "无风险", "高胜率")
-
 
 class _Rule:
     """signal_at 只依赖 type / window / threshold 三个字段。"""
@@ -167,12 +167,3 @@ def test_examples_are_labelled_and_fictional(items):
         assert text.startswith("示例数据"), f"{item['type']} 的示例没有标注「示例数据」"
         assert "元" in text or "手" in text, f"{item['type']} 的示例缺少数值"
 
-
-def test_no_absolute_wording(items):
-    for item in items:
-        blob = "".join(
-            [item["what"], item["how"], item["windowRole"], item["thresholdRole"] or "",
-             item["dataNeeded"], item["notFor"], *item["caveats"], item["example"]["text"]]
-        )
-        for word in FORBIDDEN_WORDS:
-            assert word not in blob, f"{item['type']} 含禁用词：{word}"

@@ -56,6 +56,9 @@ MIN_BARS = 60
 MIN_AMOUNT = 50_000_000.0
 MIN_CLOSE = 2.0
 MAX_ITEMS = 100
+# 量比的分母窗口：当日成交量 ÷ 前 N 日均量（不含当日）。方案说明里的「前 5 日均量」
+# 必须由它拼，07 号票的断言拿这一处当唯一来源。
+VOLUME_AVG_WINDOW = 5
 VOLUME_WINDOW = 20
 VOLUME_MAX_POSITION = 0.3
 VOLUME_MIN_TURN = 2.0
@@ -93,7 +96,8 @@ PRESETS: dict[str, dict] = {
         "explain": {
             "conditions": [
                 "收盘创 N 日新高：当日后复权收盘 > 前 N 个交易日的最高后复权收盘（窗口不含当日）",
-                "量比 ≥ 1.0：当日成交量 ÷ 前 5 日均量（均值不含当日），用来排除无量突破",
+                f"量比 ≥ 1.0：当日成交量 ÷ 前 {VOLUME_AVG_WINDOW} 日均量（均值不含当日），"
+                "用来排除无量突破",
             ],
             "filters": list(HARD_FILTERS),
             "ranking": f"按突破幅度升序（越贴近前高越靠前），同幅度按成交额降序；最多展示 {MAX_ITEMS} 只",
@@ -159,7 +163,7 @@ PRESETS: dict[str, dict] = {
         "description": "今天关注度突变，位置不高",
         "explain": {
             "conditions": [
-                "量比 ≥ 量比下限：当日成交量 ÷ 前 5 日均量（均值不含当日）",
+                f"量比 ≥ 量比下限：当日成交量 ÷ 前 {VOLUME_AVG_WINDOW} 日均量（均值不含当日）",
                 "当日涨跌幅 > 0：今天必须是上涨的",
                 f"换手率 ≥ {VOLUME_MIN_TURN:.1f}%",
                 f"收盘位于近 {VOLUME_WINDOW} 日区间的下 {VOLUME_MAX_POSITION * 100:.0f}%："
@@ -171,7 +175,7 @@ PRESETS: dict[str, dict] = {
             "notFor": "当买入信号看；放量也可能是出货，方向并不确定",
             "caveats": [
                 "这是关注度雷达，不代表看多",
-                "成交量用原始值、不复权；均量窗口 5 个交易日，不含当日",
+                f"成交量用原始值、不复权；均量窗口 {VOLUME_AVG_WINDOW} 个交易日，不含当日",
                 f"涨跌停按板块限幅判断：主板 {LIMIT_MAIN:g}%、创业板与科创板 {LIMIT_GROWTH:g}%、"
                 f"北交所 {LIMIT_BJ:g}%，留 {LIMIT_TOLERANCE:g} 个百分点容差",
             ],
@@ -300,7 +304,7 @@ class _OversoldRule:
 class _VolumeRule:
     """量比复用共享内核的 volume_surge 分支，避免选股另写一套均量逻辑。"""
 
-    window: int = 5
+    window: int = VOLUME_AVG_WINDOW
     threshold: float = 1.0
     type: str = "volume_surge"
 
@@ -631,7 +635,7 @@ def _run_trend(store: ParquetStore, trade_date: str, n: int) -> dict:
         if end - start < n + 1:
             continue
         highest = window.adj[end - 1 - n : end - 1].max()
-        average = window.volume[end - 6 : end - 1].mean()
+        average = window.volume[end - VOLUME_AVG_WINDOW - 1 : end - 1].mean()
         if not np.isfinite(highest) or highest <= 0:
             continue
         if not np.isfinite(average) or average <= 0:
@@ -822,7 +826,7 @@ def _run_volume(store: ParquetStore, trade_date: str, k: float) -> dict:
         if position is None or position > VOLUME_MAX_POSITION:
             continue
 
-        average = window.volume[end - 6 : end - 1].mean()
+        average = window.volume[end - VOLUME_AVG_WINDOW - 1 : end - 1].mean()
         if not np.isfinite(average) or average <= 0:
             continue
         ratio = window.volume[last] / average
