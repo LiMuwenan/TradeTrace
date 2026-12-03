@@ -11,11 +11,6 @@ import type { TransferDirection } from './types'
 /** 单笔转账金额上限：1 亿元 */
 export const MAX_TRANSFER_AMOUNT = 100_000_000
 
-export const TRANSFER_DIRECTION_OPTIONS: { value: TransferDirection; label: string }[] = [
-  { value: 'in', label: '转入' },
-  { value: 'out', label: '转出' },
-]
-
 export function transferDirectionLabel(direction: TransferDirection): string {
   return direction === 'in' ? '转入' : '转出'
 }

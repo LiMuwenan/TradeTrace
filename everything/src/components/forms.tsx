@@ -5,9 +5,9 @@ import { Button, Field, Pill, RowButton, Segmented, Sheet, SwitchRow } from '@/c
 import { useTrade } from '@/data/trade-context'
 import { availableBuys, tTradesBySell } from '@/data/stats'
 import {
-  TRANSFER_DIRECTION_OPTIONS,
   isTransferDateAllowed,
   parseTransferAmount,
+  transferDirectionLabel,
 } from '@/data/transfer'
 import type { TransactionKind, TransactionTrade, TransferDirection } from '@/data/types'
 import { colors, radius, spacing, typography } from '@/theme/tokens'
@@ -17,6 +17,11 @@ const TYPE_OPTIONS: { value: TransactionKind; label: string }[] = [
   { value: '买入', label: '买入' },
   { value: '卖出', label: '卖出' },
   { value: '股息', label: '股息' },
+]
+
+const DIRECTION_OPTIONS: { value: TransferDirection; label: string }[] = [
+  { value: 'in', label: transferDirectionLabel('in') },
+  { value: 'out', label: transferDirectionLabel('out') },
 ]
 
 function parseNumber(value: string): number | undefined {
@@ -379,7 +384,6 @@ export function TransferForm({ visible, onClose }: { visible: boolean; onClose: 
     setNote('')
     setErrors({})
     // 只在打开时重置：accounts 变化（如保存后刷新）不该打断正在填的表单
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible])
 
   function submit() {
@@ -434,7 +438,7 @@ export function TransferForm({ visible, onClose }: { visible: boolean; onClose: 
           <View style={{ height: spacing.lg }} />
 
           <Text style={styles.fieldLabel}>方向</Text>
-          <Segmented options={TRANSFER_DIRECTION_OPTIONS} value={direction} onChange={setDirection} />
+          <Segmented options={DIRECTION_OPTIONS} value={direction} onChange={setDirection} />
           <View style={{ height: spacing.lg }} />
 
           <Field

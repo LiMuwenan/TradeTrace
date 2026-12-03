@@ -262,10 +262,26 @@ describe('转账与收益口径完全隔离', () => {
   })
 
   it('转账倒序：日期新的在上，同日按创建时间兜底', () => {
-    const state = withTransfers()
-    const rows = transfersDesc(state)
+    const base = buildState()
+    const accountId = base.accounts[0].id
+    let state = addTransfer(
+      base,
+      { accountId, direction: 'in', amount: 50000, date: '2026-01-01' },
+      T1,
+    )
+    state = addTransfer(
+      state,
+      { accountId, direction: 'out', amount: 12000.5, date: '2026-01-04' },
+      T2,
+    )
+    // 与第一笔同一天、但创建更晚：同日期时它应排在前面
+    state = addTransfer(
+      state,
+      { accountId, direction: 'in', amount: 7000, date: '2026-01-01' },
+      T3,
+    )
 
-    expect(rows.map((row) => row.amount)).toEqual([12000.5, 50000])
+    expect(transfersDesc(state).map((row) => row.amount)).toEqual([12000.5, 7000, 50000])
   })
 
   it('墓碑转账不出现在列表里', () => {

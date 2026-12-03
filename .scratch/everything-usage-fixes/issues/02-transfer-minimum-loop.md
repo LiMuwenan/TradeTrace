@@ -26,6 +26,8 @@
 - **页面**：`src/app/transfers.tsx` 独立页（倒序列表 + FAB + 空状态 + 「不计入收益」副标题）；`components/forms.tsx` 新增 `TransferForm`（账户 chip 单选 / 方向分段控件 / 金额 / 日期 + 「今天」/ 备注）。入口暂时放在首页「账户」区标题右侧的「银证转账」，等 03 做小卡时再收敛。
 - **倒序口径**：`stats.ts` 新增 `sortTransfersDesc` / `transfersDesc`，日期倒序 → 同日按 `createdAt` → `id` 兜底，多次渲染顺序稳定。汇总三数留给 03，这里不提前算。
 - **测试**：23 个文件 193 条用例全绿（本票新增 27 条：transfer 9、state 4、stats 3、diff 3、persist 3、schema 2、mappers 3）。防回归重点是「转账不进入收益」——把同一份混合数据的转账摘掉得到「只有交易」副本，逐项断言 `mergedProfit`、`accountProfit`、`stockProfit`、`stockSummary`、`stockCycleSummary`、`accountRows`、`tTradeDetails` 完全相等。
-- **验证**：`npx tsc --noEmit` 0 error；`npx vitest run` 193/193 通过；`npx expo export -p android` 成功（1224 modules，2.9MB hbc）。
+- **验证**：`npx tsc --noEmit` 0 error；`npx vitest run` 194/194 通过；`npx expo export -p android` 成功（1224 modules，2.9MB hbc）。
+- **审查回补（code-review 双轴）**：库层给 `amount` 补 `CHECK (amount > 0)`（原先只有 `direction` 有 CHECK，绕过表单的写入能存 0/负数）；老库用例改成整份 `sampleState` 导入后断言五张表行数都不丢（原来只塞了一个账户）；倒序用例补上「同日期按 `createdAt` 兜底」的真实覆盖（原来两笔不同日期，那一支没跑到）；方向选项从 `data/transfer.ts` 移回 `forms.tsx`（label 是 UI 关注点，与既有 `TYPE_OPTIONS` 同层），顺手删掉仓库里并不存在的 eslint 抑制注释。
+- **审查留下不动的两条**：`transfers.legacy_id` 列保留——`Transfer` 继承 `EntityMeta`，与其余四张表保持同一套映射与 diff 字段表；`normalizeTransfer` 只做结构校验（金额 > 0、方向合法、日期非空），不套「上限 1 亿 / 不许未来」——那两条是**表单输入规则**，写进读库路径会把云端备份里的大额或时钟偏差记录静默丢掉。
 - **未做的验证**：Android 真机走查（本机无设备）。真机验收看三条：老库升级后转账页可用且原数据还在；未来日期被拦并有文案；杀掉 App 重开列表还在。
 - **留给 03**：账户筛选、转入/转出/净额三数、编辑删除（含二次确认）、首页小卡与收益卡说明行；首页入口位置届时收敛到小卡。

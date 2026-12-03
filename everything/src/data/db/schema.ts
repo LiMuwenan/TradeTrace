@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS transfers (
   id         TEXT PRIMARY KEY,
   account_id TEXT    NOT NULL REFERENCES accounts(id),
   direction  TEXT    NOT NULL CHECK (direction IN ('in','out')),
-  amount     REAL    NOT NULL,
+  amount     REAL    NOT NULL CHECK (amount > 0),
   date       TEXT    NOT NULL,
   note       TEXT,
   created_at TEXT    NOT NULL,
