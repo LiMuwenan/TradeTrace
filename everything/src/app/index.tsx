@@ -102,12 +102,20 @@ export default function HomeScreen() {
 
       <SectionTitle
         right={
-          <Button
-            label="管理账户"
-            variant="ghost"
-            small
-            onPress={() => router.push('/accounts')}
-          />
+          <View style={styles.sectionActions}>
+            <Button
+              label="银证转账"
+              variant="ghost"
+              small
+              onPress={() => router.push('/transfers')}
+            />
+            <Button
+              label="管理账户"
+              variant="ghost"
+              small
+              onPress={() => router.push('/accounts')}
+            />
+          </View>
         }
       >
         账户
@@ -219,6 +227,7 @@ const styles = StyleSheet.create({
   },
   heroMetaLabel: { ...typography.caption, color: '#8F949D', marginTop: 2 },
   list: { gap: spacing.sm },
+  sectionActions: { flexDirection: 'row', gap: spacing.xs },
   accountCard: {
     flexDirection: 'row',
     alignItems: 'center',

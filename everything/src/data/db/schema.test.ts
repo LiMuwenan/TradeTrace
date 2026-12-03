@@ -16,7 +16,7 @@ describe('ensureSchema', () => {
     await ensureSchema(db)
 
     expect(await readUserVersion(db)).toBe(SCHEMA_VERSION)
-    const tables = ['meta', 'accounts', 'stocks', 'transactions', 't_trades'] as const
+    const tables = ['meta', 'accounts', 'stocks', 'transactions', 't_trades', 'transfers'] as const
     for (const table of tables) {
       expect(await countRows(db, table)).toBe(0)
     }
@@ -44,6 +44,41 @@ describe('ensureSchema', () => {
     await ensureSchema(db)
 
     expect(await countRows(db, 'accounts')).toBe(1)
+    db.close()
+  })
+
+  it('版本落后的老库打开后自动补表，原有数据一行不丢', async () => {
+    const db = openNodeDatabase()
+    await ensureSchema(db)
+    await db.runAsync('INSERT INTO accounts (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)', [
+      'acc-old',
+      '老账户',
+      '2026-11-01T00:00:00.000Z',
+      '2026-11-01T00:00:00.000Z',
+    ])
+    // 还原成「01 版 App 写下的库」：没有 transfers 表，user_version 停在 1
+    await db.execAsync('DROP TABLE transfers')
+    await db.execAsync('PRAGMA user_version = 1')
+    expect(await readUserVersion(db)).toBe(1)
+
+    await ensureSchema(db)
+
+    expect(await readUserVersion(db)).toBe(SCHEMA_VERSION)
+    expect(await countRows(db, 'accounts')).toBe(1)
+    expect(await countRows(db, 'transfers')).toBe(0)
+    db.close()
+  })
+
+  it('转账的 direction 只接受 in / out', async () => {
+    const db = openNodeDatabase()
+    await ensureSchema(db)
+    await importFullState(db, sampleState())
+    await expect(
+      db.runAsync(
+        'INSERT INTO transfers (id, account_id, direction, amount, date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ['tr-bad', 'acc-1', '转入', 100, '2026-11-01', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'],
+      ),
+    ).rejects.toThrow(/CHECK/i)
     db.close()
   })
 

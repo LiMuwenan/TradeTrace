@@ -4,7 +4,14 @@ import type { ReactNode } from 'react'
 import { bootstrapStore, commitTradeState } from './db/store'
 import * as mutations from './state'
 import { createEmptyState } from './types'
-import type { Stock, TradeState, TransactionInput, TransactionTrade, TTrade } from './types'
+import type {
+  Stock,
+  TradeState,
+  TransactionInput,
+  TransactionTrade,
+  TransferInput,
+  TTrade,
+} from './types'
 import { nowIso } from '@/utils/format'
 
 interface TradeActions {
@@ -19,6 +26,7 @@ interface TradeActions {
   createTTrade: (input: Pick<TTrade, 'buyTransactionId' | 'sellTransactionId' | 'shares'>) => void
   removeTTrade: (ttradeId: string) => void
   removeTTradesBySell: (sellId: string) => void
+  createTransfer: (input: TransferInput) => void
   /** 用合并后的状态整体替换本机数据（坚果云合并下载） */
   replaceState: (next: TradeState) => void
 }
@@ -103,6 +111,7 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       removeTTrade: (ttradeId) => commit((s, now) => mutations.deleteTTrade(s, ttradeId, now)),
       removeTTradesBySell: (sellId) =>
         commit((s, now) => mutations.deleteTTradesBySell(s, sellId, now)),
+      createTransfer: (input) => commit((s, now) => mutations.addTransfer(s, input, now)),
       // 整体替换不再回写：调用方（同步下载）拿到的状态本来就从新库文件读出来的，回写会把刚下载的内容覆盖掉
       replaceState: setLocal,
     }),

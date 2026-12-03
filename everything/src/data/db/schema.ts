@@ -1,7 +1,7 @@
 import type { Db } from './types'
 
 /** 表结构版本，写入 `PRAGMA user_version`。加表/改列时 +1 并在 `ensureSchema` 里补迁移分支 */
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 /**
  * 建表语句。全部带 `IF NOT EXISTS`，可重复执行。
@@ -81,6 +81,20 @@ CREATE TABLE IF NOT EXISTS t_trades (
 );
 CREATE INDEX IF NOT EXISTS idx_tt_buy  ON t_trades(buy_transaction_id);
 CREATE INDEX IF NOT EXISTS idx_tt_sell ON t_trades(sell_transaction_id);
+
+CREATE TABLE IF NOT EXISTS transfers (
+  id         TEXT PRIMARY KEY,
+  account_id TEXT    NOT NULL REFERENCES accounts(id),
+  direction  TEXT    NOT NULL CHECK (direction IN ('in','out')),
+  amount     REAL    NOT NULL,
+  date       TEXT    NOT NULL,
+  note       TEXT,
+  created_at TEXT    NOT NULL,
+  updated_at TEXT    NOT NULL,
+  deleted_at TEXT,
+  legacy_id  INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_transfers_account_date ON transfers(account_id, date);
 `
 
 async function readSchemaVersion(db: Db): Promise<number> {
@@ -91,6 +105,9 @@ async function readSchemaVersion(db: Db): Promise<number> {
 /**
  * 打开连接后调用：建表并把 `user_version` 推进到 `SCHEMA_VERSION`。
  * 已有的高版本库不降级，直接沿用——降级会丢数据。
+ *
+ * 版本落后时整段 DDL 重跑即可：所有语句都是 `IF NOT EXISTS`，**纯加表**的老库
+ * 会在这里补齐新表、原有数据一行不动。只有给已有表加列/改列才需要额外写迁移分支。
  */
 export async function ensureSchema(db: Db): Promise<void> {
   const current = await readSchemaVersion(db)

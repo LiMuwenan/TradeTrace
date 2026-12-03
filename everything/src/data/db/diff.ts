@@ -1,4 +1,4 @@
-import type { Account, Stock, TradeState, TransactionTrade, TTrade } from '../types'
+import type { Account, Stock, TradeState, TransactionTrade, Transfer, TTrade } from '../types'
 
 /**
  * 前后两份 `TradeState` 求差，产出「要写哪些行」。
@@ -24,6 +24,7 @@ export interface TradeChangeSet {
   stocks: CollectionChange<Stock>
   transactions: CollectionChange<TransactionTrade>
   tTrades: CollectionChange<TTrade>
+  transfers: CollectionChange<Transfer>
 }
 
 /**
@@ -82,6 +83,19 @@ const TTRADE_FIELDS: Record<keyof TTrade, true> = {
   buyTransactionId: true,
   sellTransactionId: true,
   shares: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+  legacyId: true,
+}
+
+const TRANSFER_FIELDS: Record<keyof Transfer, true> = {
+  id: true,
+  accountId: true,
+  direction: true,
+  amount: true,
+  date: true,
+  note: true,
   createdAt: true,
   updatedAt: true,
   deletedAt: true,
@@ -181,11 +195,19 @@ export function diffState(prev: TradeState, next: TradeState): TradeChangeSet {
     stocks: diffCollection(prev.stocks, next.stocks, STOCK_FIELDS),
     transactions: diffCollection(prev.transactions, next.transactions, TRANSACTION_FIELDS),
     tTrades: diffCollection(prev.tTrades, next.tTrades, TTRADE_FIELDS),
+    // 转账是可选集合：两边都可能没有这个键，缺失视为空集合
+    transfers: diffCollection(prev.transfers ?? [], next.transfers ?? [], TRANSFER_FIELDS),
   }
 }
 
 export function isNoopChange(change: TradeChangeSet): boolean {
-  const collections = [change.accounts, change.stocks, change.transactions, change.tTrades]
+  const collections = [
+    change.accounts,
+    change.stocks,
+    change.transactions,
+    change.tTrades,
+    change.transfers,
+  ]
   return (
     change.meta === null &&
     collections.every(

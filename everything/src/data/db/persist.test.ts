@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Db } from './types'
 import type { TradeState } from '../types'
 import { sampleState } from './fixtures'
-import { addTransaction } from '../state'
+import { addTransfer, addTransaction } from '../state'
 import { diffState, isNoopChange } from './diff'
 import { readStoredMeta } from './load'
 import { applyChangeSet, countOrphans, importFullState, importIfEmpty, writeTradeState } from './persist'
@@ -25,7 +25,7 @@ async function imported() {
 }
 
 describe('importFullState', () => {
-  it('四张表的行数与 state 一一对应，meta 记录版本信息', async () => {
+  it('各表的行数与 state 一一对应，meta 记录版本信息', async () => {
     const state = sampleState()
     const db = await freshDb()
     await importFullState(db, state)
@@ -34,6 +34,7 @@ describe('importFullState', () => {
     expect(await countRows(db, 'stocks')).toBe(state.stocks.length)
     expect(await countRows(db, 'transactions')).toBe(state.transactions.length)
     expect(await countRows(db, 't_trades')).toBe(state.tTrades.length)
+    expect(await countRows(db, 'transfers')).toBe(state.transfers?.length ?? 0)
     expect(await countRows(db, 'meta')).toBe(1)
 
     const meta = await readMeta(db)
@@ -175,6 +176,65 @@ describe('writeTradeState', () => {
     db.close()
   })
 
+  it('转账随 state 一起落库，含墓碑与备注', async () => {
+    const state = sampleState()
+    const db = await imported()
+
+    const rows = await db.getAllAsync<{
+      id: string
+      direction: string
+      amount: number
+      note: string | null
+      deleted_at: string | null
+    }>('SELECT id, direction, amount, note, deleted_at FROM transfers ORDER BY rowid')
+
+    expect(rows.map((row) => row.id)).toEqual(['tr-1', 'tr-2'])
+    expect(rows[0]).toEqual({
+      id: 'tr-1',
+      direction: 'in',
+      amount: 50000,
+      note: '工资卡转入',
+      deleted_at: null,
+    })
+    expect(rows[1]?.direction).toBe('out')
+    expect(rows[1]?.deleted_at).not.toBeNull()
+    expect(await countRows(db, 'transfers')).toBe(state.transfers?.length ?? 0)
+    db.close()
+  })
+
+  it('增量写入只写变化的那条转账，其余转账行不动', async () => {
+    const state = sampleState()
+    const db = await imported()
+
+    const next = addTransfer(
+      state,
+      { accountId: 'acc-1', direction: 'in', amount: 8888, date: '2026-11-06' },
+      '2026-11-06T00:00:00.000Z',
+    )
+    await applyChangeSet(db, diffState(state, next))
+
+    expect(await countRows(db, 'transfers')).toBe(3)
+    const added = await db.getAllAsync<{ amount: number; direction: string }>(
+      'SELECT amount, direction FROM transfers WHERE id = ?',
+      [next.transfers?.[2]?.id ?? ''],
+    )
+    expect(added[0]).toEqual({ amount: 8888, direction: 'in' })
+    db.close()
+  })
+
+  it('state 里消失的转账会从库里删掉（pruneMissing）', async () => {
+    const state = sampleState()
+    const db = await imported()
+    expect(await countRows(db, 'transfers')).toBe(2)
+
+    const next: TradeState = { ...state, transfers: [] }
+    await writeTradeState(db, next)
+
+    expect(await countRows(db, 'transfers')).toBe(0)
+    expect(await countRows(db, 'accounts')).toBe(next.accounts.length)
+    db.close()
+  })
+
   it('中途失败时整批回滚，库内不出现半更新', async () => {
     const state = sampleState()
     const db = await freshDb()
@@ -197,7 +257,12 @@ describe('writeTradeState', () => {
 describe('countOrphans', () => {
   it('干净数据没有孤儿', async () => {
     const db = await imported()
-    expect(await countOrphans(db)).toEqual({ stocks: 0, transactions: 0, tTrades: 0 })
+    expect(await countOrphans(db)).toEqual({
+      stocks: 0,
+      transactions: 0,
+      tTrades: 0,
+      transfers: 0,
+    })
     db.close()
   })
 

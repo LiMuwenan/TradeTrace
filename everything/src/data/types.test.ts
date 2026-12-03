@@ -79,6 +79,7 @@ describe('createEmptyState', () => {
       stocks: [],
       transactions: [],
       tTrades: [],
+      transfers: [],
     })
   })
 })

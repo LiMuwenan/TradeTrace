@@ -59,6 +59,28 @@ export interface TransactionTrade extends EntityMeta {
   note?: string
 }
 
+/** 银证转账方向：转入证券账户 / 转出到银行 */
+export type TransferDirection = 'in' | 'out'
+
+/**
+ * 银证转账：银行 ↔ 某个证券账户的资金进出。
+ *
+ * 刻意不关联股票、不带价格与股数：它只是「投了多少钱进去」的记录，
+ * 永远不进入 `transactionCost` / `mergedProfit` / 建仓周期 / 做T 分摊的任何一条路径。
+ */
+export interface Transfer extends EntityMeta {
+  accountId: string
+  direction: TransferDirection
+  /** 恒为正数，两位小数；方向由 `direction` 表达 */
+  amount: number
+  /** 转账日期 yyyy-MM-dd */
+  date: string
+  note?: string
+}
+
+/** 新增转账时由 state 层补齐 id / createdAt / updatedAt */
+export type TransferInput = Omit<Transfer, 'id' | 'createdAt' | 'updatedAt'>
+
 /** 做T关联：一笔卖出 ←→ 一笔买入的份额 */
 export interface TTrade extends EntityMeta {
   buyTransactionId: string
@@ -78,6 +100,11 @@ export interface TradeState {
   stocks: Stock[]
   transactions: TransactionTrade[]
   tTrades: TTrade[]
+  /**
+   * 银证转账。按**可选集合**处理：本字段之前的版本写下的库与云端备份里没有这个键，
+   * 读取侧一律 `?? []` 兜底，不因缺字段把整份数据判成非法。
+   */
+  transfers?: Transfer[]
 }
 
 export function createEmptyState(deviceId = '', updatedAt = ''): TradeState {
@@ -90,6 +117,7 @@ export function createEmptyState(deviceId = '', updatedAt = ''): TradeState {
     stocks: [],
     transactions: [],
     tTrades: [],
+    transfers: [],
   }
 }
 

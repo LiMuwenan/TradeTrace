@@ -7,7 +7,13 @@ import type { Db } from './types'
 export type TestDb = ReturnType<typeof openNodeDatabase>
 
 /** 表名收窄成联合类型，避免把任意字符串拼进 SQL */
-export type TestTable = 'meta' | 'accounts' | 'stocks' | 'transactions' | 't_trades'
+export type TestTable =
+  | 'meta'
+  | 'accounts'
+  | 'stocks'
+  | 'transactions'
+  | 't_trades'
+  | 'transfers'
 
 /**
  * 开一个内存库并建表——与生产一致：`getDatabase()` 打开后第一件事就是 `ensureSchema`。

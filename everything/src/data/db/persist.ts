@@ -5,10 +5,12 @@ import {
   ACCOUNT_COLUMNS,
   STOCK_COLUMNS,
   TRANSACTION_COLUMNS,
+  TRANSFER_COLUMNS,
   TTRADE_COLUMNS,
   accountParams,
   stockParams,
   transactionParams,
+  transferParams,
   tTradeParams,
 } from './mappers'
 
@@ -32,6 +34,7 @@ export const UPSERT_ACCOUNT = buildUpsert('accounts', ACCOUNT_COLUMNS)
 export const UPSERT_STOCK = buildUpsert('stocks', STOCK_COLUMNS)
 export const UPSERT_TRANSACTION = buildUpsert('transactions', TRANSACTION_COLUMNS)
 export const UPSERT_TTRADE = buildUpsert('t_trades', TTRADE_COLUMNS)
+export const UPSERT_TRANSFER = buildUpsert('transfers', TRANSFER_COLUMNS)
 
 export const UPSERT_META = `INSERT INTO meta (id, device_id, revision, updated_at) VALUES (1, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
@@ -43,14 +46,15 @@ ON CONFLICT(id) DO UPDATE SET
  * 把变更集写进库：单事务，任一语句失败则整批回滚。
  *
  * 顺序是刻意的：
- * - 删除按 **子表 → 父表**（先清 `t_trades` 再清流水、股票、账户），否则外键会拦；
- * - 写入按 **父表 → 子表**（先账户再股票、流水、做T），新行的外键才找得到目标。
+ * - 删除按 **子表 → 父表**（先清 `t_trades`、`transfers` 再清流水、股票、账户），否则外键会拦；
+ * - 写入按 **父表 → 子表**（先账户再股票、流水、做T、转账），新行的外键才找得到目标。
  */
 export async function applyChangeSet(db: Db, change: TradeChangeSet): Promise<void> {
   // 关外键的原因与全量写入相同：库里可能残留历史孤儿行，被更新时外键会拒绝整批写入
   await withForeignKeysDisabled(db, () =>
     db.withTransactionAsync(async () => {
       await deleteMany(db, 't_trades', change.tTrades.deletes)
+      await deleteMany(db, 'transfers', change.transfers.deletes)
       await deleteMany(db, 'transactions', change.transactions.deletes)
       await deleteMany(db, 'stocks', change.stocks.deletes)
       await deleteMany(db, 'accounts', change.accounts.deletes)
@@ -59,6 +63,7 @@ export async function applyChangeSet(db: Db, change: TradeChangeSet): Promise<vo
       await upsertAll(db, UPSERT_STOCK, stockParams, change.stocks)
       await upsertAll(db, UPSERT_TRANSACTION, transactionParams, change.transactions)
       await upsertAll(db, UPSERT_TTRADE, tTradeParams, change.tTrades)
+      await upsertAll(db, UPSERT_TRANSFER, transferParams, change.transfers)
 
       if (change.meta) {
         await db.runAsync(UPSERT_META, [
@@ -71,7 +76,7 @@ export async function applyChangeSet(db: Db, change: TradeChangeSet): Promise<vo
   )
 }
 
-type SqlTable = 'accounts' | 'stocks' | 'transactions' | 't_trades'
+type SqlTable = 'accounts' | 'stocks' | 'transactions' | 't_trades' | 'transfers'
 
 async function deleteMany(db: Db, table: SqlTable, ids: string[]): Promise<void> {
   for (const id of ids) {
@@ -111,6 +116,9 @@ async function writeAll(db: Db, state: TradeState): Promise<void> {
   for (const tTrade of state.tTrades) {
     await db.runAsync(UPSERT_TTRADE, tTradeParams(tTrade))
   }
+  for (const transfer of state.transfers ?? []) {
+    await db.runAsync(UPSERT_TRANSFER, transferParams(transfer))
+  }
   await db.runAsync(UPSERT_META, [state.deviceId, state.revision, state.updatedAt] as SqlParam[])
   await pruneMissing(db, state)
 }
@@ -127,6 +135,7 @@ async function writeAll(db: Db, state: TradeState): Promise<void> {
 async function pruneMissing(db: Db, state: TradeState): Promise<void> {
   const plan: [string, Set<string>][] = [
     ['t_trades', new Set(state.tTrades.map((item) => item.id))],
+    ['transfers', new Set((state.transfers ?? []).map((item) => item.id))],
     ['transactions', new Set(state.transactions.map((item) => item.id))],
     ['stocks', new Set(state.stocks.map((item) => item.id))],
     ['accounts', new Set(state.accounts.map((item) => item.id))],
@@ -172,6 +181,8 @@ export interface OrphanSummary {
   transactions: number
   /** `t_trades` 任一端指向不存在的交易 */
   tTrades: number
+  /** `transfers.account_id` 指向不存在的账户 */
+  transfers: number
 }
 
 const ORPHAN_QUERIES: [keyof OrphanSummary, string][] = [
@@ -186,6 +197,10 @@ const ORPHAN_QUERIES: [keyof OrphanSummary, string][] = [
      WHERE buy_transaction_id NOT IN (SELECT id FROM transactions)
         OR sell_transaction_id NOT IN (SELECT id FROM transactions)`,
   ],
+  [
+    'transfers',
+    'SELECT COUNT(*) AS n FROM transfers WHERE account_id NOT IN (SELECT id FROM accounts)',
+  ],
 ]
 
 /**
@@ -193,7 +208,7 @@ const ORPHAN_QUERIES: [keyof OrphanSummary, string][] = [
  * 这类数据不该让用户升不上来——导入时关外键放行，事后报数。
  */
 export async function countOrphans(db: Db): Promise<OrphanSummary> {
-  const summary: OrphanSummary = { stocks: 0, transactions: 0, tTrades: 0 }
+  const summary: OrphanSummary = { stocks: 0, transactions: 0, tTrades: 0, transfers: 0 }
   for (const [key, sql] of ORPHAN_QUERIES) {
     const rows = await db.getAllAsync<{ n: number }>(sql)
     summary[key] = rows[0]?.n ?? 0

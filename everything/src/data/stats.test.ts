@@ -8,15 +8,18 @@ import {
   sortTransactionsAsc,
   sortTransactionsDesc,
   stockCycleSummary,
+  stockProfit,
   stockSummary,
   stockTransactions,
   tTradeDetails,
   tTradeProfit,
+  transfersDesc,
 } from './stats'
 import {
   addAccount,
   addStock,
   addTransaction,
+  addTransfer,
   addTTrade,
   deleteAccount,
   deleteStock,
@@ -218,5 +221,58 @@ describe('软删除过滤', () => {
     expect(deleted.stocks.filter((item) => !item.deletedAt)).toHaveLength(0)
     expect(mergedProfit(deleted)).toBe(0)
     expect(stockTransactions(deleted, local.stocks[0].id)).toHaveLength(0)
+  })
+})
+
+describe('转账与收益口径完全隔离', () => {
+  /** 在同一份交易数据上叠两笔转账，逐项断言六个指标一个数都不变 */
+  function withTransfers(): TradeState {
+    const base = buildState()
+    const accountId = base.accounts[0].id
+    const first = addTransfer(
+      base,
+      { accountId, direction: 'in', amount: 50000, date: '2026-01-01' },
+      T3,
+    )
+    return addTransfer(
+      first,
+      { accountId, direction: 'out', amount: 12000.5, date: '2026-01-04' },
+      T3,
+    )
+  }
+
+  it('收益、成本、建仓周期与做T 分摊都不受转账影响', () => {
+    const mixed = withTransfers()
+    // 同一份数据的「只有交易」版本：只把转账摘掉，账户与股票 ID 完全一致
+    const base: TradeState = { ...mixed, transfers: [] }
+    const stockId = mixed.stocks[0].id
+    const accountId = mixed.accounts[0].id
+
+    expect(mergedProfit(mixed)).toBe(mergedProfit(base))
+    expect(accountProfit(mixed, accountId)).toBe(accountProfit(base, accountId))
+    expect(stockProfit(mixed, stockId)).toBe(stockProfit(base, stockId))
+    expect(stockSummary(stockTransactions(mixed, stockId))).toEqual(
+      stockSummary(stockTransactions(base, stockId)),
+    )
+    expect(stockCycleSummary(stockTransactions(mixed, stockId))).toEqual(
+      stockCycleSummary(stockTransactions(base, stockId)),
+    )
+    expect(accountRows(mixed)).toEqual(accountRows(base))
+    expect(tTradeDetails(mixed, stockId)).toEqual(tTradeDetails(base, stockId))
+  })
+
+  it('转账倒序：日期新的在上，同日按创建时间兜底', () => {
+    const state = withTransfers()
+    const rows = transfersDesc(state)
+
+    expect(rows.map((row) => row.amount)).toEqual([12000.5, 50000])
+  })
+
+  it('墓碑转账不出现在列表里', () => {
+    const state = withTransfers()
+    const deleted = deleteAccount(state, state.accounts[0].id, T3)
+
+    expect(transfersDesc(state)).toHaveLength(2)
+    expect(transfersDesc(deleted)).toHaveLength(0)
   })
 })

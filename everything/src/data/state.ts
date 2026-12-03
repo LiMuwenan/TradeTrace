@@ -8,11 +8,16 @@ import type {
   TradeState,
   TransactionInput,
   TransactionTrade,
+  Transfer,
+  TransferInput,
   TTrade,
   TTradeInput,
 } from './types'
 
-type MutableLists = Pick<TradeState, 'accounts' | 'stocks' | 'transactions' | 'tTrades'>
+type MutableLists = Pick<
+  TradeState,
+  'accounts' | 'stocks' | 'transactions' | 'tTrades' | 'transfers'
+>
 
 /** 任何变更都推进快照版本，供同步合并判断新旧 */
 function touch(state: TradeState, now: string, patch: Partial<MutableLists>): TradeState {
@@ -59,7 +64,19 @@ export function deleteAccount(state: TradeState, accountId: string, now: string)
         transactionIds.has(item.buyTransactionId) || transactionIds.has(item.sellTransactionId),
       now,
     ),
+    // 转账归属账户：账户删了，这些钱也就不该再出现在任何视图里
+    transfers: tombstone(state.transfers ?? [], (item) => item.accountId === accountId, now),
   })
+}
+
+export function addTransfer(state: TradeState, input: TransferInput, now: string): TradeState {
+  const transfer: Transfer = {
+    ...input,
+    id: createId(),
+    createdAt: now,
+    updatedAt: now,
+  }
+  return touch(state, now, { transfers: [...(state.transfers ?? []), transfer] })
 }
 
 export function addStock(state: TradeState, input: StockInput, now: string): TradeState {

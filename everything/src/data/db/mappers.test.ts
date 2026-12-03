@@ -5,6 +5,7 @@ import {
   ACCOUNT_COLUMNS,
   STOCK_COLUMNS,
   TRANSACTION_COLUMNS,
+  TRANSFER_COLUMNS,
   TTRADE_COLUMNS,
   accountFromRow,
   accountParams,
@@ -14,6 +15,8 @@ import {
   tTradeParams,
   transactionFromRow,
   transactionParams,
+  transferFromRow,
+  transferParams,
 } from './mappers'
 import type { SqlParam } from './types'
 
@@ -76,6 +79,12 @@ describe('mappers 往返', () => {
     const tTrade = sample.tTrades[0]
     expect(tTradeFromRow(rowFrom(TTRADE_COLUMNS, tTradeParams(tTrade)))).toEqual(tTrade)
   })
+
+  it('转账：含 note / legacyId / 墓碑的往返一致', () => {
+    for (const transfer of sample.transfers ?? []) {
+      expect(transferFromRow(rowFrom(TRANSFER_COLUMNS, transferParams(transfer)))).toEqual(transfer)
+    }
+  })
 })
 
 describe('mappers 边界', () => {
@@ -117,5 +126,17 @@ describe('mappers 边界', () => {
     expect(row.source_ref).toBeNull()
     expect(row.note).toBeNull()
     expect(params).not.toContain('undefined')
+  })
+
+  it('转账：direction 是脏数据时抛错', () => {
+    const transfer = (sampleState().transfers ?? [])[0]
+    const row = rowFrom(TRANSFER_COLUMNS, transferParams(transfer))
+    expect(() => transferFromRow({ ...row, direction: '转入' })).toThrow(/direction/)
+  })
+
+  it('转账：金额列缺失时报错，不静默变成 0', () => {
+    const transfer = (sampleState().transfers ?? [])[0]
+    const row = rowFrom(TRANSFER_COLUMNS, transferParams(transfer))
+    expect(() => transferFromRow({ ...row, amount: null })).toThrow(/amount/)
   })
 })

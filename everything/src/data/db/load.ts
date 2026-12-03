@@ -1,5 +1,11 @@
 import type { TradeState } from '../types'
-import { accountFromRow, stockFromRow, tTradeFromRow, transactionFromRow } from './mappers'
+import {
+  accountFromRow,
+  stockFromRow,
+  transferFromRow,
+  tTradeFromRow,
+  transactionFromRow,
+} from './mappers'
 import type { Row } from './mappers'
 import type { Db } from './types'
 
@@ -20,7 +26,7 @@ export async function readStoredMeta(db: Db): Promise<StoredMeta | null> {
 }
 
 /**
- * 四张表组装回 `TradeState`；`meta` 不存在时返回 `null`（表示还没迁移过）。
+ * 五张表组装回 `TradeState`；`meta` 不存在时返回 `null`（表示还没迁移过）。
  *
  * `ORDER BY rowid` 是刻意的：写入按数组顺序插入，upsert 不改变既有行的 rowid，
  * 所以 rowid 顺序还原出来的就是原来的数组顺序。账户/股票页面的展示顺序依赖它。
@@ -36,6 +42,7 @@ export async function readTradeState(db: Db): Promise<TradeState | null> {
   const stocks = await db.getAllAsync<Row>('SELECT * FROM stocks ORDER BY rowid')
   const transactions = await db.getAllAsync<Row>('SELECT * FROM transactions ORDER BY rowid')
   const tTrades = await db.getAllAsync<Row>('SELECT * FROM t_trades ORDER BY rowid')
+  const transfers = await db.getAllAsync<Row>('SELECT * FROM transfers ORDER BY rowid')
 
   return {
     schemaVersion: 2,
@@ -46,5 +53,6 @@ export async function readTradeState(db: Db): Promise<TradeState | null> {
     stocks: stocks.map(stockFromRow),
     transactions: transactions.map(transactionFromRow),
     tTrades: tTrades.map(tTradeFromRow),
+    transfers: transfers.map(transferFromRow),
   }
 }

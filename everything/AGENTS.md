@@ -37,6 +37,7 @@ everything/
 │   │   ├── _layout.tsx      # 根布局：SafeAreaProvider + TradeProvider + Stack
 │   │   ├── index.tsx        # 账户总览（累计收益、账户列表）
 │   │   ├── accounts.tsx     # 账户管理
+│   │   ├── transfers.tsx    # 银证转账（记一笔 + 倒序列表）
 │   │   ├── account/[id].tsx # 账户详情（股票列表）
 │   │   ├── stock/[id].tsx   # 个股详情（交易流水、做T关联）
 │   │   ├── summary.tsx      # 收益统计（账户/个股/合并/做T）
@@ -47,6 +48,7 @@ everything/
 │   ├── data/                # 领域层，纯 TS，可单测
 │   │   ├── types.ts         # Account/Stock/TransactionTrade/TTrade/TradeState
 │   │   ├── stats.ts         # 收益统计口径（唯一权威实现）
+│   │   ├── transfer.ts      # 转账输入校验（金额 / 方向 / 日期）
 │   │   ├── state.ts         # 增删改与级联删除（纯函数）
 │   │   ├── legacy-storage.ts # 旧 JSON 的只读入口 + 迁移后改名留档（已不是日常读写路径）
 │   │   ├── db/              # SQLite 存储层（唯一真相源）
@@ -97,6 +99,7 @@ AI 产生的规划文档与执行文档**统一存放在本项目的 `docs/` 目
   - 总成本 = |累计费用 ÷ 持有股数|，总收益 = 累计费用
   - 清仓收益 = 总收益 − 持仓收益，**全部股息直接计入清仓收益**，不参与当前周期摊薄
 - 任何口径变更必须同步改 `stats.test.ts`，并说明对其它指标的影响。
+- 银证转账（`transfers`）只记银行 ↔ 账户的资金进出，**不参与收益、成本、建仓周期与做T 分摊**；删除账户时一并写墓碑。金额恒为正数，方向单独存。
 
 ## 开发标准
 

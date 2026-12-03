@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Text, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 
 import { Button, Field, Pill, RowButton, Segmented, Sheet, SwitchRow } from '@/components/ui'
 import { useTrade } from '@/data/trade-context'
 import { availableBuys, tTradesBySell } from '@/data/stats'
-import type { TransactionKind, TransactionTrade } from '@/data/types'
+import {
+  TRANSFER_DIRECTION_OPTIONS,
+  isTransferDateAllowed,
+  parseTransferAmount,
+} from '@/data/transfer'
+import type { TransactionKind, TransactionTrade, TransferDirection } from '@/data/types'
 import { colors, radius, spacing, typography } from '@/theme/tokens'
 import { formatNumber, formatPrice, isValidDateString, shortDate, todayString } from '@/utils/format'
 
@@ -320,6 +325,149 @@ export function TransactionForm({
   )
 }
 
+/** 账户单选：账户数量不定，用可换行的 chip 而不是分段控件 */
+function AccountChips({
+  accounts,
+  value,
+  onChange,
+}: {
+  accounts: { id: string; name: string }[]
+  value: string
+  onChange: (id: string) => void
+}) {
+  return (
+    <View style={styles.chips}>
+      {accounts.map((account) => {
+        const active = account.id === value
+        return (
+          <Pressable
+            key={account.id}
+            onPress={() => onChange(account.id)}
+            style={[styles.chip, active && styles.chipActive]}
+          >
+            <Text style={[styles.chipText, active && styles.chipTextActive]}>{account.name}</Text>
+          </Pressable>
+        )
+      })}
+    </View>
+  )
+}
+
+/**
+ * 记录一笔银证转账。金额恒为正数，方向由分段控件单独存；
+ * 校验规则在 `data/transfer.ts` 里，页面只负责把错误文案显示出来。
+ */
+export function TransferForm({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { state, actions } = useTrade()
+  const accounts = useMemo(
+    () => state.accounts.filter((account) => !account.deletedAt),
+    [state.accounts],
+  )
+  const [accountId, setAccountId] = useState('')
+  const [direction, setDirection] = useState<TransferDirection>('in')
+  const [amount, setAmount] = useState('')
+  const [date, setDate] = useState(todayString())
+  const [note, setNote] = useState('')
+  const [errors, setErrors] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    if (!visible) return
+    setAccountId(accounts[0]?.id ?? '')
+    setDirection('in')
+    setAmount('')
+    setDate(todayString())
+    setNote('')
+    setErrors({})
+    // 只在打开时重置：accounts 变化（如保存后刷新）不该打断正在填的表单
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible])
+
+  function submit() {
+    const nextErrors: Record<string, string> = {}
+    if (!accountId) nextErrors.account = '请选择账户'
+    const parsedAmount = parseTransferAmount(amount)
+    if (parsedAmount === null) {
+      nextErrors.amount = '金额需大于 0、最多两位小数，且不超过 1 亿'
+    }
+    if (!isTransferDateAllowed(date, todayString())) {
+      nextErrors.date = '日期需为 YYYY-MM-DD，且不能晚于今天'
+    }
+    setErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0 || parsedAmount === null) return
+
+    actions.createTransfer({
+      accountId,
+      direction,
+      amount: parsedAmount,
+      date,
+      note: note.trim() || undefined,
+    })
+    onClose()
+  }
+
+  return (
+    <Sheet
+      visible={visible}
+      title="记录转账"
+      onClose={onClose}
+      footer={
+        <>
+          <Button label="取消" variant="secondary" onPress={onClose} />
+          <Button label="保存" onPress={submit} disabled={accounts.length === 0} />
+        </>
+      }
+    >
+      {accounts.length === 0 ? (
+        <Text style={styles.hint}>还没有账户，请先在首页创建一个证券账户。</Text>
+      ) : (
+        <>
+          <Text style={styles.fieldLabel}>账户</Text>
+          <AccountChips
+            accounts={accounts}
+            value={accountId}
+            onChange={(id) => {
+              setAccountId(id)
+              setErrors((prev) => ({ ...prev, account: '' }))
+            }}
+          />
+          {errors.account ? <Text style={styles.error}>{errors.account}</Text> : null}
+          <View style={{ height: spacing.lg }} />
+
+          <Text style={styles.fieldLabel}>方向</Text>
+          <Segmented options={TRANSFER_DIRECTION_OPTIONS} value={direction} onChange={setDirection} />
+          <View style={{ height: spacing.lg }} />
+
+          <Field
+            label="金额"
+            value={amount}
+            onChangeText={(text) => {
+              setAmount(text)
+              setErrors((prev) => ({ ...prev, amount: '' }))
+            }}
+            keyboardType="decimal-pad"
+            placeholder="0.00"
+            error={errors.amount}
+          />
+          <Field
+            label="日期"
+            value={date}
+            onChangeText={(text) => {
+              setDate(text)
+              setErrors((prev) => ({ ...prev, date: '' }))
+            }}
+            placeholder="YYYY-MM-DD"
+            error={errors.date}
+          />
+          <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md }}>
+            <Button label="今天" variant="ghost" small onPress={() => setDate(todayString())} />
+          </View>
+          <Field label="备注" value={note} onChangeText={setNote} placeholder="可选，例如：工资卡转入" />
+        </>
+      )}
+    </Sheet>
+  )
+}
+
 export function TTradeForm({
   visible,
   stockId,
@@ -496,6 +644,19 @@ const styles = {
   },
   sellText: { ...typography.body, color: colors.ink } as const,
   hint: { ...typography.caption, color: colors.inkTertiary } as const,
+  error: { ...typography.caption, color: colors.profit, marginTop: 4 } as const,
+  chips: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: spacing.sm },
+  chip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.surface,
+  },
+  chipActive: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
+  chipText: { fontSize: 13, color: colors.inkSecondary },
+  chipTextActive: { color: colors.accent, fontWeight: '600' as const },
   buyRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
   buyTitle: { ...typography.body, color: colors.ink } as const,
   buySub: { ...typography.caption, color: colors.inkTertiary, marginTop: 2 } as const,
