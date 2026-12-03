@@ -1,0 +1,22 @@
+[
+  {
+    "check": "非法 preset 有就地提示",
+    "ok": true,
+    "detail": "Q  Quant Platform  A 股数据分析  工作区  控制台 服务状态 自选 股票筛选 均线位置 数据状态 运行记录  预警与规则  规则 预警列表"
+  },
+  {
+    "check": "非法 preset 不渲染说明面板",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "锚点不存在时提示未找到",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "锚点不存在时回到顶部",
+    "ok": true,
+    "detail": "0"
+  }
+]

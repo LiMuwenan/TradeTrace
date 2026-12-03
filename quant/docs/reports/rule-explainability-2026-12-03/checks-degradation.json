@@ -1,0 +1,72 @@
+[
+  {
+    "check": "[1440] 规则页说明失败提示",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 规则页失败仍可建规则",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 筛选页说明失败提示",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 失败时筛选仍可运行",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 缺 why 时显示暂无明细",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 两条规则同时保持展开",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 展开面板不改筛选结果",
+    "ok": true,
+    "detail": "40 / 40"
+  },
+  {
+    "check": "[1000] 规则页说明失败提示",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 规则页失败仍可建规则",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 筛选页说明失败提示",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 失败时筛选仍可运行",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 缺 why 时显示暂无明细",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 两条规则同时保持展开",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 展开面板不改筛选结果",
+    "ok": true,
+    "detail": "40 / 40"
+  }
+]

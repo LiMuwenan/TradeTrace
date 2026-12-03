@@ -1,0 +1,192 @@
+[
+  {
+    "check": "[1440] 突破不显示阈值输入",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 突破说明写明不需要阈值",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 卡片展开后按钮变收起",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 面板 aria-expanded=true",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 低估值面板含 PE/PB/PCF 门槛",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 低估值不适合含金融/地产/建筑",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] URL 直进 oversold 显示超跌条件",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 趋势行明细含后复权收盘对比",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 放量行明细含量比/涨跌幅/20 日位置/换手",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] /ma 面板不列前置过滤",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] /ma 固定说明用「当日读数」",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] /ma 明细按 MA 分组",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 锚点定位到量比",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1440] 说明里的术语可跳到锚点",
+    "ok": true,
+    "detail": "/glossary#volume-ratio"
+  },
+  {
+    "check": "[1440] 返回回到原页面",
+    "ok": true,
+    "detail": "/screen?preset=volume&k=2"
+  },
+  {
+    "check": "[1440] 筛选页无横向溢出",
+    "ok": true,
+    "detail": "0px"
+  },
+  {
+    "check": "[1440] 规则页无横向溢出",
+    "ok": true,
+    "detail": "0px"
+  },
+  {
+    "check": "[1440] 均线位置页无横向溢出",
+    "ok": true,
+    "detail": "0px"
+  },
+  {
+    "check": "[1440] 术语页无横向溢出",
+    "ok": true,
+    "detail": "0px"
+  },
+  {
+    "check": "[1000] 突破不显示阈值输入",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 突破说明写明不需要阈值",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 卡片展开后按钮变收起",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 面板 aria-expanded=true",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 低估值面板含 PE/PB/PCF 门槛",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 低估值不适合含金融/地产/建筑",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] URL 直进 oversold 显示超跌条件",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 趋势行明细含后复权收盘对比",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 放量行明细含量比/涨跌幅/20 日位置/换手",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] /ma 面板不列前置过滤",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] /ma 固定说明用「当日读数」",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] /ma 明细按 MA 分组",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 锚点定位到量比",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "check": "[1000] 说明里的术语可跳到锚点",
+    "ok": true,
+    "detail": "/glossary#volume-ratio"
+  },
+  {
+    "check": "[1000] 返回回到原页面",
+    "ok": true,
+    "detail": "/screen?preset=volume&k=2"
+  },
+  {
+    "check": "[1000] 筛选页无横向溢出",
+    "ok": true,
+    "detail": "0px"
+  },
+  {
+    "check": "[1000] 规则页无横向溢出",
+    "ok": true,
+    "detail": "0px"
+  },
+  {
+    "check": "[1000] 均线位置页无横向溢出",
+    "ok": true,
+    "detail": "0px"
+  },
+  {
+    "check": "[1000] 术语页无横向溢出",
+    "ok": true,
+    "detail": "0px"
+  }
+]
