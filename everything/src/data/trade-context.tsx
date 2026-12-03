@@ -10,6 +10,7 @@ import type {
   TradeState,
   TransactionInput,
   TransactionTrade,
+  Transfer,
   TransferInput,
   TTrade,
 } from './types'
@@ -30,6 +31,10 @@ interface TradeActions {
   removeTTrade: (ttradeId: string) => void
   removeTTradesBySell: (sellId: string) => void
   createTransfer: (input: TransferInput) => void
+  /** 编辑一笔转账：按 id 原地改写，只刷新 updatedAt */
+  updateTransfer: (transfer: Transfer) => void
+  /** 删除一笔转账：写墓碑，不是物理删除 */
+  removeTransfer: (transferId: string) => void
   /** 用合并后的状态整体替换本机数据（坚果云合并下载） */
   replaceState: (next: TradeState) => void
 }
@@ -116,6 +121,9 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       removeTTradesBySell: (sellId) =>
         commit((s, now) => mutations.deleteTTradesBySell(s, sellId, now)),
       createTransfer: (input) => commit((s, now) => mutations.addTransfer(s, input, now)),
+      updateTransfer: (transfer) => commit((s, now) => mutations.updateTransfer(s, transfer, now)),
+      removeTransfer: (transferId) =>
+        commit((s, now) => mutations.deleteTransfer(s, transferId, now)),
       // 整体替换不再回写：调用方（同步下载）拿到的状态本来就从新库文件读出来的，回写会把刚下载的内容覆盖掉
       replaceState: setLocal,
     }),

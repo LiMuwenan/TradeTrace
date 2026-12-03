@@ -8,12 +8,14 @@ import {
   addTTrade,
   deleteAccount,
   deleteStock,
+  deleteTransfer,
   deleteTTrade,
   deleteTTradesBySell,
   deleteTransaction,
   saveFeeConfig,
   updateStock,
   updateTransaction,
+  updateTransfer,
 } from './state'
 import { createEmptyState } from './types'
 import type { AccountFeeInput, TradeState } from './types'
@@ -217,6 +219,85 @@ describe('银证转账', () => {
 
     expect(next.transfers?.[0]).toBe(withTransfer.transfers?.[0])
     expect(next.transfers?.[0].deletedAt).toBeUndefined()
+  })
+
+  it('编辑转账写回同一行：保留 id 与 createdAt，刷新 updatedAt', () => {
+    const state = buildState()
+    const withTransfer = addTransfer(
+      state,
+      { accountId: state.accounts[0].id, direction: 'in', amount: 1000, date: '2026-01-05' },
+      T4,
+    )
+    const original = withTransfer.transfers?.[0]
+    if (!original) throw new Error('用例准备失败：没有转账')
+
+    const next = updateTransfer(
+      withTransfer,
+      { ...original, direction: 'out', amount: 800.5, note: '转回银行' },
+      T5,
+    )
+
+    expect(next.transfers).toHaveLength(1)
+    const updated = next.transfers?.[0]
+    expect(updated?.id).toBe(original.id)
+    expect(updated?.createdAt).toBe(T4)
+    expect(updated?.updatedAt).toBe(T5)
+    expect(updated?.direction).toBe('out')
+    expect(updated?.amount).toBe(800.5)
+    expect(updated?.note).toBe('转回银行')
+    expect(next.revision).toBe(withTransfer.revision + 1)
+    // 交易与做T完全不受影响
+    expect(next.transactions).toBe(withTransfer.transactions)
+    expect(next.tTrades).toBe(withTransfer.tTrades)
+  })
+
+  it('编辑一笔转账不碰同账户的其它转账', () => {
+    const state = buildState()
+    const accountId = state.accounts[0].id
+    const first = addTransfer(state, { accountId, direction: 'in', amount: 100, date: '2026-01-05' }, T4)
+    const second = addTransfer(first, { accountId, direction: 'in', amount: 200, date: '2026-01-05' }, T4)
+    const target = second.transfers?.[0]
+    if (!target) throw new Error('用例准备失败：没有转账')
+
+    const next = updateTransfer(second, { ...target, amount: 150 }, T5)
+
+    expect(next.transfers?.[0].amount).toBe(150)
+    expect(next.transfers?.[1]).toBe(second.transfers?.[1])
+  })
+
+  it('删除转账只写墓碑，不物理移除，也不动交易', () => {
+    const state = buildState()
+    const withTransfer = addTransfer(
+      state,
+      { accountId: state.accounts[0].id, direction: 'out', amount: 600, date: '2026-01-05' },
+      T4,
+    )
+    const transferId = withTransfer.transfers?.[0].id ?? ''
+
+    const next = deleteTransfer(withTransfer, transferId, T5)
+
+    expect(next.transfers).toHaveLength(1)
+    expect(next.transfers?.[0].deletedAt).toBe(T5)
+    expect(next.transfers?.[0].updatedAt).toBe(T5)
+    expect(next.transfers?.[0].amount).toBe(600)
+    expect(next.transactions).toBe(withTransfer.transactions)
+    expect(next.revision).toBe(withTransfer.revision + 1)
+  })
+
+  it('重复删除转账不覆盖首次墓碑时间', () => {
+    const state = buildState()
+    const withTransfer = addTransfer(
+      state,
+      { accountId: state.accounts[0].id, direction: 'in', amount: 600, date: '2026-01-05' },
+      T4,
+    )
+    const transferId = withTransfer.transfers?.[0].id ?? ''
+
+    const once = deleteTransfer(withTransfer, transferId, T4)
+    const twice = deleteTransfer(once, transferId, T5)
+
+    expect(twice.transfers?.[0].deletedAt).toBe(T4)
+    expect(twice.transfers?.[0].updatedAt).toBe(T4)
   })
 })
 

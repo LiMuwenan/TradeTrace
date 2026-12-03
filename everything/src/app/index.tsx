@@ -16,10 +16,18 @@ import {
   SectionTitle,
   Sheet,
 } from '@/components/ui'
-import { accountRows, mergedProfit } from '@/data/stats'
+import { accountRows, mergedProfit, transfersDesc } from '@/data/stats'
 import { useTrade } from '@/data/trade-context'
+import {
+  signedTransferAmount,
+  transferDirectionLabel,
+  transferTotals,
+} from '@/data/transfer'
 import { colors, radius, spacing, typography } from '@/theme/tokens'
-import { formatNumber } from '@/utils/format'
+import { formatNumber, formatSigned, shortDate } from '@/utils/format'
+
+/** 首页小卡只预览最近几笔，完整列表在转账页 */
+const RECENT_TRANSFER_COUNT = 4
 
 export default function HomeScreen() {
   const { state, ready, actions } = useTrade()
@@ -29,6 +37,8 @@ export default function HomeScreen() {
 
   const rows = useMemo(() => accountRows(state), [state])
   const total = useMemo(() => mergedProfit(state), [state])
+  const transfers = useMemo(() => transfersDesc(state), [state])
+  const transferNet = useMemo(() => transferTotals(transfers).net, [transfers])
   const holdingStocks = rows.reduce((sum, row) => sum + row.holdingCount, 0)
 
   function submitAccount() {
@@ -80,6 +90,7 @@ export default function HomeScreen() {
           {total >= 0 ? '+' : '-'}
           {formatNumber(Math.abs(total), 2)}
         </Text>
+        <Text style={styles.heroNote}>仅交易收益，不含银证转账</Text>
         <View style={styles.heroMetaRow}>
           <View style={styles.heroMeta}>
             <Text style={styles.heroMetaValue}>{rows.length}</Text>
@@ -156,6 +167,39 @@ export default function HomeScreen() {
         </View>
       )}
 
+      {transfers.length > 0 ? (
+        <RowButton onPress={() => router.push('/transfers')} style={styles.transferBlock}>
+          <Card style={styles.transferCard}>
+            <View style={styles.transferHeader}>
+              <View style={styles.flex}>
+                <Text style={styles.transferTitle}>银证转账</Text>
+                <Text style={styles.transferSubtitle}>净额与最近几笔 · 不计入收益</Text>
+              </View>
+              <View style={styles.transferNet}>
+                <Money value={transferNet} />
+                <Text style={styles.transferNetLabel}>净额</Text>
+              </View>
+            </View>
+
+            {transfers.slice(0, RECENT_TRANSFER_COUNT).map((transfer) => (
+              <View key={transfer.id} style={styles.transferRow}>
+                <Text style={styles.transferRowMeta}>
+                  {shortDate(transfer.date)} · {transferDirectionLabel(transfer.direction)}
+                </Text>
+                <Text style={styles.transferRowAmount}>
+                  {formatSigned(signedTransferAmount(transfer), 2)}
+                </Text>
+              </View>
+            ))}
+
+            <View style={styles.transferFooter}>
+              <Text style={styles.transferMore}>查看全部</Text>
+              <Text style={styles.chevron}>›</Text>
+            </View>
+          </Card>
+        </RowButton>
+      ) : null}
+
       <Text style={styles.footerNote}>
         数据保存在本机，可通过「设置」使用坚果云 WebDAV 同步；尚未连接 lianghua 后端。
       </Text>
@@ -226,6 +270,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   heroMetaLabel: { ...typography.caption, color: '#8F949D', marginTop: 2 },
+  heroNote: { ...typography.caption, color: '#8F949D', marginTop: spacing.sm },
   list: { gap: spacing.sm },
   sectionActions: { flexDirection: 'row', gap: spacing.xs },
   accountCard: {
@@ -240,6 +285,29 @@ const styles = StyleSheet.create({
   accountProfit: { alignItems: 'flex-end' },
   accountProfitLabel: { ...typography.caption, color: colors.inkTertiary, marginTop: 2 },
   chevron: { fontSize: 22, color: colors.inkTertiary, marginLeft: spacing.xs },
+  transferBlock: { marginTop: spacing.sm },
+  transferCard: { paddingVertical: spacing.lg },
+  transferHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  transferTitle: { ...typography.body, fontWeight: '600', color: colors.ink },
+  transferSubtitle: { ...typography.caption, color: colors.inkTertiary, marginTop: spacing.xs },
+  transferNet: { alignItems: 'flex-end' },
+  transferNetLabel: { ...typography.caption, color: colors.inkTertiary, marginTop: 2 },
+  transferRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.sm,
+  },
+  transferRowMeta: { ...typography.caption, color: colors.inkSecondary },
+  transferRowAmount: { ...typography.caption, ...typography.number, color: colors.ink },
+  transferFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: spacing.xs,
+    marginTop: spacing.md,
+  },
+  transferMore: { ...typography.caption, color: colors.accent },
   footerNote: {
     ...typography.caption,
     color: colors.inkTertiary,

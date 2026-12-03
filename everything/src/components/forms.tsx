@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Text, View } from 'react-native'
 
-import { Button, Divider, Field, Pill, RowButton, Segmented, Sheet, SwitchRow } from '@/components/ui'
+import {
+  Button,
+  ChipSelect,
+  Divider,
+  Field,
+  Pill,
+  RowButton,
+  Segmented,
+  Sheet,
+  SwitchRow,
+} from '@/components/ui'
 import {
   DEFAULT_FEE_FLAGS,
   REFERENCE_COMMISSION_BP,
@@ -26,6 +36,7 @@ import type {
   AccountFeeConfig,
   TransactionKind,
   TransactionTrade,
+  Transfer,
   TransferDirection,
 } from '@/data/types'
 import { colors, radius, spacing, typography } from '@/theme/tokens'
@@ -534,39 +545,21 @@ export function TransactionForm({
   )
 }
 
-/** 账户单选：账户数量不定，用可换行的 chip 而不是分段控件 */
-function AccountChips({
-  accounts,
-  value,
-  onChange,
-}: {
-  accounts: { id: string; name: string }[]
-  value: string
-  onChange: (id: string) => void
-}) {
-  return (
-    <View style={styles.chips}>
-      {accounts.map((account) => {
-        const active = account.id === value
-        return (
-          <Pressable
-            key={account.id}
-            onPress={() => onChange(account.id)}
-            style={[styles.chip, active && styles.chipActive]}
-          >
-            <Text style={[styles.chipText, active && styles.chipTextActive]}>{account.name}</Text>
-          </Pressable>
-        )
-      })}
-    </View>
-  )
-}
-
 /**
- * 记录一笔银证转账。金额恒为正数，方向由分段控件单独存；
+ * 记录或编辑一笔银证转账。金额恒为正数，方向由分段控件单独存；
  * 校验规则在 `data/transfer.ts` 里，页面只负责把错误文案显示出来。
+ *
+ * 传 `editing` 即为编辑：表单用它回填，保存时按 id 原地改写。
  */
-export function TransferForm({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+export function TransferForm({
+  visible,
+  editing = null,
+  onClose,
+}: {
+  visible: boolean
+  editing?: Transfer | null
+  onClose: () => void
+}) {
   const { state, actions } = useTrade()
   const accounts = useMemo(
     () => state.accounts.filter((account) => !account.deletedAt),
@@ -581,14 +574,14 @@ export function TransferForm({ visible, onClose }: { visible: boolean; onClose: 
 
   useEffect(() => {
     if (!visible) return
-    setAccountId(accounts[0]?.id ?? '')
-    setDirection('in')
-    setAmount('')
-    setDate(todayString())
-    setNote('')
+    setAccountId(editing?.accountId ?? accounts[0]?.id ?? '')
+    setDirection(editing?.direction ?? 'in')
+    setAmount(editing ? formatMoneyInput(editing.amount) : '')
+    setDate(editing?.date ?? todayString())
+    setNote(editing?.note ?? '')
     setErrors({})
-    // 只在打开时重置：accounts 变化（如保存后刷新）不该打断正在填的表单
-  }, [visible])
+    // 只在打开或切换编辑对象时重置：accounts 变化（如保存后刷新）不该打断正在填的表单
+  }, [visible, editing])
 
   function submit() {
     const nextErrors: Record<string, string> = {}
@@ -603,20 +596,25 @@ export function TransferForm({ visible, onClose }: { visible: boolean; onClose: 
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0 || parsedAmount === null) return
 
-    actions.createTransfer({
+    const payload = {
       accountId,
       direction,
       amount: parsedAmount,
       date,
       note: note.trim() || undefined,
-    })
+    }
+    if (editing) {
+      actions.updateTransfer({ ...editing, ...payload })
+    } else {
+      actions.createTransfer(payload)
+    }
     onClose()
   }
 
   return (
     <Sheet
       visible={visible}
-      title="记录转账"
+      title={editing ? '编辑转账' : '记录转账'}
       onClose={onClose}
       footer={
         <>
@@ -630,8 +628,8 @@ export function TransferForm({ visible, onClose }: { visible: boolean; onClose: 
       ) : (
         <>
           <Text style={styles.fieldLabel}>账户</Text>
-          <AccountChips
-            accounts={accounts}
+          <ChipSelect
+            options={accounts.map((account) => ({ value: account.id, label: account.name }))}
             value={accountId}
             onChange={(id) => {
               setAccountId(id)
@@ -859,18 +857,6 @@ const styles = {
     marginBottom: spacing.sm,
   } as const,
   error: { ...typography.caption, color: colors.profit, marginTop: 4 } as const,
-  chips: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: spacing.sm },
-  chip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.surface,
-  },
-  chipActive: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
-  chipText: { fontSize: 13, color: colors.inkSecondary },
-  chipTextActive: { color: colors.accent, fontWeight: '600' as const },
   buyRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
   buyTitle: { ...typography.body, color: colors.ink } as const,
   buySub: { ...typography.caption, color: colors.inkTertiary, marginTop: 2 } as const,

@@ -379,6 +379,50 @@ export function Segmented<T extends string>({
   )
 }
 
+/**
+ * 单选 chip 组：给「数量不定、文案长短不一」的取值用（账户选择、列表筛选），
+ * 等宽的分段控件只适合两三个短选项。
+ *
+ * `scroll` 为 true 时排成可横向滚动的一行（页面顶部的筛选条），
+ * 否则自动换行（表单里选账户）。`value` 允许为 `null`，用来表达「全部」这类未筛选状态。
+ */
+export function ChipSelect<T extends string | null>({
+  options,
+  value,
+  onChange,
+  scroll = false,
+}: {
+  options: { value: T; label: string }[]
+  value: T
+  onChange: (value: T) => void
+  scroll?: boolean
+}) {
+  const chips = options.map((option) => {
+    const active = option.value === value
+    return (
+      <Pressable
+        key={option.value ?? ''}
+        onPress={() => onChange(option.value)}
+        style={[styles.chip, active && styles.chipActive]}
+      >
+        <Text style={[styles.chipText, active && styles.chipTextActive]}>{option.label}</Text>
+      </Pressable>
+    )
+  })
+  if (scroll) {
+    return (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipRow}
+      >
+        {chips}
+      </ScrollView>
+    )
+  }
+  return <View style={styles.chipWrap}>{chips}</View>
+}
+
 export function SwitchRow({
   label,
   description,
@@ -672,6 +716,27 @@ const styles = StyleSheet.create({
   segmentActive: { backgroundColor: colors.surface },
   segmentText: { fontSize: 13, fontWeight: '500', color: colors.inkSecondary },
   segmentTextActive: { color: colors.ink, fontWeight: '600' },
+  chipRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  chip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.surface,
+  },
+  chipActive: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
+  chipText: { fontSize: 13, color: colors.inkSecondary },
+  chipTextActive: { color: colors.accent, fontWeight: '600' },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
