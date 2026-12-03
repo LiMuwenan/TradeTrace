@@ -4,13 +4,23 @@ import { useRouter } from 'vue-router'
 import { Loader2, RefreshCw, Star } from 'lucide-vue-next'
 import { fetchMaPositions, fetchWatchlist } from '../api/client'
 import { formatPrice } from '../lib/format'
+import { glossaryTerms, loadGlossaryTerms } from '../lib/glossary'
 import { ALIGN_LABELS, ALIGN_TONE, TOUCH_MARKS } from '../lib/ma'
+import { SCOPE_SUBJECT_MA } from '../lib/screeningScope'
+import {
+  loadScreeningPresets,
+  presetsById,
+  presetsError as presetsLoadError,
+  presetsLoading,
+} from '../lib/screeningPresets'
 import { cn } from '../lib/utils'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
 import Card from './ui/Card.vue'
 import CardContent from './ui/CardContent.vue'
+import PresetExplainPanel from './PresetExplainPanel.vue'
+import ScopeNote from './ScopeNote.vue'
 
 /**
  * 「均线位置」自选全景页（02 号票）：一张表看完自选里每只股票站在 MA5 / MA20 / MA60 的哪一侧。
@@ -18,6 +28,9 @@ import CardContent from './ui/CardContent.vue'
  * 数据只有一条来源：01 号票的 `GET /api/v1/ma-positions`（不带 `code` 即自选范围），
  * 与个股详情页卡片同一份响应，所以两边对同一只票同一天的数字必然一致。
  * 排序一律在前端本地做——服务端不固化顺序（spec「快照服务与接口」）。
+ *
+ * 说明面板（05 号票）不新增接口：`ma_touch` 方案的 `explain` 随 `GET /screenings` 下发，
+ * 与 `/screen?preset=ma_touch` 看到的是同一份元数据，两处不会各写一遍文案。
  */
 const WINDOWS = [5, 20, 60]
 // 默认参考 MA20：最常用的一条，打开页面就有最有信息量的顺序
@@ -34,6 +47,16 @@ const noMarketData = ref(false)
 // null = 默认（MA20 偏离绝对值降序）；给了窗口号即按该条均线的偏离绝对值排
 const sortWindow = ref(null)
 const sortDir = ref('desc')
+// 说明面板的展开态：纯展示，不进 URL，也不影响快照请求
+const explainOpen = ref(false)
+
+// 「均线到线」方案的说明就是筛选页那一套，同一份元数据，两端不各写一份
+const touchPreset = computed(() => presetsById.value.ma_touch || null)
+// 说明里的术语链接走共享词表（与 /screen 同一份），模板按数组传入
+const glossary = glossaryTerms
+// 只有「确实没有可渲染的说明」才降级；拿到过一次后刷新失败保留旧内容
+const explainFailed = computed(() => Boolean(presetsLoadError.value) && !touchPreset.value?.explain)
+const explainLoading = computed(() => presetsLoading.value && !touchPreset.value)
 
 const items = computed(() => snapshot.value?.items ?? [])
 const hasRows = computed(() => items.value.length > 0)
@@ -209,9 +232,19 @@ async function loadStockCount() {
   }
 }
 
+/**
+ * 说明元数据与术语表都与快照解耦：任一失败只影响说明区的文字/链接，
+ * 表格照常渲染——这是票面「面板展开不影响快照请求与结果」的落点。
+ */
+async function loadExplain(force = false) {
+  await loadScreeningPresets(force)
+  loadGlossaryTerms()
+}
+
 onMounted(() => {
   load()
   loadStockCount()
+  loadExplain()
 })
 </script>
 
@@ -226,6 +259,18 @@ onMounted(() => {
         <RefreshCw :class="cn('h-3.5 w-3.5', loading && 'animate-spin')" /> 刷新
       </Button>
     </div>
+
+    <!-- 与 /screen 同一句，只换主语；不可关闭 -->
+    <ScopeNote :subject="SCOPE_SUBJECT_MA" />
+    <PresetExplainPanel
+      v-model:open="explainOpen"
+      :summary="touchPreset?.description"
+      :explain="touchPreset?.explain"
+      :terms="glossary"
+      :loading="explainLoading"
+      :failed="explainFailed"
+      @retry="loadExplain(true)"
+    />
 
     <p
       v-if="showErrorBar"

@@ -350,6 +350,8 @@ def test_conditions_match_the_actual_branches(local_settings):
     # 均线到线：四种方向都用 GLOSSARY 的用词，且明说不设阈值
     for touch in (TOUCH_CROSS_UP, TOUCH_CROSS_DOWN, TOUCH_UP, TOUCH_DOWN):
         assert TOUCH_LABELS[touch] in text["ma_touch"]
+    # 说明里要出现术语原名，前端 `GlossaryText` 才能把「均线到线」链到 /glossary#ma-touch
+    assert "均线到线" in text["ma_touch"]
     assert any("不设阈值" in caveat for caveat in explain["ma_touch"]["caveats"])
 
 
