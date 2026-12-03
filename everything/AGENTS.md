@@ -58,7 +58,8 @@ everything/
 │   │   └── sync.ts          # 同步编排：上传 / 准备下载 / 应用覆盖
 │   ├── theme/tokens.ts      # 颜色、间距、圆角、字体
 │   └── utils/               # format.ts（数字/日期）、navigation.ts（goBack）
-├── docs/                    # AI 规划与执行文档
+├── docs/                    # 项目文档
+│   ├── 打包与安装说明.md     # 四种构建 / 安装方式的命令与注意事项
 │   ├── plans/               # 规划文档（实施计划、任务拆解）
 │   └── execution/           # 执行文档（执行记录、验证结果）
 └── README.md                # 面向使用者的说明

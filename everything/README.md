@@ -29,6 +29,15 @@ npm run test       # vitest run
 
 本机未安装 Android SDK，Android 端当前通过 **Expo Go 扫码** 验证；需要独立 APK 时使用 EAS Build。
 
+## 打包与安装
+
+四种方式的完整命令与注意事项见 [`docs/打包与安装说明.md`](docs/打包与安装说明.md)：
+
+- EAS 远程构建下载 APK（`preview` / `production`）
+- 本地模拟器安装调试（`expo run:android`）
+- 本地 JKS 签名的 release APK（本机 Gradle 出包，密钥和构建都在本地）
+- USB 直连手机真机调试与 logcat 抓日志
+
 ## 已实现功能
 
 - 账户管理（增 / 删，删除级联清理股票、交易、做T）
