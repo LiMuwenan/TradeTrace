@@ -318,6 +318,7 @@ export function Field({
   maxLength,
   secure = false,
   autoCapitalize = 'sentences',
+  onBlur,
 }: {
   label: string
   value: string
@@ -329,6 +330,8 @@ export function Field({
   maxLength?: number
   secure?: boolean
   autoCapitalize?: 'none' | 'sentences'
+  /** 失焦回调：用于「清空当作未填」这类需要离开输入框才生效的规则 */
+  onBlur?: () => void
 }) {
   return (
     <View style={styles.field}>
@@ -343,6 +346,7 @@ export function Field({
         maxLength={maxLength}
         secureTextEntry={secure}
         autoCapitalize={autoCapitalize}
+        onBlur={onBlur}
         style={[styles.input, !!error && styles.inputError]}
       />
       {error ? <Text style={styles.fieldError}>{error}</Text> : null}
