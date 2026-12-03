@@ -45,7 +45,8 @@ everything/
 │   │   ├── ui.tsx           # 设计系统组件：Screen/TopBar/Card/Field/Button/Sheet/ConfirmDialog…
 │   │   └── forms.tsx        # 交易表单、做T表单
 │   ├── data/                # 领域层，纯 TS，可单测
-│   │   ├── types.ts         # Account/Stock/TransactionTrade/TTrade/TradeState
+│   │   ├── types.ts         # Account/Stock/TransactionTrade/TTrade/AccountFeeConfig/TradeState
+│   │   ├── fee-config.ts    # 费率单位换算（万分之）、输入解析与摘要文案
 │   │   ├── stats.ts         # 收益统计口径（唯一权威实现）
 │   │   ├── state.ts         # 增删改与级联删除（纯函数）
 │   │   ├── legacy-storage.ts # 旧 JSON 的只读入口 + 迁移后改名留档（已不是日常读写路径）
