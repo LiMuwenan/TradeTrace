@@ -2,6 +2,7 @@ import type { ParseResult, ParsedRow, SkippedRow } from './types'
 import type { OcrLine } from './types'
 import { assignColumn, fallbackAnchors, findHeaderAnchors, groupIntoBands } from './layout'
 import type { ColumnAnchors, RowBand } from './layout'
+import { AMOUNT_TOLERANCE } from './types'
 
 export const TEMPLATE_ZHESHANG = 'ths_zheshang_v1'
 export const TEMPLATE_GENERIC = 'ths_generic_v1'
@@ -17,8 +18,6 @@ interface OperationMatch {
   name: string
   tax: boolean
 }
-
-const AMOUNT_TOLERANCE = 0.02
 
 function clean(text: string): string {
   return text.replace(/\s+/g, ' ').trim()

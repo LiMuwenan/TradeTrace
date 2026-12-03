@@ -1,5 +1,8 @@
 import type { SourceRef, TransactionKind } from '../types'
 
+/** 成交金额的交叉校验容差（元）：OCR 读到的金额与「价格×数量±费用」允许差这么多 */
+export const AMOUNT_TOLERANCE = 0.02
+
 /** OCR 引擎输出的一个文本块（坐标单位为原图像素，左上角为原点） */
 export interface OcrLine {
   text: string
@@ -25,6 +28,8 @@ export interface ParsedRow {
   type: TransactionKind
   /** 归一化后的股票名称 */
   name: string
+  /** 行情字典映射出的代码；读不到或字典不可用时为空，代码不是必填 */
+  code?: string
   /** yyyy-MM-dd */
   date: string
   /** HH:mm，缺失为 '' */

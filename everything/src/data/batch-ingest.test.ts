@@ -256,6 +256,32 @@ describe('批量入库：幂等', () => {
     expect(again.state.revision).toBe(seeded.state.revision)
   })
 
+  it('允许重复时，与库内撞键的笔照样入库（确认页手动勾回）', () => {
+    const { state, accountId } = withAccount()
+    const once = ingestBatch(state, { accountId, trades: drafts([{}]) }, T1)
+    const twice = ingestBatch(
+      once.state,
+      { accountId, trades: drafts([{ allowDuplicate: true }]) },
+      T1,
+    )
+
+    expect(twice.inserted).toHaveLength(1)
+    expect(twice.skipped).toEqual([])
+    expect(twice.state.transactions).toHaveLength(2)
+  })
+
+  it('允许重复也不会把同一批内的两笔变成两条（截图重叠仍合并）', () => {
+    const { state, accountId } = withAccount()
+    const result = ingestBatch(
+      state,
+      { accountId, trades: drafts([{ allowDuplicate: true }, { allowDuplicate: true }]) },
+      T1,
+    )
+
+    expect(result.inserted).toHaveLength(1)
+    expect(result.skipped.map((item) => item.reason)).toEqual(['merged'])
+  })
+
   it('两只都没有代码的不同股票，同一天同价同量不算重复', () => {
     const { state, accountId } = withAccount()
     const result = ingestBatch(

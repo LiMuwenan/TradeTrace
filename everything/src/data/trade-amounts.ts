@@ -20,6 +20,23 @@ function roundToCents(value: number): number {
   return Math.round(value * 100) / 100
 }
 
+/**
+ * 成交净额口径：买入为「应付 = 成交额 + 手续费」，卖出为「实收 = 成交额 − 手续费」。
+ *
+ * 流水卡片与导入计划的金额交叉校验共用这一个算法；两边各写一遍，
+ * 就会出现「卡片算 1005、导入说金额不一致」这种自相矛盾。
+ */
+export function netTradeAmount(input: {
+  type: TransactionTrade['type']
+  price: number
+  shares: number
+  commission: number
+}): number {
+  const amount = roundToCents(input.price * Math.abs(input.shares))
+  const commission = roundToCents(input.commission)
+  return roundToCents(input.type === '买入' ? amount + commission : amount - commission)
+}
+
 export function tradeRowLines(trade: TransactionTrade): TradeAmountLine[] {
   if (trade.type === '股息') return []
 
@@ -27,7 +44,7 @@ export function tradeRowLines(trade: TransactionTrade): TradeAmountLine[] {
   const commission = roundToCents(trade.commission)
   const isBuy = trade.type === '买入'
   // 净额用已取整的两个数加减，保证卡片上「成交额 ± 手续费 = 应付/实收」当场对得上
-  const net = roundToCents(isBuy ? amount + commission : amount - commission)
+  const net = netTradeAmount(trade)
 
   return [
     { label: '成交额', value: amount },

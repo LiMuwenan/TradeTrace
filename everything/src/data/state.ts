@@ -1,7 +1,11 @@
-import { isValidDateString } from '../utils/format'
-
 import { createId } from './ids'
-import { computeDedupeKey, normalizeStockName, stockDedupeKey } from './types'
+import {
+  accountLiveDedupeKeys,
+  computeDedupeKey,
+  normalizeStockName,
+  stockDedupeKey,
+  tradeFieldIssues,
+} from './types'
 import type {
   Account,
   AccountFeeConfig,
@@ -286,19 +290,7 @@ function dedupeKeyFor(
  */
 function invalidDraftReason(draft: BatchTradeDraft): string | null {
   if (!draft.stockId && draft.stockName.trim() === '') return '股票名称为空'
-  if (!isValidDateString(draft.date)) return '交易日期缺失或不合法'
-  if (!Number.isFinite(draft.price) || draft.price < 0) return '价格不合法'
-  if (!Number.isFinite(draft.commission) || draft.commission < 0) return '手续费不合法'
-  if (!Number.isFinite(draft.shares)) return '股数不合法'
-  if (draft.type === '股息') {
-    if (draft.shares !== 0) return '股息行的股数必须为 0'
-    if (!Number.isFinite(draft.dividend ?? NaN)) return '股息金额缺失'
-    return null
-  }
-  if (draft.shares === 0) return '股数不能为 0'
-  if (draft.type === '买入' && draft.shares < 0) return '买入的股数必须为正'
-  if (draft.type === '卖出' && draft.shares > 0) return '卖出的股数必须为负'
-  return null
+  return tradeFieldIssues(draft)[0] ?? null
 }
 
 interface ResolvedStock {
@@ -379,16 +371,9 @@ export function ingestBatch(
 
   let stocks = [...state.stocks]
   const transactions = [...state.transactions]
-  // 判重只看**本账户**的活流水：同一只股票挂在两个账户下是两条独立记录，
-  // 拿全库判重会把另一个账户里的同价同量成交误当成本次的重复。
-  const accountStockIds = new Set(
-    state.stocks.filter((item) => item.accountId === input.accountId).map((item) => item.id),
-  )
-  const seenKeys = new Set(
-    transactions
-      .filter((item) => !item.deletedAt && accountStockIds.has(item.stockId))
-      .map((item) => item.dedupeKey),
-  )
+  // 判重只看**本账户**的活流水：同一只股票挂在两个账户下是两条独立记录。
+  // 作用域口径与导入计划共用 `accountLiveDedupeKeys`，两边不会各算一套。
+  const existingKeys = accountLiveDedupeKeys(state, input.accountId)
   /** 本批内首次出现该键的下标：用于把「截图重叠」与「库里已有」区分开 */
   const firstIndexByKey = new Map<string, number>()
   const inserted: TransactionTrade[] = []
@@ -416,12 +401,13 @@ export function ingestBatch(
       skipped.push({ index, reason: 'merged', detail: `与本次第 ${firstIndex + 1} 笔重复，已合并` })
       return
     }
-    if (seenKeys.has(dedupeKey)) {
+    // 确认页把「疑似已导入」的行手动勾回来时，允许撞库内已有键仍入库；
+    // 同批内撞键仍按截图重叠合并（上面的 firstIndexByKey），不受这个开关影响。
+    if (!draft.allowDuplicate && existingKeys.has(dedupeKey)) {
       skipped.push({ index, reason: 'duplicate', detail: `${stock.name} 同一笔已在库中，疑似已导入` })
       return
     }
     firstIndexByKey.set(dedupeKey, index)
-    seenKeys.add(dedupeKey)
     stocks = resolved.stocks
     if (resolved.created) createdStocks.push(stock)
 

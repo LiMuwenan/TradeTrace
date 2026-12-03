@@ -1,5 +1,7 @@
 /** 交易记录领域模型（与后端对接时作为 API DTO 的基础） */
 
+import { isValidDateString } from '../utils/format'
+
 export type TransactionKind = '买入' | '卖出' | '股息'
 
 /** 交易记录来源：手工录入 / OCR 识别 / 导入 */
@@ -220,6 +222,55 @@ export function computeDedupeKey(
 }
 
 /**
+ * 某账户内「活流水」的幂等键集合：判重的作用域口径。
+ *
+ * 导入计划（标疑似已导入）与批量入库（跳过撞键）共用这一份，
+ * 两边各自拼一遍的话，同一条流水会在一边算重复、另一边算新。
+ * 已写墓碑的流水不参与：删掉再导入应当能重新入账。
+ */
+export function accountLiveDedupeKeys(state: TradeState, accountId: string): Set<string> {
+  const stockIds = new Set(
+    state.stocks
+      .filter((stock) => stock.accountId === accountId && !stock.deletedAt)
+      .map((stock) => stock.id),
+  )
+  return new Set(
+    state.transactions
+      .filter((trade) => !trade.deletedAt && stockIds.has(trade.stockId))
+      .map((trade) => trade.dedupeKey),
+  )
+}
+
+/**
+ * 交易字段的结构性校验：返回不合法原因（人话），合法时返回空数组。
+ *
+ * 导入计划（哪些行不能勾）与批量入库（哪些行跳过）共用这一份判据——
+ * 两边各写一套的话，会出现「确认页让勾、入库却拒收」的错位。
+ */
+export function tradeFieldIssues(
+  input: Pick<TransactionTrade, 'date' | 'type' | 'price' | 'shares' | 'commission' | 'dividend'>,
+): string[] {
+  const issues: string[] = []
+  if (!isValidDateString(input.date)) issues.push('交易日期不合法')
+  if (!Number.isFinite(input.commission) || input.commission < 0) issues.push('手续费不合法')
+  if (!Number.isFinite(input.shares)) {
+    issues.push('股数不合法')
+    return issues
+  }
+  if (input.type === '股息') {
+    // 股息行的价格列是分红参数，不参与成交；只看金额与股数
+    if (input.shares !== 0) issues.push('股息行的股数必须为 0')
+    if (!Number.isFinite(input.dividend ?? NaN)) issues.push('股息金额缺失')
+    return issues
+  }
+  if (!Number.isFinite(input.price) || input.price <= 0) issues.push('价格不合法')
+  if (input.shares === 0) issues.push('股数不能为 0')
+  if (input.type === '买入' && input.shares < 0) issues.push('买入的股数必须为正')
+  if (input.type === '卖出' && input.shares > 0) issues.push('卖出的股数必须为负')
+  return issues
+}
+
+/**
  * 股票键：幂等键里代表「是哪只股票」的那一段。
  *
  * 代码优先，代码为空时用归一后的名称兜底——代码是截图上可能读不到的字段，
@@ -270,6 +321,11 @@ export interface BatchTradeDraft {
   sourceRef: Omit<SourceRef, 'batchId'>
   /** 来源标识，缺省 ocr */
   source?: TransactionSource
+  /**
+   * 允许与库内已有流水撞键仍入库：确认页把「疑似已导入」的行手动勾回来时用。
+   * 同批内撞键仍按截图重叠合并，这个开关不管。
+   */
+  allowDuplicate?: boolean
 }
 
 export interface BatchIngestInput {

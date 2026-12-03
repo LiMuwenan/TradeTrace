@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { computeDedupeKey, createEmptyState, normalizeStockName, stockDedupeKey, transactionCost } from './types'
+import {
+  accountLiveDedupeKeys,
+  computeDedupeKey,
+  createEmptyState,
+  normalizeStockName,
+  stockDedupeKey,
+  tradeFieldIssues,
+  transactionCost,
+} from './types'
 import type { TransactionTrade } from './types'
 
 function trade(
@@ -132,5 +140,91 @@ describe('normalizeStockName', () => {
 
   it('去掉空白（含全角空格）', () => {
     expect(normalizeStockName(' 贵州　茅台 ')).toBe('贵州茅台')
+  })
+})
+
+describe('tradeFieldIssues', () => {
+  const base = {
+    date: '2026-01-02',
+    type: '买入' as const,
+    price: 10,
+    shares: 100,
+    commission: 5,
+  }
+
+  it('合法买入与卖出没有意见', () => {
+    expect(tradeFieldIssues(base)).toEqual([])
+    expect(tradeFieldIssues({ ...base, type: '卖出', shares: -100 })).toEqual([])
+  })
+
+  it('日期按真实日历校验，2 月 31 日不合法', () => {
+    expect(tradeFieldIssues({ ...base, date: '2026-02-31' })).toContain('交易日期不合法')
+    expect(tradeFieldIssues({ ...base, date: '' })).toContain('交易日期不合法')
+  })
+
+  it('买入价格必须为正、股数不能为 0', () => {
+    expect(tradeFieldIssues({ ...base, price: 0 })).toContain('价格不合法')
+    expect(tradeFieldIssues({ ...base, price: -1 })).toContain('价格不合法')
+    expect(tradeFieldIssues({ ...base, shares: 0 })).toContain('股数不能为 0')
+  })
+
+  it('股数符号与方向矛盾要报出来', () => {
+    expect(tradeFieldIssues({ ...base, shares: -100 })).toContain('买入的股数必须为正')
+    expect(tradeFieldIssues({ ...base, type: '卖出', shares: 100 })).toContain(
+      '卖出的股数必须为负',
+    )
+  })
+
+  it('手续费为负不合法', () => {
+    expect(tradeFieldIssues({ ...base, commission: -5 })).toContain('手续费不合法')
+  })
+
+  it('股息只看金额与股数，价格列不参与（分红参数可能是任意值）', () => {
+    const dividend = {
+      date: '2026-01-20',
+      type: '股息' as const,
+      price: 0,
+      shares: 0,
+      commission: 0,
+      dividend: 50,
+    }
+    expect(tradeFieldIssues(dividend)).toEqual([])
+    expect(tradeFieldIssues({ ...dividend, shares: 100 })).toContain('股息行的股数必须为 0')
+    expect(tradeFieldIssues({ ...dividend, dividend: undefined })).toContain('股息金额缺失')
+  })
+})
+
+describe('accountLiveDedupeKeys', () => {
+  it('只收本账户、未写墓碑的流水键', () => {
+    const trades = [
+      { stockId: 'a', dedupeKey: 'k1' },
+      { stockId: 'b', dedupeKey: 'k2' },
+      { stockId: 'a', dedupeKey: 'k3', deletedAt: 'now' },
+    ]
+    const state = {
+      ...createEmptyState('d', 'now'),
+      accounts: [{ id: 'acc', name: '华泰', createdAt: 'now', updatedAt: 'now' }],
+      stocks: [
+        { id: 'a', accountId: 'acc', name: 'A', code: '', createdAt: 'now', updatedAt: 'now' },
+        { id: 'b', accountId: 'other', name: 'B', code: '', createdAt: 'now', updatedAt: 'now' },
+        { id: 'c', accountId: 'acc', name: 'C', code: '', createdAt: 'now', updatedAt: 'now', deletedAt: 'now' },
+      ],
+      transactions: trades.map((trade, index) => ({
+        id: `t${index}`,
+        stockId: trade.stockId,
+        date: '2026-01-02',
+        price: 1,
+        shares: 1,
+        commission: 0,
+        type: '买入' as const,
+        source: 'manual' as const,
+        dedupeKey: trade.dedupeKey,
+        createdAt: 'now',
+        updatedAt: 'now',
+        ...(trade.deletedAt ? { deletedAt: trade.deletedAt } : {}),
+      })),
+    }
+
+    expect([...accountLiveDedupeKeys(state, 'acc')]).toEqual(['k1'])
   })
 })
