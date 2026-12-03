@@ -4,6 +4,8 @@ import { File } from 'expo-file-system'
 
 import type { TradeState } from '../types'
 import type { Db } from './types'
+import { dropBackup, shouldRetireBackup, swapDatabaseFile } from './database-file'
+import type { FileOps } from './database-file'
 import { diffState, isNoopChange } from './diff'
 import { closeDatabase, getDatabase, getDatabasePath } from './expo'
 import { applyChangeSet, writeTradeState } from './persist'
@@ -33,6 +35,30 @@ export function seedPersistedState(state: TradeState): void {
 }
 
 const enqueue = createWriteQueue()
+
+/**
+ * 原生文件系统，注入给 `database-file` 的替换逻辑。
+ *
+ * `move` 的源与目标都包成 `File`：走的是同盘改名，不复制字节。
+ */
+const nativeFileOps: FileOps = {
+  exists: (path) => new File(path).exists,
+  remove: (path) => {
+    const file = new File(path)
+    if (file.exists) file.delete()
+  },
+  move: (from, to) => {
+    new File(from).move(new File(to))
+  },
+}
+
+/**
+ * 刚被覆盖过：这次启动是覆盖本身触发的，备份必须留到下一次启动。
+ *
+ * 进程内变量，重启即失效——这正是想要的语义。覆盖后这次启动成功，
+ * 只能证明新库是合法的库，证明不了用户没有点错设备。
+ */
+let keepBackupUntilNextBoot = false
 
 let booting: Promise<LoadStateResult> | null = null
 
@@ -65,7 +91,31 @@ async function doBootstrap(): Promise<LoadStateResult> {
   const result = await loadState(db)
   // 只有确认库里已有这份数据时才建立增量写的基线，否则第一次写入要整份重写
   if (result.persisted) seedPersistedState(result.state)
+  retireBackup(db !== null && result.persisted)
   return result
+}
+
+/**
+ * 启动收尾：该退休的备份退休。
+ *
+ * 判断全在 `shouldRetireBackup` 里（有测试锁住），这里只负责消费标志位和吞掉删除失败。
+ */
+function retireBackup(loaded: boolean): void {
+  // 标志位只对一次启动有效：无论这次清不清，下一次启动都回到常规路径
+  const justAdopted = keepBackupUntilNextBoot
+  keepBackupUntilNextBoot = false
+
+  if (!shouldRetireBackup({ loaded, justAdopted })) return
+  const targetPath = getDatabasePath()
+  if (!targetPath) return
+  try {
+    if (dropBackup(targetPath, nativeFileOps)) {
+      console.log('[TradeTrace] 上次覆盖的备份已确认无用，已清理')
+    }
+  } catch (error) {
+    // 清不掉只是占一份空间，不该让启动失败
+    console.warn('[TradeTrace] 清理覆盖备份失败', error)
+  }
 }
 
 /**
@@ -109,9 +159,10 @@ export function flushWrites(): Promise<void> {
  * 顺序不能变：
  * 1. 排空写队列——否则未落盘的变更会随着旧连接一起消失；
  * 2. 关闭连接——SQLite 打开着文件时替换会失败或坏库；
- * 3. 删掉旧库与残留 `-journal`——删除模式下它可能还留着一个回滚日志；
- * 4. 移入新文件；
- * 5. 清空增量基线并重新加载——库整个换了，旧的 diff 基线和内存状态都失效了。
+ * 3. 把旧库改名成 `.bak` 留作回滚点（同盘改名，不删），移入新文件；
+ * 4. 清空增量基线并重新加载——库整个换了，旧的 diff 基线和内存状态都失效了。
+ *
+ * 回滚点不在这一步删除：覆盖是不可逆动作，要等下一次成功启动才退休它。
  */
 export async function adoptDatabaseFile(sourcePath: string): Promise<LoadStateResult> {
   const targetPath = getDatabasePath()
@@ -120,24 +171,16 @@ export async function adoptDatabaseFile(sourcePath: string): Promise<LoadStateRe
   await flushWrites()
   await closeDatabase()
 
-  const target = new File(targetPath)
-  const backup = new File(`${targetPath}.bak`)
-  if (backup.exists) backup.delete()
-  // 先把旧库改名而不是直接删：移动新文件失败时还能换回来，不然两头都没有
-  if (target.exists) target.move(backup)
-
-  const journal = new File(`${targetPath}-journal`)
-  if (journal.exists) journal.delete()
-
+  keepBackupUntilNextBoot = true
   try {
-    new File(sourcePath).move(target)
+    swapDatabaseFile(targetPath, sourcePath, nativeFileOps)
   } catch (error) {
-    if (backup.exists) backup.move(target)
+    // 换入失败时 swap 已经把旧库换回来了，这次没有回滚点需要保留
+    keepBackupUntilNextBoot = false
     persisted = null
     booting = null
     throw error
   }
-  if (backup.exists) backup.delete()
 
   persisted = null
   booting = null

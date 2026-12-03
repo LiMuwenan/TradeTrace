@@ -22,9 +22,12 @@ import { createDeviceId, normalizeBaseUrl, remotePath, remoteUrl } from './sync-
 import type { SyncConfig } from './sync-config'
 import {
   compareRevision,
+  compareSchema,
   describeIncompatibleSchema,
   describeRelation,
+  describeSchemaOnPull,
   isSchemaCompatible,
+  judgeUploadByRemoteSchema,
 } from './sync-file'
 import { encodeBasicAuth } from './webdav'
 
@@ -76,11 +79,45 @@ describe('版本关系', () => {
     expect(describeRelation('same', 4, 4)).toContain('无需下载')
   })
 
-  it('表结构版本必须严格一致，不做向前兼容', () => {
+  it('表结构版本按方向判定：只有云端更高才不相容', () => {
+    expect(compareSchema(1, 1)).toBe('same')
+    expect(compareSchema(1, 2)).toBe('remoteNewer')
+    expect(compareSchema(2, 1)).toBe('remoteOlder')
+
+    // 相等：直接读；云端更低：换入后由建表逻辑升级；云端更高：读了会错位
     expect(isSchemaCompatible(1, 1)).toBe(true)
+    expect(isSchemaCompatible(2, 1)).toBe(true)
     expect(isSchemaCompatible(1, 2)).toBe(false)
-    expect(isSchemaCompatible(2, 1)).toBe(false)
+  })
+
+  it('下载提示按方向区分：云端更低说的是本机会升级，不是让用户去升 App', () => {
+    const older = describeSchemaOnPull(2, 1)
+    expect(older).toContain('本机')
+    expect(older).toContain('升级到 2')
+    expect(older).not.toContain('升级 App')
+
+    expect(compareSchema(1, 1)).toBe('same')
+    expect(describeSchemaOnPull(1, 1)).toBeNull()
+    // 云端更高才成立的动作：让用户升级本机 App
+    expect(describeIncompatibleSchema(1, 2)).toContain('本机 App')
     expect(describeIncompatibleSchema(1, 2)).toContain('升级')
+  })
+})
+
+describe('上传前的表结构守卫', () => {
+  it('云端版本更高就中止上传，并说清是云端由更新版本 App 写入', () => {
+    const blocked = judgeUploadByRemoteSchema(1, 2)
+    expect(blocked.allowed).toBe(false)
+    expect(blocked.message).toContain('更新版本')
+    // 光说「不行」没用，要给出能做的动作
+    expect(blocked.message).toContain('升级')
+  })
+
+  it('相等或云端更低都放行，云端没有库也放行', () => {
+    expect(judgeUploadByRemoteSchema(1, 1).allowed).toBe(true)
+    // 本机更高：传上去就是把云端升上来，不是丢数据
+    expect(judgeUploadByRemoteSchema(2, 1).allowed).toBe(true)
+    expect(judgeUploadByRemoteSchema(1, null).allowed).toBe(true)
   })
 })
 

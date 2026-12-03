@@ -1,15 +1,14 @@
-import { File } from 'expo-file-system'
-
 import { adoptDatabaseFile } from './db/store'
 import { SCHEMA_VERSION } from './db/schema'
 import { appendSyncOverride } from './repository'
-import { downloadDatabaseFile, uploadDatabaseFile } from './remote-file'
+import { deleteTempFileQuietly, downloadDatabaseFile, uploadDatabaseFile } from './remote-file'
 import { isSyncConfigured } from './sync-config'
 import type { SyncConfig } from './sync-config'
 import {
   compareRevision,
   describeIncompatibleSchema,
   describeRelation,
+  describeSchemaOnPull,
   isSchemaCompatible,
 } from './sync-file'
 import type { RevisionRelation } from './sync-file'
@@ -88,17 +87,18 @@ export async function preparePull(
     return { ok: false, message: downloaded.message }
   }
 
-  if (!isSchemaCompatible(SCHEMA_VERSION, downloaded.schemaVersion ?? 0)) {
+  const remoteSchema = downloaded.schemaVersion ?? 0
+  if (!isSchemaCompatible(SCHEMA_VERSION, remoteSchema)) {
     await discardPull(downloaded.path)
-    return {
-      ok: false,
-      message: describeIncompatibleSchema(SCHEMA_VERSION, downloaded.schemaVersion ?? 0),
-    }
+    return { ok: false, message: describeIncompatibleSchema(SCHEMA_VERSION, remoteSchema) }
   }
 
   const remoteRevision = downloaded.revision ?? 0
   const relation = compareRevision(localRevision, remoteRevision)
-  const detail = describeRelation(relation, localRevision, remoteRevision)
+  const relationDetail = describeRelation(relation, localRevision, remoteRevision)
+  // 表结构更低时补一句「本机会把它升上来」，否则用户以为只是一次普通下载
+  const schemaNote = describeSchemaOnPull(SCHEMA_VERSION, remoteSchema)
+  const detail = schemaNote ? `${relationDetail}\n${schemaNote}` : relationDetail
 
   if (relation === 'same') {
     await discardPull(downloaded.path)
@@ -144,10 +144,5 @@ export async function applyPull(config: SyncConfig, pending: PendingPull): Promi
 
 /** 用户取消或放弃时清掉临时文件，别在数据库目录里留垃圾 */
 export async function discardPull(path: string): Promise<void> {
-  try {
-    const file = new File(path)
-    if (file.exists) file.delete()
-  } catch (error) {
-    console.warn('[TradeTrace] 清理临时库失败', error)
-  }
+  deleteTempFileQuietly(path)
 }

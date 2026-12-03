@@ -2,7 +2,9 @@ import { File } from 'expo-file-system'
 import * as SQLite from 'expo-sqlite'
 
 import { getDatabasePath } from './db/expo'
+import { SCHEMA_VERSION } from './db/schema'
 import { flushWrites } from './db/store'
+import { judgeUploadByRemoteSchema } from './sync-file'
 import { remoteUrl } from './sync-config'
 import type { SyncConfig } from './sync-config'
 import { basicAuthHeader, ensureFolders } from './webdav'
@@ -10,8 +12,10 @@ import { basicAuthHeader, ensureFolders } from './webdav'
 /**
  * 库文件的远端读写：`PUT` 上传、`GET` 下载、打开远端库读版本。
  *
- * 全部依赖原生模块（`expo-file-system` / `expo-sqlite`），单测覆盖不到，
- * 判断逻辑都放在 `sync-file.ts` 里。这里的每个返回值都要能被界面直接展示。
+ * 全部依赖原生模块（`expo-file-system` / `expo-sqlite`），单测覆盖不到。
+ * 能抽成纯判断的都放在 `sync-file.ts`（版本关系、文案、上传是否放行）；
+ * 这里只剩下与远端结果形态绑定的分支（404 表示云端没有库、文件不是库、
+ * 版本读出来了）和全部原生调用。每个返回值都要能被界面直接展示。
  */
 
 export interface RemoteFileResult {
@@ -27,6 +31,13 @@ export interface RemoteDownloadResult extends RemoteFileResult {
   revision?: number
   updatedAt?: string
   schemaVersion?: number
+  /**
+   * 文件下下来了，但不是本机能用的库（旧版 JSON、缺 `meta`、文件损坏）。
+   *
+   * 与网络失败必须分开：前者「没有可比的版本」，覆盖它反而是用户想要的；
+   * 后者才是「不知道远端是什么」，不能贸然上传。
+   */
+  unusable?: boolean
 }
 
 /** WebDAV PUT 真正写入成功的状态；202 之类的「已接受」不算 */
@@ -57,8 +68,8 @@ function isAbort(error: unknown): boolean {
   return name === 'AbortError' || /abort/i.test(message)
 }
 
-/** 临时库的用途：`prepare` 是待裁决的下载，`verify` 是上传后的回读校验 */
-export type TempPurpose = 'prepare' | 'verify'
+/** 临时库的用途：`prepare` 是待裁决的下载，`verify` 是上传后的回读校验，`guard` 是上传前的版本预检 */
+export type TempPurpose = 'prepare' | 'verify' | 'guard'
 
 /**
  * 临时库文件名。带用途与时间戳：
@@ -72,6 +83,16 @@ function authHeaders(config: SyncConfig): Record<string, string> {
   return {
     Authorization: basicAuthHeader(config),
     'Content-Type': 'application/octet-stream',
+  }
+}
+
+/** 删掉临时库文件。删不掉只是一份垃圾，不该让同步流程失败 */
+export function deleteTempFileQuietly(path: string): void {
+  try {
+    const file = new File(path)
+    if (file.exists) file.delete()
+  } catch (error) {
+    console.warn('[TradeTrace] 清理临时库失败', error)
   }
 }
 
@@ -111,6 +132,15 @@ export async function uploadDatabaseFile(
 
   // 先把队列里还没落盘的变更写完，否则上传的是一份过期的库
   await flushWrites()
+
+  // 上传是整库覆盖。先看清云端那份的表结构版本，比本机新就中止——
+  // 否则一次上传会把「更新版本 App 写下的数据」直接抹掉，而界面还报上传成功。
+  const probe = await probeRemoteSchema(config, deviceId)
+  if (!probe.ok) {
+    return { ok: false, status: probe.status, message: `上传前检查云端失败：${probe.message}` }
+  }
+  const verdict = judgeUploadByRemoteSchema(SCHEMA_VERSION, probe.schemaVersion)
+  if (!verdict.allowed) return { ok: false, status: 0, message: verdict.message }
 
   const url = remoteUrl(config, deviceId)
   const headers = authHeaders(config)
@@ -154,7 +184,7 @@ export async function uploadDatabaseFile(
         return { ok: false, status: result.status, message: '上传后校验失败：云端文件内容与本机不一致' }
       }
     } finally {
-      if (remote.exists) remote.delete()
+      deleteTempFileQuietly(check.path)
     }
 
     return { ok: true, status: result.status, message: `上传成功（HTTP ${result.status}）` }
@@ -167,6 +197,58 @@ export async function uploadDatabaseFile(
       }
     }
     return { ok: false, status: 0, message: networkMessage(error) }
+  }
+}
+
+interface RemoteSchemaProbe {
+  ok: boolean
+  status: number
+  message: string
+  /** `null` 表示云端还没有库：第一次上传，没有可覆盖的东西 */
+  schemaVersion: number | null
+}
+
+/**
+ * 上传前读一眼云端库的表结构版本。
+ *
+ * 只能靠「下载下来打开」才知道版本——SQLite 的 `user_version` 藏在文件里，
+ * 没有便宜的读法。这份下载不白花：上传后本来也要回读校验，代价已在预算内。
+ * 云端没有文件（404）不是错误，返回 `schemaVersion: null`。
+ */
+async function probeRemoteSchema(
+  config: SyncConfig,
+  deviceId: string,
+): Promise<RemoteSchemaProbe> {
+  const downloaded = await downloadDatabaseFile(config, deviceId, 'guard')
+  if (!downloaded.ok) {
+    if (downloaded.status === 404) {
+      return { ok: true, status: 404, message: '云端还没有库', schemaVersion: null }
+    }
+    // 文件在、但不是库（旧版 JSON、缺 meta、损坏）：没有可比的版本，
+    // 上传正好把它换掉，不该拦。网络/权限失败才是「不知道远端是什么」，要拦。
+    if (downloaded.unusable) {
+      return {
+        ok: true,
+        status: downloaded.status,
+        message: '云端那份不是本机可用的库',
+        schemaVersion: null,
+      }
+    }
+    return {
+      ok: false,
+      status: downloaded.status,
+      message: downloaded.message,
+      schemaVersion: null,
+    }
+  }
+
+  // 只为读版本，读完就删，别在数据库目录里堆临时库
+  if (downloaded.path) deleteTempFileQuietly(downloaded.path)
+  return {
+    ok: true,
+    status: downloaded.status,
+    message: '预检完成',
+    schemaVersion: downloaded.schemaVersion ?? 0,
   }
 }
 
@@ -207,7 +289,8 @@ export async function downloadDatabaseFile(
     const inspected = await readRemoteDatabase(name)
     if (!inspected.ok) {
       destination.delete()
-      return { ok: false, status: 0, message: inspected.message }
+      // `unusable` 与网络失败分开：文件明明到手了，只是不能当库用
+      return { ok: false, status: 0, message: inspected.message, unusable: true }
     }
 
     return {

@@ -26,16 +26,69 @@ export function describeRelation(relation: RevisionRelation, local: number, remo
   }
 }
 
+/** 两侧库的表结构版本关系。方向比大小更重要：只有「云端更高」是死路 */
+export type SchemaRelation = 'same' | 'remoteNewer' | 'remoteOlder'
+
+export function compareSchema(local: number, remote: number): SchemaRelation {
+  if (remote > local) return 'remoteNewer'
+  if (remote < local) return 'remoteOlder'
+  return 'same'
+}
+
 /**
- * 云端库的表结构版本必须与本机一致。
+ * 云端库的表结构版本能不能被本机接受。
  *
- * 不做向前兼容：跨版本的列差异会让读取直接错位，宁可报错让用户升级 App，
- * 也不要读出一份半对的数据。
+ * 只拒绝「云端更高」这一侧：那份库里有本机建表语句表达不了的列，读下去会整体错位。
+ * 云端更低则放行——换入后 `ensureSchema` 会按当前 DDL 把它升上来，
+ * 拒绝它等于让用户为了一个不存在的「另一端新版本」白白升不了级、也下不了数据。
  */
 export function isSchemaCompatible(localVersion: number, remoteVersion: number): boolean {
-  return localVersion === remoteVersion
+  return compareSchema(localVersion, remoteVersion) !== 'remoteNewer'
 }
 
 export function describeIncompatibleSchema(localVersion: number, remoteVersion: number): string {
-  return `云端数据的表结构版本（${remoteVersion}）与本机（${localVersion}）不一致，请先把两端 App 升级到同一版本。`
+  return `云端数据的表结构版本（${remoteVersion}）比本机（${localVersion}）新。这份数据由更新版本的 App 写入，本机读不了，请先把本机 App 升级到同一版本再下载。`
+}
+
+/**
+ * 上传前要不要放行。
+ *
+ * 上传是整库覆盖：云端那份会被本机的库替换掉。若云端由更新版本的 App 写入，
+ * 覆盖就等于把新版数据（以及新版才有的列）一起抹掉，而用户只会看到「上传成功」。
+ * 所以宁可先中止，让他把本机 App 升上来再传。
+ *
+ * `remote === null` 表示云端还没有库，没有可覆盖的东西。
+ */
+export interface UploadGuard {
+  allowed: boolean
+  /** 中止时给用户看的说明；放行时为空串 */
+  message: string
+}
+
+export function judgeUploadByRemoteSchema(
+  localVersion: number,
+  remoteVersion: number | null,
+): UploadGuard {
+  if (remoteVersion === null) return { allowed: true, message: '' }
+  if (compareSchema(localVersion, remoteVersion) !== 'remoteNewer') {
+    return { allowed: true, message: '' }
+  }
+  return {
+    allowed: false,
+    message: `已中止上传：云端库的表结构版本（${remoteVersion}）比本机（${localVersion}）新，说明云端由更新版本的 App 写入。继续上传会覆盖掉那份数据，请先把本机 App 升级到同一版本，或改用那台设备上传。`,
+  }
+}
+
+/**
+ * 下载前对表结构差异的提示；无需提示时返回 `null`。
+ *
+ * 只处理「云端更低」这一侧：这条也要让用户看见，否则他会以为是普通下载，
+ * 不知道本机会顺手把云端那份旧结构的库升上来。不能在这里让他去升级 App——
+ * 那是云端更高时才成立的动作。
+ */
+export function describeSchemaOnPull(localVersion: number, remoteVersion: number): string | null {
+  if (compareSchema(localVersion, remoteVersion) === 'remoteOlder') {
+    return `云端库的表结构版本（${remoteVersion}）比本机（${localVersion}）旧，下载后本机会把它升级到 ${localVersion}。`
+  }
+  return null
 }
