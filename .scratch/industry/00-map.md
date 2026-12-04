@@ -42,7 +42,23 @@ blocked_by: []
 
 六张决策票全部关闭，**实现层尚未开工**：本 map 只产决策，`quant/` 里没有一行行业代码，`meta.db` 的 `industry_node` / `stock_industry` / `industry_import` 三张表还不存在，`docs/specs/` 下只有一份《行业导入文件格式》。
 
-**spec 已出**：`quant/docs/specs/2026-12-04-行业维度.md`（`status: ready-for-agent`，`adr: [0018]`），六条决策已收束为 40 条 user stories + 实现决定 + 两条测试缝（HTTP 接口 / `notify` 纯函数）。架构决定另记于 `docs/adr/0018-industry-dimension-as-metadata.md`。下一棒 `zh-to-tickets` 拆实现票。建议实现顺序（依赖单向，前面不通后面做不了）：
+**spec 已出**：`quant/docs/specs/2026-12-04-行业维度.md`（`status: ready-for-agent`，`adr: [0018]`），六条决策已收束为 40 条 user stories + 实现决定 + 两条测试缝（HTTP 接口 / `notify` 纯函数）。架构决定另记于 `docs/adr/0018-industry-dimension-as-metadata.md`。
+
+**实现票已拆**：`issues/01..10`，全部 `ready-for-agent`。依赖图如下（箭头 = block）：
+
+```
+01 导入与快照 ─┬─> 02 温度页主视图 ─┬─> 03 二级下钻 ─────────┐
+               │                     ├─> 07 日报数据/卡片 ─> 08 三条消息 ─┤
+               │                     └─> 05 百分位（后端）─┬─> 06 筛选页 ─┤
+               └─> 04 Web 上传 ────────────────────────────┘            │
+                                                         09 术语表 ─────┤
+                                                                        v
+                                                              10 端到端验收
+```
+
+frontier：**01**（无前置）。01 完成后 02 与 04 并行，02 完成后 03 / 05 / 07 并行。
+
+建议实现顺序（依赖单向，前面不通后面做不了）：
 
 1. 导入契约 + 存储（01 / 02）——含「有效期提示」留待的挂点。
 2. 聚合（03）——同时产出本票新增的 `upCount`（上涨家数），供日报段直接取用。
