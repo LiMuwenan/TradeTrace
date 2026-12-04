@@ -1,14 +1,17 @@
-import { errorMessage } from '../../utils/errors'
+import { ocrErrorMessage } from '../../utils/errors'
 import { parseThsStatement } from './parse-ths'
 import type { PixelSize } from './image-size'
 import type { PreparedImage, SourceImage } from './image-prep'
-import type { OcrEngine, ParsedRow, SkippedRow } from './types'
+import type { OcrEngine, OcrLine, ParsedRow, SkippedRow } from './types'
 
 /**
  * 识别流水线：把「相册选的几张图」变成「每张图的待确认笔」。
  *
  * 页面只负责选图、显示进度和渲染结果；串行、取消、单张失败都收在这里，
  * 用注入的引擎与预处理器跑，所以整段编排能在 Vitest 里断言（不碰原生模块）。
+ *
+ * 失败兜底有两条：预处理失败退回原图，压缩图识别失败也用原图再试一次——
+ * 压缩与哈希都只是增强，不该让一整张对账单因为一次原生异常作废。
  */
 
 export interface BatchImage extends PixelSize {
@@ -45,6 +48,39 @@ export interface RecognizeBatchResult {
   cancelled: boolean
 }
 
+/** 预处理失败时的兜底：拿原图当「预处理产物」用，尺寸用相册给的 */
+function unprepared(image: SourceImage): PreparedImage {
+  return {
+    uri: image.uri,
+    width: image.width,
+    height: image.height,
+    imageHash: '',
+    dispose: () => {},
+  }
+}
+
+/**
+ * 识别一张图：先用预处理产物，失败时退回原图再试一次。
+ *
+ * 预处理（解码、写缓存文件、取哈希）是链路上最容易抛原生异常的一步，
+ * 而它产出的那张压缩图打不开时，相册里的原图往往还是好的。
+ * 原图再失败才把错抛给上层。
+ */
+async function recognizeOne(
+  prepared: PreparedImage,
+  image: SourceImage,
+  engine: OcrEngine,
+): Promise<PixelSize & { lines: OcrLine[] }> {
+  try {
+    const lines = await engine.recognize(prepared.uri)
+    return { lines, width: prepared.width, height: prepared.height }
+  } catch (error) {
+    if (prepared.uri === image.uri) throw error
+    const lines = await engine.recognize(image.uri)
+    return { lines, width: image.width, height: image.height }
+  }
+}
+
 /**
  * 逐张串行识别。取消只在张与张之间生效——原生识别调用没法中途打断，
  * 所以「取消」的语义是「这张跑完就停」，页面随后丢弃整批结果。
@@ -60,28 +96,33 @@ export async function recognizeBatch(
     if (deps.shouldCancel?.()) return { images: results, cancelled: true }
     deps.onProgress?.(index + 1, total)
 
+    let prepared: PreparedImage
+    let prepareError: unknown = null
     try {
-      const prepared = await deps.prepare(image)
-      try {
-        const lines = await deps.engine.recognize(prepared.uri)
-        const parsed = parseThsStatement(lines, { imageWidth: prepared.width, today: deps.today })
-        results.push({
-          index,
-          uri: image.uri,
-          width: prepared.width,
-          height: prepared.height,
-          imageHash: prepared.imageHash,
-          templateId: parsed.templateId,
-          accountHint: parsed.accountHint,
-          rows: parsed.candidates,
-          skipped: parsed.skipped,
-          warnings: parsed.warnings,
-        })
-      } finally {
-        prepared.dispose()
-      }
+      prepared = await deps.prepare(image)
     } catch (error) {
-      // 单张失败不影响整批：这张记成 0 笔并带上原因，其余照常识别
+      prepareError = error
+      prepared = unprepared(image)
+    }
+
+    try {
+      const { lines, width, height } = await recognizeOne(prepared, image, deps.engine)
+      const parsed = parseThsStatement(lines, { imageWidth: width, today: deps.today })
+      results.push({
+        index,
+        uri: image.uri,
+        width,
+        height,
+        imageHash: prepared.imageHash,
+        templateId: parsed.templateId,
+        accountHint: parsed.accountHint,
+        rows: parsed.candidates,
+        skipped: parsed.skipped,
+        warnings: parsed.warnings,
+      })
+    } catch (error) {
+      // 单张失败不影响整批：这张记成 0 笔并带上原因，其余照常识别。
+      // 预处理先失败过就报那个根因，后面的连带失败只是它的后果。
       results.push({
         index,
         uri: image.uri,
@@ -93,8 +134,10 @@ export async function recognizeBatch(
         rows: [],
         skipped: [],
         warnings: [],
-        error: errorMessage(error),
+        error: ocrErrorMessage(prepareError ?? error),
       })
+    } finally {
+      prepared.dispose()
     }
   }
 

@@ -1,5 +1,6 @@
 import { File } from 'expo-file-system'
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
+import type { ImageRef } from 'expo-image-manipulator'
 
 import { MAX_LONG_EDGE, resizeTarget } from './image-size'
 import type { PixelSize } from './image-size'
@@ -21,15 +22,24 @@ export interface SourceImage extends PixelSize {
 
 export interface PreparedImage extends PixelSize {
   uri: string
-  /** 内容哈希（SHA-256，十六进制），写进交易流水的溯源信息 */
+  /** 内容哈希（SHA-256，十六进制），写进交易流水的溯源信息；取不到时为 '' */
   imageHash: string
   /** 删掉压缩产生的临时文件；没有压缩时什么都不做 */
   dispose: () => void
 }
 
-/** 内容哈希：SHA-256 十六进制，同机重复导入同一张图得到同一个值 */
-function digestOf(uri: string): Promise<string> {
-  return new File(uri).digest('SHA-256')
+/**
+ * 内容哈希：SHA-256 十六进制，同机重复导入同一张图得到同一个值。
+ *
+ * 哈希只写进溯源信息、不参与判重，读不到不该让整张图报废——相册偶尔给出应用
+ * 读不了的 URI（content:// 权限、临时文件已被清理），这里退化成空串继续识别。
+ */
+async function digestOf(uri: string): Promise<string> {
+  try {
+    return await new File(uri).digest('SHA-256')
+  } catch {
+    return ''
+  }
 }
 
 /** 压缩（需要时）并计算内容哈希；调用方负责调用 `dispose()` 清理临时文件 */
@@ -53,17 +63,30 @@ export async function prepareImage(source: SourceImage): Promise<PreparedImage> 
     maxHeight: target?.height ?? MAX_LONG_EDGE,
   })
   if (target) context.resize({ width: target.width, height: target.height })
-  const rendered = await context.renderAsync()
-  const saved = await rendered.saveAsync({ compress: COMPRESS_QUALITY, format: SaveFormat.JPEG })
 
-  return {
-    uri: saved.uri,
-    width: saved.width,
-    height: saved.height,
-    imageHash: await digestOf(saved.uri),
-    dispose: () => {
-      const file = new File(saved.uri)
-      if (file.exists) file.delete()
-    },
+  // 渲染结果与上下文都是原生共享对象：用完不 release 会一直占着位图内存，
+  // 连选几十张时正是靠这里把峰值压下去的
+  let rendered: ImageRef | null = null
+  try {
+    rendered = await context.renderAsync()
+    const saved = await rendered.saveAsync({ compress: COMPRESS_QUALITY, format: SaveFormat.JPEG })
+
+    // 落盘失败（缓存目录不可写、图片解码出 0 字节）要让上层退回原图，而不是拿一个空文件去识别
+    const file = new File(saved.uri)
+    if (!file.exists || file.size === 0) throw new Error('压缩后的图片写入失败')
+
+    return {
+      uri: saved.uri,
+      width: saved.width,
+      height: saved.height,
+      imageHash: await digestOf(saved.uri),
+      dispose: () => {
+        const temp = new File(saved.uri)
+        if (temp.exists) temp.delete()
+      },
+    }
+  } finally {
+    rendered?.release()
+    context.release()
   }
 }

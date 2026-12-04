@@ -122,6 +122,8 @@ describe('识别流水线：单张失败与取消', () => {
       prepare: fakePrepare(log),
       engine: fakeEngine({ 'a?compressed': buyFixture(), 'c?compressed': buyFixture() }, log, [
         'bad?compressed',
+        // 退回原图重试也失败，才算这张没救
+        'bad',
       ]),
       today: TODAY,
     })
@@ -135,7 +137,53 @@ describe('识别流水线：单张失败与取消', () => {
     expect(result.images[2].rows).toHaveLength(1)
   })
 
-  it('预处理就失败时同样只影响这一张，且不会残留临时文件', async () => {
+  it('压缩后的图识别失败时，用原图重试一次', async () => {
+    const log: string[] = []
+    const result = await recognizeBatch([source('a')], {
+      prepare: fakePrepare(log),
+      // 压缩产物打不开（原生解码异常），原图还能识别
+      engine: fakeEngine({ a: buyFixture() }, log, ['a?compressed']),
+      today: TODAY,
+    })
+
+    expect(result.images[0].error).toBeUndefined()
+    expect(result.images[0].rows).toHaveLength(1)
+    expect(log).toEqual(['prepare:a', 'recognize:a?compressed', 'recognize:a', 'dispose:a'])
+  })
+
+  it('原图也识别不了时才记错误，临时文件照样清理', async () => {
+    const log: string[] = []
+    const result = await recognizeBatch([source('a')], {
+      prepare: fakePrepare(log),
+      engine: fakeEngine({}, log, ['a?compressed', 'a']),
+      today: TODAY,
+    })
+
+    expect(result.images[0].rows).toEqual([])
+    expect(result.images[0].error).toBe('引擎异常')
+    expect(log).toEqual(['prepare:a', 'recognize:a?compressed', 'recognize:a', 'dispose:a'])
+  })
+
+  it('原生异常换成一句能行动的话，不把 hostfunction 原文端给用户', async () => {
+    const log: string[] = []
+    const engine: OcrEngine = {
+      async recognize() {
+        throw new Error(
+          "Exception in hostfunction: Attempt to invoke virtual method 'java.lang.Class java.lang.Object.getClass()' on a null object reference",
+        )
+      },
+    }
+
+    const result = await recognizeBatch([source('a')], {
+      prepare: fakePrepare(log),
+      engine,
+      today: TODAY,
+    })
+
+    expect(result.images[0].error).toBe('读取这张图时原生模块报错，换一张图或重开应用再试')
+  })
+
+  it('预处理就失败时退回原图继续识别，不把这张图判死', async () => {
     const log: string[] = []
     const prepare = async (image: SourceImage): Promise<PreparedImage> => {
       if (image.uri === 'bad') throw new Error('压缩失败')
@@ -144,13 +192,17 @@ describe('识别流水线：单张失败与取消', () => {
 
     const result = await recognizeBatch([source('bad'), source('a')], {
       prepare,
-      engine: fakeEngine({ 'a?compressed': buyFixture() }, log),
+      // 压缩失败的这张没有哈希，直接从相册原图上识别
+      engine: fakeEngine({ bad: buyFixture(), 'a?compressed': buyFixture() }, log),
       today: TODAY,
     })
 
-    expect(result.images[0].error).toBe('压缩失败')
-    expect(result.images[0].rows).toEqual([])
-    expect(log).toEqual(['prepare:a', 'recognize:a?compressed', 'dispose:a'])
+    expect(result.images[0].error).toBeUndefined()
+    expect(result.images[0].rows).toHaveLength(1)
+    expect(result.images[0].imageHash).toBe('')
+    // 尺寸退回相册给的值，解析层的列分带要按它算
+    expect(result.images[0].width).toBe(1260)
+    expect(log).toEqual(['recognize:bad', 'prepare:a', 'recognize:a?compressed', 'dispose:a'])
   })
 
   it('已取消时连第一张都不开始', async () => {
