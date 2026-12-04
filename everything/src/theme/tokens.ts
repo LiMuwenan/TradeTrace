@@ -16,6 +16,8 @@ export const colors = {
   loss: '#17795C',
   lossSoft: '#E8F3EE',
   warning: '#B4741F',
+  /** 有疑问行的整行底色：比 surfaceMuted 更暖，和正常行一眼能分开 */
+  warningSoft: '#F8F0E1',
   overlay: 'rgba(22, 24, 27, 0.45)',
 } as const
 

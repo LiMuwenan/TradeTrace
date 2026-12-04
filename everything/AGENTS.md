@@ -39,6 +39,7 @@ everything/
 │   │   ├── accounts.tsx     # 账户管理
 │   │   ├── transfers.tsx    # 银证转账（记一笔 + 倒序列表）
 │   │   ├── account/[id].tsx # 账户详情（股票列表）
+│   │   ├── import/[accountId].tsx # 截图导入（选图 → 识别 → 待确认列表）
 │   │   ├── stock/[id].tsx   # 个股详情（交易流水、做T关联）
 │   │   ├── summary.tsx      # 收益统计（账户/个股/合并/做T）
 │   │   └── settings.tsx     # 应用设置（坚果云 WebDAV 同步）
@@ -53,6 +54,7 @@ everything/
 │   │   ├── state.ts         # 增删改与级联删除（纯函数）
 │   │   ├── legacy-storage.ts # 旧 JSON 的只读入口 + 迁移后改名留档（已不是日常读写路径）
 │   │   ├── db/              # SQLite 存储层（唯一真相源）
+│   │   ├── import/          # 截图导入：引擎适配、解析、导入计划、识别流水线
 │   │   ├── trade-context.tsx# React Context + 持久化
 │   │   ├── sync-config.ts   # 坚果云配置（设备 ID、账号、应用密码）
 │   │   ├── webdav.ts        # WebDAV 目录创建与鉴权头

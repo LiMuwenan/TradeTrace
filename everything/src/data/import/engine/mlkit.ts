@@ -8,7 +8,7 @@ import type { MlKitResult } from './mlkit-mapping'
  * Android 识别引擎：ML Kit 中文文本识别。
  *
  * 用的是内置模型（`text-recognition-chinese`），不依赖 GMS 在线下载，
- * 也不上传图片。整个仓库只有这一个文件 import 原生包，
+ * 也不上传图片。整个仓库只有这一个文件 import ML Kit，
  * 解析层、计划层与页面都只认 `OcrEngine` 接口。
  */
 export function createMlKitEngine(): OcrEngine {

@@ -150,6 +150,20 @@ export default function AccountDetailScreen() {
         }
       />
 
+      <RowButton
+        onPress={() =>
+          router.push({ pathname: '/import/[accountId]', params: { accountId } })
+        }
+      >
+        <Card style={styles.importCard}>
+          <View style={styles.flex}>
+            <Text style={styles.importTitle}>导入截图</Text>
+            <Text style={styles.importDesc}>从相册选同花顺对账单，识别后逐笔核对</Text>
+          </View>
+          <Text style={styles.feeChevron}>›</Text>
+        </Card>
+      </RowButton>
+
       <Card style={styles.summaryCard}>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>累计收益</Text>
@@ -324,6 +338,14 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     marginTop: spacing.md,
   },
+  importCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginTop: spacing.md,
+  },
+  importTitle: { ...typography.body, fontWeight: '600', color: colors.ink },
+  importDesc: { ...typography.caption, color: colors.inkSecondary, marginTop: spacing.xs },
   feeLabel: { ...typography.body, fontWeight: '600', color: colors.ink },
   feeValue: { ...typography.caption, color: colors.inkSecondary, marginTop: spacing.xs },
   feeChevron: { ...typography.title, color: colors.inkTertiary },

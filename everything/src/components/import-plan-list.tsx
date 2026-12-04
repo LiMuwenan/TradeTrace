@@ -1,0 +1,196 @@
+import { Pressable, StyleSheet, Text, View } from 'react-native'
+
+import { Card, Pill } from '@/components/ui'
+import type { ImportPlan, PlanGroup, PlanRow } from '@/data/import/plan'
+import { colors, radius, spacing, typography } from '@/theme/tokens'
+import { formatNumber, formatPrice, formatShares, shortDate } from '@/utils/format'
+
+/**
+ * 待确认列表：按截图分组渲染导入计划，页面只管勾选。
+ *
+ * 这里不判断任何业务规则——默认勾不勾、为什么不能勾、是不是重复、要不要新建股票，
+ * 全部由 `buildImportPlan` 算好。页面把用户点的「勾/取消勾」原样交回计划层重建。
+ */
+
+function Checkbox({
+  checked,
+  disabled,
+  onPress,
+}: {
+  checked: boolean
+  disabled: boolean
+  onPress: () => void
+}) {
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked, disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      hitSlop={8}
+      style={[styles.checkbox, checked && styles.checkboxOn, disabled && styles.checkboxDisabled]}
+    >
+      {checked ? <Text style={styles.checkGlyph}>✓</Text> : null}
+    </Pressable>
+  )
+}
+
+function typeTone(type: PlanRow['type']) {
+  if (type === '买入') return 'buy' as const
+  if (type === '卖出') return 'sell' as const
+  return 'dividend' as const
+}
+
+/** 一行里能读到的那笔交易：方向、股票、时间、价格股数、费用与金额 */
+function RowBody({ row }: { row: PlanRow }) {
+  const isDividend = row.type === '股息'
+  return (
+    <>
+      <View style={styles.titleRow}>
+        <Pill label={row.type} tone={typeTone(row.type)} />
+        <Text style={styles.name} numberOfLines={1}>
+          {row.stock.name}
+          {row.stock.code ? <Text style={styles.code}> {row.stock.code}</Text> : null}
+        </Text>
+        {row.stock.status === 'needsCreate' ? (
+          <Pill label="需新建股票" tone="neutral" />
+        ) : (
+          <Text style={styles.matched}>已匹配</Text>
+        )}
+        {row.duplicate === 'existing' ? <Pill label="疑似已导入" tone="neutral" /> : null}
+      </View>
+
+      <Text style={[styles.meta, typography.number]}>
+        {shortDate(row.date)} {row.time}
+        {isDividend
+          ? ` · 股息金额 ${formatNumber(row.dividend ?? 0, 2)}`
+          : ` · ${formatPrice(row.price)} × ${formatShares(Math.abs(row.shares))} · 费用 ${formatNumber(row.commission, 2)}`}
+      </Text>
+
+      {isDividend ? null : (
+        <Text style={[styles.meta, typography.number]}>
+          成交金额 {row.amount === undefined ? '未读到' : formatNumber(row.amount, 2)}
+        </Text>
+      )}
+
+      {row.warnings.map((warning) => (
+        <Text key={warning} style={styles.warning}>
+          · {warning}
+        </Text>
+      ))}
+    </>
+  )
+}
+
+function GroupHeader({ group, note }: { group: PlanGroup; note?: string }) {
+  // 三种空法要分清：真的没读到交易 / 读到了但整张都与前面的截图重复 / 正常有行
+  const hasRows = group.rows.length > 0
+  const meta = hasRows
+    ? [
+        `识别 ${group.recognizedCount} 笔`,
+        `${group.reviewCount} 笔待核对`,
+        group.mergedCount > 0 ? `已合并 ${group.mergedCount} 笔` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : group.recognizedCount === 0
+      ? '未识别到对账单交易，已跳过'
+      : `${group.recognizedCount} 笔全部与前面的截图重复，已合并`
+  return (
+    <View style={styles.groupHeader}>
+      <Text style={styles.groupTitle}>第 {group.imageIndex + 1} 张</Text>
+      <Text style={styles.groupMeta}>{meta}</Text>
+      {group.notes.map((line) => (
+        <Text key={line} style={styles.groupNote}>
+          {line}
+        </Text>
+      ))}
+      {note ? <Text style={styles.groupNote}>{note}</Text> : null}
+    </View>
+  )
+}
+
+export function ImportPlanList({
+  plan,
+  imageNotes,
+  onToggle,
+}: {
+  plan: ImportPlan
+  /** 与组一一对应：每张图跳过的非交易行汇总 */
+  imageNotes?: string[]
+  onToggle: (rowId: string, selected: boolean) => void
+}) {
+  return (
+    <View style={styles.list}>
+      {plan.groups.map((group) => (
+        <Card key={group.imageIndex} style={styles.groupCard}>
+          <GroupHeader group={group} note={imageNotes?.[group.imageIndex]} />
+          {group.rows.map((row, index) => (
+            <View
+              key={row.id}
+              style={[
+                styles.row,
+                index > 0 && styles.rowDivided,
+                row.warnings.length > 0 && styles.rowWarned,
+              ]}
+            >
+              <View style={styles.rowMain}>
+                <Checkbox
+                  checked={row.selected}
+                  disabled={!row.selectable}
+                  onPress={() => onToggle(row.id, !row.selected)}
+                />
+                <View style={styles.rowText}>
+                  <RowBody row={row} />
+                </View>
+              </View>
+            </View>
+          ))}
+        </Card>
+      ))}
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  list: { gap: spacing.md },
+  groupCard: { padding: 0, overflow: 'hidden' },
+  groupHeader: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    backgroundColor: colors.surfaceMuted,
+    gap: 2,
+  },
+  groupTitle: { ...typography.body, fontWeight: '600', color: colors.ink },
+  groupMeta: { ...typography.caption, color: colors.inkSecondary },
+  groupNote: { ...typography.caption, color: colors.warning },
+  row: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  rowDivided: { borderTopWidth: 1, borderTopColor: colors.line },
+  /** 有疑问的行整行染色 + 左侧竖条：扫一眼就知道哪些要人工看 */
+  rowWarned: {
+    backgroundColor: colors.warningSoft,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.warning,
+  },
+  rowMain: { flexDirection: 'row', gap: spacing.md },
+  rowText: { flex: 1, gap: 3 },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: radius.sm,
+    borderWidth: 1.5,
+    borderColor: colors.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  checkboxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  checkboxDisabled: { backgroundColor: colors.surfaceMuted, borderColor: colors.line },
+  checkGlyph: { color: colors.surface, fontSize: 13, fontWeight: '700', lineHeight: 16 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
+  name: { ...typography.body, fontWeight: '600', color: colors.ink, flexShrink: 1 },
+  code: { ...typography.caption, color: colors.inkTertiary, fontWeight: '400' },
+  matched: { ...typography.caption, color: colors.inkTertiary },
+  meta: { ...typography.caption, color: colors.inkSecondary },
+  warning: { ...typography.caption, color: colors.warning },
+})
