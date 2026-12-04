@@ -1,7 +1,7 @@
 ---
 id: 00
 title: 均线位置每日快照决策地图
-status: doing
+status: done
 type: map
 blocked_by: []
 ---
@@ -32,6 +32,21 @@ blocked_by: []
 - [交付形态](02-delivery.md)：`/ma` 表格页 + 个股详情页卡片 + 日报到线摘要 + 推送并入日报（`send_report`，`event_id` 为空不占 50 条额度）。
 - [推送口径](02-delivery.md)：**不设阈值**，只推当日到线的条目（盘中触及 ∪ 收盘穿越），无到线时日报只写一行「今日无到线」。偏离百分比只留在页面，不参与提醒判定。
 - [全市场发现归筛选](03-screening-ma-touch.md)：新增第五个筛选预设「均线到线」，参数为均线（5/20/60）+ 方向（上穿/下穿/任一）；复用五项硬过滤、成交额排序、Top 100 截断与「加入自选」。`/ma` 页不加全市场开关。
+
+## 交付（2026-12-04 收账）
+
+决策已全部落地，实现票与验收材料：
+
+| 实现票 | 交付内容 | 状态 |
+|---|---|---|
+| `issues/01-single-stock-ma-readings.md` | 快照接口 `GET /api/v1/ma-positions`、`signals.touch_type` 触及内核、个股详情页「均线位置」卡片 | done |
+| `issues/02-ma-positions-page.md` | `/ma` 自选全景页（排序、四种触及标记、空态） | done |
+| `issues/03-daily-report-ma-touch.md` | 日报「均线到线」区块 + 随日报推送（不新增路径、不占额度） | done（手机与邮箱真实投递待人工验收） |
+| `issues/04-screening-ma-touch.md` | 筛选第五个预设「均线到线」，与快照共用判定 | done |
+
+- 口径：`quant/docs/specs/2026-12-01-quant-ma-position-snapshot.md`、`docs/adr/0014-ma-position-daily-snapshot.md`。
+- 验收与性能：`quant/docs/reports/2026-12-01-ma-positions-acceptance.md`、`2026-12-01-ma-positions-perf.md`、`2026-12-01-ma-positions-page/`。
+- 决策期同名票（本目录 `02-delivery.md`、`03-screening-ma-touch.md`）已置 `done` 并在各自 `## Resolution` 写明「记录，非待办」，不再更新。
 
 ## Not yet specified
 

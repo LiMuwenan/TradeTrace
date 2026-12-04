@@ -1,7 +1,7 @@
 ---
 id: 02
 title: 均线快照的交付与验收
-status: todo
+status: done
 type: implementation
 blocked_by: [01]
 ---
@@ -96,4 +96,10 @@ blocked_by: [01]
 
 ## Resolution
 
-（待实现后回填）
+2026-12-04 收账：本文件是**决策期记录**，实现已由 `.scratch/ma-position/issues/` 下的三张实现票完成并关闭，本文不再作为待办。
+
+- 交付票：`issues/01-single-stock-ma-readings.md`（快照接口 + 触及判定内核 + 个股卡片）、`issues/02-ma-positions-page.md`（`/ma` 自选全景页）、`issues/03-daily-report-ma-touch.md`（日报区块与随日报推送），三张均为 `Status: done`。
+- 口径：`quant/docs/specs/2026-12-01-quant-ma-position-snapshot.md`。本文正文里「当日无数据返回 503」已被 spec 改为「该日无行情 → 404」，以 spec 为准。
+- 验收：`quant/docs/reports/2026-12-01-ma-positions-acceptance.md`、`2026-12-01-ma-positions-perf.md`、`2026-12-01-ma-positions-page/`（页面截图与走查记录）。
+- 与票面的偏离：窗口不是「60 + 1」而是 `max(均线窗口) + 30 = 90` 根——只读 61 根时 MA60 的连续同侧天数最多数到 2 天，「站上第 30 天」会显示成「站上第 2 天」。理由与代价见 `issues/01` 的「备注（评审后）」与性能报告。
+- 未闭环项：手机与邮箱的真实日报投递仍待人工验收（`issues/03` checklist 末项未勾）；实现侧已把「均线数据不可用」与「今日无到线」分开，并用测试守住，不让这一段拖垮整份日报投递。

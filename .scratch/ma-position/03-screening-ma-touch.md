@@ -1,7 +1,7 @@
 ---
 id: 03
 title: 筛选预设「均线到线」
-status: todo
+status: done
 type: implementation
 blocked_by: [01]
 ---
@@ -98,4 +98,9 @@ touch = touch_type(adj_open, high, low, close, prev_close, ma, ma_prev)
 
 ## Resolution
 
-（待实现后回填）
+2026-12-04 收账：本文件是**决策期记录**，实现已由 `issues/04-screening-ma-touch.md` 完成并关闭（`Status: done`）。
+
+- 落地位置：`app/services/screening.py` 的第五个预设 `ma_touch`；判定不另写一份，与快照共用 `signals.touch_type`。
+- 本文点出的三处实现坑都已按票面处理：`_normalize_params` 的返回类型放宽以容纳字符串 `side`、`MIN_BARS = 60` 门槛不变、前端参数区补 `window` 与 `side` 两块控件与空态文案。
+- 口径文档：`quant/docs/specs/2026-12-01-quant-ma-position-snapshot.md`。
+- 口径漂移已有断言守住：同一份 fixture 下同一只票同日的均线值与 `touchType` 与快照接口完全相等。
