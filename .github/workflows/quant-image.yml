@@ -6,12 +6,22 @@ on:
   push:
     branches: [main]
     paths:
-      - "quant/**"
+      - "quant/web/**"
+      - "quant/backend/**"
+      - "quant/.dockerignore"
+      - "quant/docker-compose.yml"
+      - "quant/docker-compose.deploy.yml"
+      - "quant/Dockerfile"
       - ".github/workflows/quant-image.yml"
   pull_request:
     branches: [main]
     paths:
-      - "quant/**"
+      - "quant/web/**"
+      - "quant/backend/**"
+      - "quant/.dockerignore"
+      - "quant/docker-compose.yml"
+      - "quant/docker-compose.deploy.yml"
+      - "quant/Dockerfile"
       - ".github/workflows/quant-image.yml"
   workflow_dispatch:
 
