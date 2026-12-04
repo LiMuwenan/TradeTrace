@@ -71,7 +71,8 @@ function averageConfidence(bands: RowBand[]): number {
 }
 
 function parseDate(text: string, year: number, today: string): { date: string; time: string } | null {
-  const match = text.match(/(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/)
+  // OCR 偶尔把方向与日期、日期与时间粘一起：「更11-0210:05」；日期结构本身仍固定
+  const match = text.match(/(\d{2})-(\d{2})\s*(\d{2}):(\d{2})/)
   if (!match) return null
   const date = `${year}-${match[1]}-${match[2]}`
   if (Number.isNaN(Date.parse(date))) return null
@@ -111,7 +112,7 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
     const opText = columnsOf([band], anchors).op
 
     // 月份分组行：更新年份，继续
-    const month = opText.match(/^(\d{4})-(\d{2})$/)
+    const month = opText.match(/^[V^A-Za-z\s]*(\d{4})-(\d{2})$/)
     if (month) {
       year = Number(month[1])
       index += 1
@@ -134,7 +135,7 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
     let cursor = index + 1
     while (cursor < bands.length && blockBands.length < 3) {
       const nextOp = columnsOf([bands[cursor]], anchors).op
-      if (matchOperation(nextOp) || /^\d{4}-\d{2}$/.test(nextOp)) break
+      if (matchOperation(nextOp) || /^[V^A-Za-z\s]*\d{4}-\d{2}$/.test(nextOp)) break
       blockBands.push(bands[cursor])
       cursor += 1
     }

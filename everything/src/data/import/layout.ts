@@ -49,13 +49,25 @@ export function groupIntoBands(lines: OcrLine[], toleranceRatio = 0.6): RowBand[
   return bands
 }
 
+/**
+ * 表头文字归一：OCR 常把「金额」认成繁体「金額」，并把行首的竖线、
+ * 行尾的疑问句标识（①②）一起读进来。只清理这些噪声，不改列名的本体。
+ */
+function cleanHeaderText(text: string): string {
+  return text.replace(/^[|｜\s]+/, '').replace(/[①②\s]+$/, '')
+}
+
 /** 从表头文字定位三列左边界；缺失任一列返回 null（由调用方降级） */
 export function findHeaderAnchors(lines: OcrLine[]): ColumnAnchors | null {
-  const pick = (keyword: string) =>
-    lines.find((item) => item.text.replace(/\s/g, '').includes(keyword))
+  const pick = (...keywords: string[]) =>
+    lines.find((item) => {
+      const text = cleanHeaderText(item.text)
+      return keywords.some((keyword) => text.includes(keyword))
+    })
   const op = pick('操作')
   const price = pick('价格')
-  const amount = pick('金额')
+  // 真机样本里「金额」被认成「金額/全額/金颜」，列位置不变且这些字形只在表头出现
+  const amount = pick('金额', '金額', '全額', '金颜')
   if (!op || !price || !amount) return null
   return { op: op.x, price: price.x, amount: amount.x }
 }

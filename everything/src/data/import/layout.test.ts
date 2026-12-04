@@ -31,6 +31,18 @@ describe('layout', () => {
     expect(findHeaderAnchors([line('随便', 1, 1)])).toBeNull()
   })
 
+  it('OCR 常见误识别：繁体金額/全額/金颜、价格/教量、前缀竖线，仍能定位', () => {
+    for (const amountText of ['金額/费用①', '全額/費用0', '金颜/费用①', '金额/费用']) {
+      expect(
+        findHeaderAnchors([
+          line('|操作', 10, 100),
+          line('价格/教量', 150, 100),
+          line(amountText, 280, 100),
+        ]),
+      ).toEqual({ op: 10, price: 150, amount: 280 })
+    }
+  })
+
   it('列归属按最近表头左边界', () => {
     const anchors = findHeaderAnchors(header)!
     expect(assignColumn(line('证券买入', 12, 160, 120), anchors)).toBe('op')

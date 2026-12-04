@@ -74,10 +74,27 @@ describe('parseThsStatement', () => {
     expect(result.candidates.map((c) => c.date)).toEqual(['2026-12-31', '2027-01-04'])
   })
 
+  it('月份行带折叠图标（V/^/A）时仍能识别分组年份', () => {
+    const lines = crossYearFixture().map((l) =>
+      l.text === '2026-12' ? { ...l, text: 'V 2026-12' } : l.text === '2027-01' ? { ...l, text: '^ 2027-01' } : l,
+    )
+    const result = parseThsStatement(lines, { imageWidth: 400, today: '2027-01-10' })
+    expect(result.candidates.map((c) => c.date)).toEqual(['2026-12-31', '2027-01-04'])
+  })
+
   it('金额与价格×数量不一致时给出警告', () => {
     const lines = buyFixture().map((l) => (l.text === '-8,505.09' ? { ...l, text: '-8,600.00' } : l))
     const row = parseThsStatement(lines, { imageWidth: 400, today: '2026-10-25' }).candidates[0]
     expect(row.warnings.join()).toContain('金额与价格×数量不一致')
+  })
+
+  it('OCR 把日期与时间粘在一起（11-1913:00）仍能解析', () => {
+    const lines = buyFixture().map((l) =>
+      l.text === '买 10-23 09:49' ? { ...l, text: '更10-2309:49' } : l,
+    )
+    const row = parseThsStatement(lines, { imageWidth: 400, today: '2026-10-25' }).candidates[0]
+    expect(row.date).toBe('2026-10-23')
+    expect(row.time).toBe('09:49')
   })
 
   it('股息入账金额为负视为税补缴口径错误并提示', () => {
