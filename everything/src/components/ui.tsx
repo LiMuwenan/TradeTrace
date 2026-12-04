@@ -319,6 +319,7 @@ export function Field({
   secure = false,
   autoCapitalize = 'sentences',
   onBlur,
+  editable = true,
 }: {
   label: string
   value: string
@@ -332,6 +333,8 @@ export function Field({
   autoCapitalize?: 'none' | 'sentences'
   /** 失焦回调：用于「清空当作未填」这类需要离开输入框才生效的规则 */
   onBlur?: () => void
+  /** 置灰不可填：如股息行没有价格与股数 */
+  editable?: boolean
 }) {
   return (
     <View style={styles.field}>
@@ -346,8 +349,9 @@ export function Field({
         maxLength={maxLength}
         secureTextEntry={secure}
         autoCapitalize={autoCapitalize}
+        editable={editable}
         onBlur={onBlur}
-        style={[styles.input, !!error && styles.inputError]}
+        style={[styles.input, !!error && styles.inputError, !editable && styles.inputDisabled]}
       />
       {error ? <Text style={styles.fieldError}>{error}</Text> : null}
     </View>
@@ -703,6 +707,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   inputError: { borderColor: colors.profit },
+  inputDisabled: { backgroundColor: colors.surfaceMuted, color: colors.inkTertiary },
   fieldError: { ...typography.caption, color: colors.profit, marginTop: 4 },
   segmented: {
     flexDirection: 'row',

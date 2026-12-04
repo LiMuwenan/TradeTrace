@@ -1,7 +1,10 @@
+import { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 
+import { ImportRowEditor } from '@/components/import-row-editor'
 import { Card, Pill } from '@/components/ui'
-import type { ImportPlan, PlanGroup, PlanRow } from '@/data/import/plan'
+import type { ImportPlan, PlanEdit, PlanGroup, PlanRow } from '@/data/import/plan'
+import type { Stock } from '@/data/types'
 import { colors, radius, spacing, typography } from '@/theme/tokens'
 import { formatNumber, formatPrice, formatShares, shortDate } from '@/utils/format'
 
@@ -89,6 +92,7 @@ function GroupHeader({ group, note }: { group: PlanGroup; note?: string }) {
     ? [
         `识别 ${group.recognizedCount} 笔`,
         `${group.reviewCount} 笔待核对`,
+        `已勾 ${group.selectedCount} 笔`,
         group.mergedCount > 0 ? `已合并 ${group.mergedCount} 笔` : '',
       ]
         .filter(Boolean)
@@ -113,13 +117,21 @@ function GroupHeader({ group, note }: { group: PlanGroup; note?: string }) {
 export function ImportPlanList({
   plan,
   imageNotes,
+  stocks,
   onToggle,
+  onEdit,
 }: {
   plan: ImportPlan
   /** 与组一一对应：每张图跳过的非交易行汇总 */
   imageNotes?: string[]
+  /** 本账户内未删除的股票：逐笔编辑里手工指定用 */
+  stocks: Stock[]
   onToggle: (rowId: string, selected: boolean) => void
+  /** 回传一次字段编辑，返回重建后的行（编辑期用来同步输入框） */
+  onEdit: (rowId: string, edit: PlanEdit) => PlanRow | null
 }) {
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+
   return (
     <View style={styles.list}>
       {plan.groups.map((group) => (
@@ -142,8 +154,26 @@ export function ImportPlanList({
                 />
                 <View style={styles.rowText}>
                   <RowBody row={row} />
+                  <Pressable
+                    onPress={() => setExpandedId(expandedId === row.id ? null : row.id)}
+                    hitSlop={6}
+                    style={styles.editToggle}
+                  >
+                    <Text style={styles.editToggleText}>
+                      {expandedId === row.id ? '收起' : '逐笔改'}
+                    </Text>
+                  </Pressable>
                 </View>
               </View>
+              {expandedId === row.id ? (
+                <ImportRowEditor
+                  key={row.id}
+                  row={row}
+                  stocks={stocks}
+                  onEdit={(edit) => onEdit(row.id, edit)}
+                  onCollapse={() => setExpandedId(null)}
+                />
+              ) : null}
             </View>
           ))}
         </Card>
@@ -193,4 +223,6 @@ const styles = StyleSheet.create({
   matched: { ...typography.caption, color: colors.inkTertiary },
   meta: { ...typography.caption, color: colors.inkSecondary },
   warning: { ...typography.caption, color: colors.warning },
+  editToggle: { alignSelf: 'flex-start', paddingVertical: 2, marginTop: 2 },
+  editToggleText: { ...typography.caption, color: colors.accent, fontWeight: '600' },
 })

@@ -382,9 +382,117 @@ describe('导入计划：默认勾选', () => {
     const plan = buildImportPlan(seeded, draft)
 
     expect(plan.groups[0].reviewCount).toBe(2)
+    expect(plan.groups[0].selectedCount).toBe(1)
     expect(plan.selectedCount).toBe(1)
     expect(plan.skippedCount).toBe(1)
     expect(plan.createStockCount).toBe(0)
+  })
+
+  it('组内勾选数随勾选变化（组头统计不靠页面自己数）', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [
+      image([parsed({ date: '2026-01-02' }), parsed({ date: '2026-01-03' })]),
+    ])
+    expect(buildImportPlan(seeded, draft).groups[0].selectedCount).toBe(2)
+
+    const unchecked = applyPlanEdit(seeded, draft, draft.rows[0].id, {
+      kind: 'select',
+      selected: false,
+    })
+
+    expect(unchecked.plan.groups[0].selectedCount).toBe(1)
+    expect(unchecked.plan.selectedCount).toBe(1)
+  })
+})
+
+describe('导入计划：日期与股票名的校验', () => {
+  it('日期晚于今天 → 不可勾选，并写清原因', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [image([parsed({ date: '2026-01-11' })])])
+
+    const row = buildImportPlan(seeded, draft, '2026-01-10').groups[0].rows[0]
+
+    expect(row.selectable).toBe(false)
+    expect(row.warnings.join()).toContain('晚于今天')
+  })
+
+  it('今天当天不算晚于今天', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [image([parsed({ date: '2026-01-10' })])])
+
+    const row = buildImportPlan(seeded, draft, '2026-01-10').groups[0].rows[0]
+
+    expect(row.warnings).toEqual([])
+    expect(row.selectable).toBe(true)
+  })
+
+  it('确认新建但股票名为空 → 仍不可勾选', () => {
+    const { state, accountId } = account()
+    const draft = createPlanDraft(accountId, [image([parsed({ name: '   ' })])])
+    const rowId = draft.rows[0].id
+
+    const edited = applyPlanEdit(state, draft, rowId, { kind: 'newStock', name: '  ', code: '' })
+    const row = edited.plan.groups[0].rows[0]
+
+    expect(row.stock.status).toBe('needsCreate')
+    expect(row.selectable).toBe(false)
+    expect(row.warnings.join()).toContain('股票名称为空')
+  })
+
+  it('新建股票：名称与代码写进计划，代码可空', () => {
+    const { state, accountId } = account()
+    const draft = createPlanDraft(accountId, [image([parsed({ name: '茅台', code: '' })])])
+    const rowId = draft.rows[0].id
+
+    const named = applyPlanEdit(state, draft, rowId, {
+      kind: 'newStock',
+      name: ' 贵州茅台 ',
+      code: '600519',
+    })
+    const row = named.plan.groups[0].rows[0]
+
+    expect(row.stock).toEqual({ status: 'needsCreate', name: '贵州茅台', code: '600519' })
+    expect(row.selectable).toBe(true)
+    // 可勾但不默认勾：新建股票有副作用，等用户自己点一下
+    expect(row.defaultSelected).toBe(false)
+    expect(row.selected).toBe(false)
+
+    const noCode = applyPlanEdit(state, named.draft, rowId, {
+      kind: 'newStock',
+      name: '贵州茅台',
+      code: '',
+    })
+    expect(noCode.plan.groups[0].rows[0].stock).toEqual({
+      status: 'needsCreate',
+      name: '贵州茅台',
+      code: '',
+    })
+  })
+
+  it('新建之后又指定了已有股票：新建意图被清掉', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const stockId = seeded.stocks[0].id
+    const draft = createPlanDraft(accountId, [image([parsed({ name: '茅台' })])])
+    const rowId = draft.rows[0].id
+
+    const created = applyPlanEdit(seeded, draft, rowId, {
+      kind: 'newStock',
+      name: '茅台',
+      code: '',
+    })
+    const picked = applyPlanEdit(seeded, created.draft, rowId, { kind: 'stock', stockId })
+
+    expect(picked.draft.rows[0].confirmCreate).toBe(false)
+    expect(picked.plan.groups[0].rows[0].stock).toEqual({
+      status: 'matched',
+      stockId,
+      name: '贵州茅台',
+      code: '600519',
+    })
   })
 })
 
@@ -557,6 +665,27 @@ describe('导入计划：编辑', () => {
     const edited = applyPlanEdit(seeded, draft, rowId, { kind: 'select', selected: true })
 
     expect(rowOf(edited.plan, rowId).selected).toBe(false)
+  })
+
+  it('负价格、负手续费：原值保留并明确拦下，不被悄悄改成 0', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [image([parsed()])])
+    const rowId = draft.rows[0].id
+
+    const negativePrice = applyPlanEdit(seeded, draft, rowId, { kind: 'price', value: -5 })
+    const priceRow = rowOf(negativePrice.plan, rowId)
+    expect(priceRow.price).toBe(-5)
+    expect(priceRow.selectable).toBe(false)
+    expect(priceRow.warnings.join()).toContain('价格')
+
+    const negativeFee = applyPlanEdit(seeded, negativePrice.draft, rowId, {
+      kind: 'commission',
+      value: -3,
+    })
+    const feeRow = rowOf(negativeFee.plan, rowId)
+    expect(feeRow.commission).toBe(-3)
+    expect(feeRow.warnings.join()).toContain('手续费')
   })
 
   it('编辑不存在的行会报错，而不是悄悄无操作', () => {

@@ -9,7 +9,8 @@ import { createMlKitEngine } from '@/data/import/engine/mlkit'
 import { prepareImage } from '@/data/import/image-prep'
 import type { SourceImage } from '@/data/import/image-prep'
 import { applyPlanEdit, buildImportPlan, createPlanDraft } from '@/data/import/plan'
-import type { PlanDraft } from '@/data/import/plan'
+import type { PlanDraft, PlanEdit, PlanRow } from '@/data/import/plan'
+import { accountHintStatus } from '@/data/import/account-hint'
 import { recognizeBatch, skippedSummary, totalRows } from '@/data/import/pipeline'
 import type { BatchImage } from '@/data/import/pipeline'
 import { useTrade } from '@/data/trade-context'
@@ -39,10 +40,21 @@ export default function ImportScreen() {
   const [images, setImages] = useState<BatchImage[]>([])
   const [draft, setDraft] = useState<PlanDraft | null>(null)
   const [notice, setNotice] = useState('')
+  const [footerNotice, setFooterNotice] = useState('')
   const [pendingExit, setPendingExit] = useState(false)
 
   const cancelledRef = useRef(false)
   const aliveRef = useRef(true)
+  /**
+   * 与 `draft` 同步的引用：逐笔编辑可能在一个事件里连发多次（切方向后回填价格/股数/手续费），
+   * 用渲染期的 `draft` 会让后一次把前一次覆盖掉，所以每次编辑都从最新草稿往后叠。
+   */
+  const draftRef = useRef<PlanDraft | null>(null)
+
+  function setDraftState(next: PlanDraft | null) {
+    draftRef.current = next
+    setDraft(next)
+  }
 
   useEffect(() => {
     aliveRef.current = true
@@ -52,7 +64,23 @@ export default function ImportScreen() {
   }, [])
 
   const account = state.accounts.find((item) => item.id === accountId && !item.deletedAt)
-  const plan = useMemo(() => (draft ? buildImportPlan(state, draft) : null), [state, draft])
+  /** 「今天」在整页只算一次：日期上限校验与识别解析必须用同一个值，跨午夜也不会前后不一致 */
+  const today = useMemo(() => todayString(), [])
+  const plan = useMemo(
+    () => (draft ? buildImportPlan(state, draft, today) : null),
+    [state, draft, today],
+  )
+  /** 账户内未删除的股票：逐笔编辑里手工指定用 */
+  const stocks = useMemo(
+    () => state.stocks.filter((stock) => stock.accountId === accountId && !stock.deletedAt),
+    [state, accountId],
+  )
+  /** 截图读到的账户信息与当前账户对不上时提示一句，但不挡路；多张图可能读到不同账户，全都列出来 */
+  const mismatchedHints = useMemo(() => {
+    const hints = [...new Set(images.map((image) => image.accountHint).filter(Boolean))]
+    if (!account) return []
+    return hints.filter((hint) => accountHintStatus(account.name, hint) === 'mismatch')
+  }, [images, account])
   /** 与组一一对应：识别失败的写原因，其余写跳过了哪些非交易行 */
   const imageNotes = useMemo(
     () => images.map((image) => (image.error ? `识别失败：${image.error}` : skippedSummary(image.skipped))),
@@ -84,7 +112,7 @@ export default function ImportScreen() {
 
     cancelledRef.current = false
     setImages([])
-    setDraft(null)
+    setDraftState(null)
     setNotice(leadingNotice)
     setPhase('recognizing')
     setProgress({ current: 0, total: sources.length })
@@ -92,7 +120,7 @@ export default function ImportScreen() {
     const result = await recognizeBatch(sources, {
       prepare: prepareImage,
       engine: createMlKitEngine(),
-      today: todayString(),
+      today,
       onProgress: (current, total) => {
         if (aliveRef.current) setProgress({ current, total })
       },
@@ -112,7 +140,7 @@ export default function ImportScreen() {
     setImages(result.images)
     setPhase('review')
     if (totalRows(result.images) > 0) {
-      setDraft(
+      setDraftState(
         createPlanDraft(
           accountId,
           result.images.map((image) => ({ imageHash: image.imageHash, rows: image.rows })),
@@ -145,9 +173,28 @@ export default function ImportScreen() {
     await run(assets, leading)
   }
 
+  /**
+   * 逐笔编辑的唯一入口：改草稿 → 整体重建计划 → 把新行回给编辑器。
+   * 回传新行是因为切方向会连带清空价格/股数/手续费，编辑框必须跟着重置。
+   */
+  function edit(rowId: string, change: PlanEdit): PlanRow | null {
+    // 改到与前面某张图撞键时这行会被合并掉；这时不再抛错，交给下次重建渲染
+    const base = draftRef.current
+    if (!base || !base.rows.some((row) => row.id === rowId)) return null
+    const result = applyPlanEdit(state, base, rowId, change, today)
+    setDraftState(result.draft)
+    return result.plan.groups.flatMap((group) => group.rows).find((row) => row.id === rowId) ?? null
+  }
+
   function toggle(rowId: string, selected: boolean) {
-    if (!draft) return
-    setDraft(applyPlanEdit(state, draft, rowId, { kind: 'select', selected }).draft)
+    setFooterNotice('')
+    edit(rowId, { kind: 'select', selected })
+  }
+
+  function confirmIngest() {
+    // 写库与结果页在 06 号票接入；这里把「点得动但没写」说清楚，不做沉默的假动作。
+    // 提示放在按钮旁（footerNotice）而不是页头 notice：用户此刻视线就在底部。
+    setFooterNotice('入库还没接上：这一步只做逐笔校对，写进流水在下一步。')
   }
 
   function handleBack() {
@@ -253,6 +300,15 @@ export default function ImportScreen() {
 
       {phase === 'review' && plan && reviewTotal > 0 ? (
         <>
+          {mismatchedHints.length > 0 ? (
+            <Card style={styles.hintCard}>
+              <Text style={styles.hintTitle}>账户可能不对</Text>
+              <Text style={styles.hintBody}>
+                截图读到的是「{mismatchedHints.join('」「')}」，当前导入到「{account.name}」。
+                不影响继续，但如果进错了账户，返回去账户详情页重新进一次。
+              </Text>
+            </Card>
+          ) : null}
           <Card style={styles.summaryCard}>
             <Text style={styles.summaryText}>
               共 {reviewTotal} 笔待核对 · 已勾选 {plan.selectedCount} 笔
@@ -262,7 +318,29 @@ export default function ImportScreen() {
               {plan.createStockCount > 0 ? `；其中 ${plan.createStockCount} 只股票库里还没有` : ''}。
             </Text>
           </Card>
-          <ImportPlanList plan={plan} imageNotes={imageNotes} onToggle={toggle} />
+          <ImportPlanList
+            plan={plan}
+            imageNotes={imageNotes}
+            stocks={stocks}
+            onToggle={toggle}
+            onEdit={edit}
+          />
+          <Card style={styles.confirmCard}>
+            <View style={styles.flex}>
+              <Text style={styles.confirmTitle}>已勾选 {plan.selectedCount} 笔</Text>
+              <Text style={styles.confirmHint}>
+                {footerNotice ||
+                  (plan.selectedCount > 0
+                    ? '未勾的行不会入库，可以之后再导一次。'
+                    : '还没有勾选任何一笔：没勾的行不会入库。')}
+              </Text>
+            </View>
+            <Button
+              label="确认入库"
+              onPress={confirmIngest}
+              disabled={plan.selectedCount === 0}
+            />
+          </Card>
         </>
       ) : null}
 
@@ -285,6 +363,7 @@ export default function ImportScreen() {
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   lead: { ...typography.body, fontWeight: '600', color: colors.ink },
   hint: {
     ...typography.caption,
@@ -318,4 +397,15 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
     lineHeight: 18,
   },
+  hintCard: { marginBottom: spacing.md, backgroundColor: colors.warningSoft, borderColor: colors.warningSoft },
+  hintTitle: { ...typography.body, fontWeight: '600', color: colors.warning },
+  hintBody: { ...typography.caption, color: colors.inkSecondary, marginTop: spacing.xs, lineHeight: 18 },
+  confirmCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginTop: spacing.lg,
+  },
+  confirmTitle: { ...typography.body, fontWeight: '600', color: colors.ink },
+  confirmHint: { ...typography.caption, color: colors.inkSecondary, marginTop: spacing.xs, lineHeight: 18 },
 })

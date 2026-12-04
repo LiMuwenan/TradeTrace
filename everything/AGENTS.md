@@ -45,7 +45,9 @@ everything/
 │   │   └── settings.tsx     # 应用设置（坚果云 WebDAV 同步）
 │   ├── components/
 │   │   ├── ui.tsx           # 设计系统组件：Screen/TopBar/Card/Field/Button/Sheet/ConfirmDialog…
-│   │   └── forms.tsx        # 交易表单、做T表单
+│   │   ├── forms.tsx        # 交易表单、做T表单
+│   │   ├── import-plan-list.tsx  # 导入待确认列表（按图分组、勾选）
+│   │   └── import-row-editor.tsx # 待确认笔的逐笔编辑（方向/股票/字段）
 │   ├── data/                # 领域层，纯 TS，可单测
 │   │   ├── types.ts         # Account/Stock/TransactionTrade/TTrade/AccountFeeConfig/TradeState
 │   │   ├── fee-config.ts    # 费率单位换算（万分之）、输入解析与摘要文案

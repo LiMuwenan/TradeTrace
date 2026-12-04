@@ -42,12 +42,7 @@ import type {
 } from '@/data/types'
 import { colors, radius, spacing, typography } from '@/theme/tokens'
 import { formatNumber, formatPrice, isValidDateString, shortDate, todayString } from '@/utils/format'
-
-const TYPE_OPTIONS: { value: TransactionKind; label: string }[] = [
-  { value: '买入', label: '买入' },
-  { value: '卖出', label: '卖出' },
-  { value: '股息', label: '股息' },
-]
+import { TYPE_OPTIONS } from './trade-options'
 
 const DIRECTION_OPTIONS: { value: TransferDirection; label: string }[] = [
   { value: 'in', label: transferDirectionLabel('in') },

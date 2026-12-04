@@ -6,6 +6,7 @@ import {
   stockDedupeKey,
   tradeFieldIssues,
 } from '../types'
+import { isValidDateString, todayString } from '../../utils/format'
 import { resolveStockId } from './normalize'
 import type { BatchTradeDraft, Stock, TradeState, TransactionKind } from '../types'
 import type { ParsedRow } from './types'
@@ -92,6 +93,8 @@ export interface PlanGroup {
   mergedCount: number
   /** 待核对笔数（页面上呈现的行数） */
   reviewCount: number
+  /** 该图当前勾选、可入库的笔数 */
+  selectedCount: number
   /** 该图需要新建的股票数（按名称去重） */
   createStockCount: number
   /** 组头标注，如「与第 1 张重复，已合并 1 笔」 */
@@ -170,9 +173,14 @@ interface RowIssues {
   blockers: string[]
 }
 
-function rowIssues(row: PlanDraftRow): RowIssues {
+function rowIssues(row: PlanDraftRow, today: string): RowIssues {
   const soft: string[] = []
   const blockers = tradeFieldIssues(row)
+
+  // 解析层会挡掉晚于今天的日期，但确认页可以手改，改完还得再挡一次
+  if (isValidDateString(row.date) && row.date > today) {
+    blockers.push('交易日期不能晚于今天')
+  }
 
   // 股息没有成交与手续费，只有金额本身；成交金额只对买入/卖出做交叉校验
   if (row.type !== '股息' && blockers.length === 0 && row.amount !== undefined) {
@@ -195,7 +203,11 @@ function stockKeyOf(row: PlanDraftRow, stock: StockMatch): string {
 }
 
 /** 按图分组、组内按时间正序，算出重复分类、勾选建议、组级与整批统计 */
-export function buildImportPlan(state: TradeState, draft: PlanDraft): ImportPlan {
+export function buildImportPlan(
+  state: TradeState,
+  draft: PlanDraft,
+  today: string = todayString(),
+): ImportPlan {
   const stocks = accountStocks(state, draft.accountId)
   const existingKeys = accountLiveDedupeKeys(state, draft.accountId)
 
@@ -206,10 +218,14 @@ export function buildImportPlan(state: TradeState, draft: PlanDraft): ImportPlan
 
   for (const draftRow of draft.rows) {
     const stock = matchStock(stocks, draftRow)
-    const issues = rowIssues(draftRow)
+    const issues = rowIssues(draftRow, today)
     const reasons: string[] = []
-    const canCreate = stock.status === 'matched' || draftRow.confirmCreate === true
-    if (!canCreate) reasons.push('股票未匹配，需先指定或确认新建')
+    const nameMissing = stock.status === 'needsCreate' && stock.name.trim() === ''
+    const canCreate = stock.status === 'matched' || (draftRow.confirmCreate === true && !nameMissing)
+    if (stock.status === 'needsCreate') {
+      if (draftRow.confirmCreate !== true) reasons.push('股票未匹配，需先指定或确认新建')
+      else if (nameMissing) reasons.push('股票名称为空，需填写后再新建')
+    }
     const key = computeDedupeKey(stockKeyOf(draftRow, stock), draftRow)
     const survivorImage = firstRowByKey.get(key)
 
@@ -226,7 +242,10 @@ export function buildImportPlan(state: TradeState, draft: PlanDraft): ImportPlan
     if (duplicate === 'existing') reasons.push('疑似已导入，默认不勾')
     const warnings = [...draftRow.sourceWarnings, ...issues.warnings, ...reasons]
     const selectable = canCreate && issues.blockers.length === 0
-    const defaultSelected = selectable && duplicate === 'none' && warnings.length === 0
+    // spec 的四条：无警告、字段齐全、方向明确、股票已匹配。确认新建的行虽然可勾，
+    // 但「在账户里新建一只股票」有副作用，默认仍不勾，等用户点一下确认
+    const defaultSelected =
+      selectable && stock.status === 'matched' && duplicate === 'none' && warnings.length === 0
     const selected = selectable && (draftRow.selectedOverride ?? defaultSelected)
 
     const row: PlanRow = {
@@ -261,6 +280,7 @@ export function buildImportPlan(state: TradeState, draft: PlanDraft): ImportPlan
       // 被合并掉的笔 = 识别到的 − 页面上留下的
       mergedCount: source.length - rows.length,
       reviewCount: rows.length,
+      selectedCount: rows.filter((row) => row.selected).length,
       createStockCount: new Set(
         rows.filter((row) => row.stock.status === 'needsCreate').map((row) => row.stockName),
       ).size,
@@ -325,6 +345,8 @@ export type PlanEdit =
   | { kind: 'time'; value: string }
   /** 手工指定账户内已有股票 */
   | { kind: 'stock'; stockId: string }
+  /** 按填写的名称与代码新建股票：名称必填、代码可空 */
+  | { kind: 'newStock'; name: string; code: string }
   /** 确认按截图上的名称新建股票（名称必填、代码可空） */
   | { kind: 'createStock' }
   | { kind: 'select'; selected: boolean }
@@ -350,11 +372,13 @@ function editRow(row: PlanDraftRow, edit: PlanEdit): PlanDraftRow {
       }
     }
     case 'price':
-      return { ...row, price: Math.max(0, edit.value) }
+      // 不在这里夹住负值：夹成 0 会让输入框看到 -5、库里变成 0，
+      // 负值该由 tradeFieldIssues 明确报「价格不合法」，而不是被静默改掉
+      return { ...row, price: edit.value }
     case 'shares':
       return { ...row, shares: signedShares(row.type, edit.value) }
     case 'commission':
-      return { ...row, commission: Math.max(0, edit.value) }
+      return { ...row, commission: edit.value }
     case 'dividend':
       return { ...row, dividend: edit.value }
     case 'date':
@@ -364,6 +388,15 @@ function editRow(row: PlanDraftRow, edit: PlanEdit): PlanDraftRow {
     case 'stock':
       // 指定了已有股票，就不再需要「确认新建」
       return { ...row, stockId: edit.stockId, confirmCreate: false }
+    case 'newStock':
+      // 用户填的名称/代码覆盖截图读到的值；名称是否为空由计划层的校验拦，这里不吞掉
+      return {
+        ...row,
+        stockId: undefined,
+        confirmCreate: true,
+        stockName: edit.name.trim(),
+        stockCode: edit.code.trim(),
+      }
     case 'createStock':
       return { ...row, stockId: undefined, confirmCreate: true }
     case 'select':
@@ -387,13 +420,14 @@ export function applyPlanEdit(
   draft: PlanDraft,
   rowId: string,
   edit: PlanEdit,
+  today: string = todayString(),
 ): { draft: PlanDraft; plan: ImportPlan } {
   if (!draft.rows.some((row) => row.id === rowId)) {
     throw new Error(`导入计划：找不到行 ${rowId}`)
   }
   const rows = draft.rows.map((row) => (row.id === rowId ? editRow(row, edit) : row))
   const next: PlanDraft = { ...draft, rows }
-  return { draft: next, plan: buildImportPlan(state, next) }
+  return { draft: next, plan: buildImportPlan(state, next, today) }
 }
 
 function stripOverride(row: PlanDraftRow): Omit<PlanDraftRow, 'selectedOverride'> {
