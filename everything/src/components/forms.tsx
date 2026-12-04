@@ -291,7 +291,6 @@ export function TransactionForm({
     source: editing?.source ?? 'manual',
     editing: editing !== null,
   })
-
   const autoFee = useMemo(
     () =>
       calculateFee({
@@ -302,6 +301,15 @@ export function TransactionForm({
       }),
     [type, price, shares, feeConfig],
   )
+
+  /**
+   * 「按规则重算」按钮：只要账户配了费率就显示，不看来源、也不看是不是编辑态。
+   *
+   * 与 `autoAllowed` 的区别在「谁来决定这个数字」：自动跟随（改价格/股数就覆盖）
+   * 只给新建的手工录入；已保存的交易——尤其是导入与 OCR 进来的——必须由用户
+   * 显式点一下才覆盖，否则改个价格就把对账单上的手续费静默改账了。
+   */
+  const canRecalc = feeConfig != null
 
   useEffect(() => {
     if (!visible) return
@@ -364,19 +372,24 @@ export function TransactionForm({
     setCommission(editing?.commission ? String(editing.commission) : '')
   }
 
+  /** 一次性覆盖成规则算出的值；自动跟随没开时（历史/导入）按手填处理，不再被后续改动覆盖 */
   function recalcFee() {
-    setFeeMode('auto')
+    if (!autoFee) return
+    setFeeMode(autoAllowed ? 'auto' : 'manual')
     setCommission(feeText(autoFee))
   }
 
   /** 手续费那一行下面的说明：说清现在是谁在决定这个数字 */
   function feeHint(): string {
     if (!feeConfig) return '该账户未配置交易费率，手续费请手动填写'
-    if (!autoAllowed) {
-      return editing ? '历史交易不自动计算，保留原有手续费' : '该来源的交易不自动计算手续费'
-    }
+    // 先判手填：历史交易按「重算」覆盖后也走这条，说「不跟着价格变」更贴近事实
     if (feeMode === 'manual') return '手续费已手动填写，改价格或股数不会覆盖'
     if (feeMode === 'blank') return '手续费已清空，离开输入框后按规则重算'
+    if (!autoAllowed) {
+      return editing
+        ? '历史交易不跟着价格变，需要时点「按规则重算」'
+        : '该来源的手续费不自动改写，需要时点「按规则重算」'
+    }
     if (!autoFee) return '填好价格与股数后自动计算'
     const parts = [`佣金 ${formatNumber(autoFee.commission, 2)}`]
     if (autoFee.transferFee > 0) parts.push(`过户费 ${formatNumber(autoFee.transferFee, 2)}`)
@@ -547,8 +560,14 @@ export function TransactionForm({
           />
           <View style={styles.feeHintRow}>
             <Text style={styles.feeHint}>{feeHint()}</Text>
-            {autoAllowed && feeConfig ? (
-              <Button label="按规则重算" variant="ghost" small onPress={recalcFee} />
+            {canRecalc ? (
+              <Button
+                label="按规则重算"
+                variant="ghost"
+                small
+                onPress={recalcFee}
+                disabled={!autoFee}
+              />
             ) : null}
           </View>
 
