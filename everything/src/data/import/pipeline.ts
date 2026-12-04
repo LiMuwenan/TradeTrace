@@ -144,13 +144,59 @@ export async function recognizeBatch(
   return { images: results, cancelled: false }
 }
 
-/** 跳过的非交易行按类型汇总成一句话；没有跳过时返回 '' */
+/** 按 key 计数，保持首次出现的顺序 */
+function countBy<T>(items: T[], key: (item: T) => string): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const item of items) {
+    const value = key(item)
+    counts.set(value, (counts.get(value) ?? 0) + 1)
+  }
+  return counts
+}
+
+/** 同一类跳过行的计数文字：「银证转账 2 笔、页脚 1 笔」 */
+function kindSummary(rows: SkippedRow[]): string {
+  return [...countBy(rows, (row) => row.kind).entries()]
+    .map(([kind, count]) => `${kind} ${count} 笔`)
+    .join('、')
+}
+
+/** 「没能识别」的原因计数：只有一个原因时只写原因，多个原因时各带笔数 */
+function reasonSummary(rows: SkippedRow[]): string {
+  const counts = countBy(rows, (row) => row.reason)
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([reason, count]) => (counts.size > 1 ? `${reason} ${count} 笔` : reason))
+    .join('、')
+}
+
+/**
+ * 跳过的行按类型汇总成一句话；没有跳过时返回 ''。
+ *
+ * 「无法识别」与「银证转账」是两件事：前者说明这张图没读对（要么裁掉了字段，
+ * 要么列没对齐），只报「无法识别 6 笔」用户无从下手，所以带上原因。
+ */
 export function skippedSummary(skipped: SkippedRow[]): string {
   if (skipped.length === 0) return ''
-  const counts = new Map<string, number>()
-  for (const row of skipped) counts.set(row.kind, (counts.get(row.kind) ?? 0) + 1)
-  const parts = [...counts.entries()].map(([kind, count]) => `${kind} ${count} 笔`)
-  return `已跳过非交易行：${parts.join('、')}`
+  const others = skipped.filter((row) => row.kind !== '无法识别')
+  const unread = skipped.filter((row) => row.kind === '无法识别')
+  const parts: string[] = []
+  if (others.length > 0) parts.push(`已跳过非交易行：${kindSummary(others)}`)
+  if (unread.length > 0) parts.push(`${unread.length} 笔没能识别：${reasonSummary(unread)}`)
+  return parts.join('；')
+}
+
+/**
+ * 一张图没产出待确认笔时给用户的一句话。
+ *
+ * 三种空法要分开：识别失败（有 error）、读到了行但都不是交易（有跳过）、
+ * 压根没读到流水（列表为空）——最后一种最可能是选错了图，要说出来。
+ */
+export function emptyImageNote(image: BatchImage): string {
+  if (image.error) return `识别失败：${image.error}`
+  const skipped = skippedSummary(image.skipped)
+  if (skipped) return skipped
+  return '没读到对账单的流水行，可能不是对账单截图'
 }
 
 /** 整批识别到的待核对笔数（不含被合并的） */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { buyFixture, dividendFixture, transferFixture, truncatedFixture } from './fixtures/ths'
 import type { PreparedImage, SourceImage } from './image-prep'
-import { recognizeBatch, skippedSummary, totalRows } from './pipeline'
+import { recognizeBatch, skippedSummary, totalRows, emptyImageNote } from './pipeline'
 import type { OcrEngine } from './types'
 import type { OcrLine } from './types'
 
@@ -298,5 +298,45 @@ describe('识别流水线：跳过行汇总', () => {
     })
 
     expect(result.images[0].rows.map((row) => row.type)).toEqual(['买入', '股息'])
+  })
+
+  it('「无法识别」带上原因，不再只报一个笔数', () => {
+    const summary = skippedSummary([
+      { rowIndex: 1, kind: '无法识别', raw: '', reason: '价格或数量缺失' },
+      { rowIndex: 2, kind: '无法识别', raw: '', reason: '价格或数量缺失' },
+      { rowIndex: 3, kind: '无法识别', raw: '', reason: '缺少可识别的日期' },
+    ])
+    expect(summary).toBe('3 笔没能识别：价格或数量缺失 2 笔、缺少可识别的日期 1 笔')
+  })
+
+  it('非交易行与没法识别的行分两句说', () => {
+    const summary = skippedSummary([
+      { rowIndex: 1, kind: '银证转账', raw: '', reason: '银证转账不计入交易' },
+      { rowIndex: 2, kind: '无法识别', raw: '', reason: '价格或数量缺失' },
+    ])
+    expect(summary).toBe('已跳过非交易行：银证转账 1 笔；1 笔没能识别：价格或数量缺失')
+  })
+
+  it('一张图没产出待确认笔时说明是哪一种空', () => {
+    const base = {
+      index: 0,
+      uri: 'a',
+      width: 1,
+      height: 1,
+      imageHash: '',
+      templateId: '',
+      accountHint: '',
+      rows: [],
+      skipped: [],
+      warnings: [],
+    }
+    expect(emptyImageNote(base)).toBe('没读到对账单的流水行，可能不是对账单截图')
+    expect(emptyImageNote({ ...base, error: '引擎异常' })).toBe('识别失败：引擎异常')
+    expect(
+      emptyImageNote({
+        ...base,
+        skipped: [{ rowIndex: 1, kind: '无法识别', raw: '', reason: '价格或数量缺失' }],
+      }),
+    ).toBe('1 笔没能识别：价格或数量缺失')
   })
 })

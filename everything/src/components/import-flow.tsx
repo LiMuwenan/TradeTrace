@@ -28,7 +28,7 @@ import {
   switchDraftAccount,
 } from '@/data/import/plan'
 import type { ImportImage, PlanDraft, PlanEdit, PlanRow } from '@/data/import/plan'
-import { recognizeBatch, skippedSummary, totalRows } from '@/data/import/pipeline'
+import { emptyImageNote, recognizeBatch, skippedSummary, totalRows } from '@/data/import/pipeline'
 import type { BatchImage } from '@/data/import/pipeline'
 import { encodeOutcomeCounts, summarizeImport } from '@/data/import/result'
 import { accountRows } from '@/data/stats'
@@ -113,14 +113,16 @@ export function ImportFlow({ initialAccountId = '' }: { initialAccountId?: strin
     if (!account) return []
     return hints.filter((hint) => accountHintStatus(account.name, hint) === 'mismatch')
   }, [images, account])
-  /** 与组一一对应：识别失败的写原因，其余写跳过了哪些非交易行 */
+  /**
+   * 与组一一对应：识别失败的写原因，其余写跳过了哪些非交易行，
+   * 再补上解析层对这张图的提醒（比如没读到表头、列位按流水行推断）。
+   */
   const imageNotes = useMemo(
-    () => images.map((image) => (image.error ? `识别失败：${image.error}` : skippedSummary(image.skipped))),
-    [images],
-  )
-  /** 整批 0 笔时列表不渲染组，跳过汇总单独落在空状态下面，避免「一笔没读到」把跳过原因也吞了 */
-  const skippedNote = useMemo(
-    () => skippedSummary(images.flatMap((image) => image.skipped)),
+    () =>
+      images.map((image) => {
+        if (image.error) return `识别失败：${image.error}`
+        return [skippedSummary(image.skipped), ...image.warnings].filter(Boolean).join('\n')
+      }),
     [images],
   )
 
@@ -442,11 +444,19 @@ export function ImportFlow({ initialAccountId = '' }: { initialAccountId?: strin
           <Card muted>
             <EmptyState
               title="这批图没有识别到交易"
-              description="可能截的不是对账单流水，或图太糊。换几张继续，或返回。"
+              description="可能截的不是对账单流水，或图太糊。下面写了每张图的情况，换几张继续，或返回。"
               action={<Button label="重新选图" onPress={pick} />}
             />
           </Card>
-          {skippedNote ? <Text style={styles.skippedNote}>{skippedNote}</Text> : null}
+          {images.length > 0 ? (
+            <View style={styles.imageNotes}>
+              {images.map((image) => (
+                <Text key={`${image.index}-${image.uri}`} style={styles.imageNote}>
+                  第 {image.index + 1} 张：{emptyImageNote(image)}
+                </Text>
+              ))}
+            </View>
+          ) : null}
         </>
       ) : null}
 
@@ -549,11 +559,11 @@ const styles = StyleSheet.create({
   notice: { ...typography.caption, color: colors.warning, lineHeight: 19 },
   accountLeadCard: { marginBottom: spacing.md },
   accountList: { gap: spacing.sm },
-  skippedNote: {
+  imageNotes: { marginTop: spacing.md, gap: spacing.xs },
+  imageNote: {
     ...typography.caption,
     color: colors.inkTertiary,
-    marginTop: spacing.md,
-    textAlign: 'center',
+    lineHeight: 19,
   },
   targetCard: {
     flexDirection: 'row',
