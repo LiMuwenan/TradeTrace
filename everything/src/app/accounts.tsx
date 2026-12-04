@@ -1,3 +1,4 @@
+import { router } from 'expo-router'
 import { useMemo, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 
@@ -13,6 +14,7 @@ import {
   Sheet,
   TopBar,
 } from '@/components/ui'
+import { AccountRow } from '@/components/account-row'
 import { accountRows } from '@/data/stats'
 import { useTrade } from '@/data/trade-context'
 import type { Account } from '@/data/types'
@@ -45,7 +47,11 @@ export default function AccountsScreen() {
 
   return (
     <Screen scroll fab={<Fab label="添加账户" onPress={() => setAdding(true)} />}>
-      <TopBar title="账户管理" onBack={goBack} />
+      <TopBar
+        title="账户管理"
+        onBack={goBack}
+        right={<Button label="导入截图" variant="ghost" small onPress={() => router.push('/import')} />}
+      />
 
       {rows.length === 0 ? (
         <Card muted style={{ marginTop: spacing.lg }}>
@@ -60,23 +66,22 @@ export default function AccountsScreen() {
           {rows.map((row) => {
             const account = state.accounts.find((item) => item.id === row.accountId)
             return (
-              <Card key={row.accountId} style={styles.row}>
-                <View style={styles.flex}>
-                  <Text style={styles.name}>{row.name}</Text>
-                  <Text style={styles.meta}>
-                    {row.stockCount} 只股票 · 累计收益{' '}
-                    {row.profit >= 0 ? '+' : '-'}
-                    {formatNumber(Math.abs(row.profit), 2)}
-                    {account ? ` · 创建于 ${shortDate(account.createdAt.slice(0, 10))}` : ''}
-                  </Text>
-                </View>
-                <Button
-                  label="删除"
-                  variant="danger"
-                  small
-                  onPress={() => account && setPendingDelete(account)}
-                />
-              </Card>
+              <AccountRow
+                key={row.accountId}
+                name={row.name}
+                meta={`${row.stockCount} 只股票 · 累计收益 ${row.profit >= 0 ? '+' : '-'}${formatNumber(
+                  Math.abs(row.profit),
+                  2,
+                )}${account ? ` · 创建于 ${shortDate(account.createdAt.slice(0, 10))}` : ''}`}
+                right={
+                  <Button
+                    label="删除"
+                    variant="danger"
+                    small
+                    onPress={() => account && setPendingDelete(account)}
+                  />
+                }
+              />
             )
           })}
         </View>
@@ -129,11 +134,7 @@ export default function AccountsScreen() {
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   list: { gap: spacing.sm, marginTop: spacing.lg },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  name: { ...typography.body, fontWeight: '600', color: colors.ink },
-  meta: { ...typography.caption, color: colors.inkTertiary, marginTop: 3 },
   footerNote: {
     ...typography.caption,
     color: colors.inkTertiary,

@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest'
 import { addAccount, addStock, addTransaction, ingestBatch } from '../state'
 import { createEmptyState } from '../types'
 import type { TradeState } from '../types'
-import { applyPlanEdit, buildImportPlan, createPlanDraft, selectedBatchTrades } from './plan'
+import {
+  applyPlanEdit,
+  buildImportPlan,
+  createPlanDraft,
+  selectedBatchTrades,
+  switchDraftAccount,
+} from './plan'
 import type { ImportImage } from './plan'
 import type { ParsedRow } from './types'
 
@@ -692,6 +698,53 @@ describe('导入计划：编辑', () => {
     const { state, accountId } = account()
     const draft = createPlanDraft(accountId, [image([parsed()])])
     expect(() => applyPlanEdit(state, draft, 'nope', { kind: 'date', value: '2026-01-05' })).toThrow()
+  })
+})
+
+describe('导入计划：换账户', () => {
+  /** 两个账户：A 里已有贵州茅台，B 里一只股票都没有 */
+  function twoAccounts() {
+    const withA = addAccount(createEmptyState('device-1', T0), '华泰', T0)
+    const accountA = withA.accounts[0].id
+    const withStock = addStock(withA, { accountId: accountA, name: '贵州茅台', code: '600519' }, T0)
+    const withB = addAccount(withStock, '浙商', T0)
+    const accountB = withB.accounts[1].id
+    return { state: withB, accountA, accountB }
+  }
+
+  it('换到另一个账户：股票匹配按新账户重算，改过的字段与勾选作废', () => {
+    const { state, accountA, accountB } = twoAccounts()
+    const images = [image([parsed()])]
+    const draft = createPlanDraft(accountA, images)
+    const edited = applyPlanEdit(state, draft, draft.rows[0].id, { kind: 'price', value: 11.5 })
+    const unchecked = applyPlanEdit(state, edited.draft, draft.rows[0].id, {
+      kind: 'select',
+      selected: false,
+    })
+
+    const switched = switchDraftAccount(unchecked.draft, accountB, images)
+    const row = buildImportPlan(state, switched).groups[0].rows[0]
+
+    expect(switched.accountId).toBe(accountB)
+    // 价格回到截图原值：确认页那句「已做的修改将丢弃」说的就是这个
+    expect(row.price).toBe(10)
+    // 旧账户里匹配到的股票不能带过去：同一只股票在两个账户是两笔独立实体
+    expect(switched.rows[0].stockId).toBeUndefined()
+    expect(row.stock.status).toBe('needsCreate')
+    // 没匹配上股票的行不可勾，旧账户的「取消勾选」也就不再有意义
+    expect(row.selected).toBe(false)
+  })
+
+  it('选回原账户不重建：点开选择器又点回来，改动应当还在', () => {
+    const { state, accountA } = twoAccounts()
+    const images = [image([parsed()])]
+    const draft = createPlanDraft(accountA, images)
+    const edited = applyPlanEdit(state, draft, draft.rows[0].id, { kind: 'price', value: 11.5 })
+
+    const same = switchDraftAccount(edited.draft, accountA, images)
+
+    expect(same).toBe(edited.draft)
+    expect(same.rows[0].price).toBe(11.5)
   })
 })
 

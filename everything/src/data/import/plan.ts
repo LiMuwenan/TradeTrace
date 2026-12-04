@@ -121,6 +121,25 @@ export function createPlanDraft(accountId: string, images: ImportImage[]): PlanD
   return { accountId, images: images.map((item) => ({ imageHash: item.imageHash })), rows }
 }
 
+/**
+ * 把这一批截图改投到另一个账户。
+ *
+ * 账户决定股票实体：同一只股票在两个账户里是不同的 `stockId`，幂等键里也带着股票与账户，
+ * 所以不能只换 `draft.accountId` 一个字段——匹配结果、去重分类、勾选建议必须整批按新账户重算。
+ * 重建用的是识别结果本身，因此改过的字段、指定过的股票、勾选过的行都会回到初始状态：
+ * 确认页在换账户前提示的「已做的修改将丢弃」，兑现的就是这条。
+ *
+ * 选回原账户直接返回原草稿：什么都没变，不该因为点开选择器又点回来就丢掉编辑。
+ */
+export function switchDraftAccount(
+  draft: PlanDraft,
+  accountId: string,
+  images: ImportImage[],
+): PlanDraft {
+  if (draft.accountId === accountId) return draft
+  return createPlanDraft(accountId, images)
+}
+
 function toDraftRow(row: ParsedRow, imageIndex: number, id: string): PlanDraftRow {
   return {
     id,

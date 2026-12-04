@@ -39,7 +39,8 @@ everything/
 │   │   ├── accounts.tsx     # 账户管理
 │   │   ├── transfers.tsx    # 银证转账（记一笔 + 倒序列表）
 │   │   ├── account/[id].tsx # 账户详情（股票列表）
-│   │   ├── import/[accountId].tsx # 截图导入（选图 → 识别 → 待确认列表）
+│   │   ├── import/index.tsx # 导入入口：先选账户（首页/账户管理页进来）
+│   │   ├── import/[accountId].tsx # 截图导入（账户详情页进来，选图 → 识别 → 待确认列表）
 │   │   ├── import/result.tsx # 导入结果（入库笔数、跳过原因、批次溯源）
 │   │   ├── stock/[id].tsx   # 个股详情（交易流水、做T关联）
 │   │   ├── summary.tsx      # 收益统计（账户/个股/合并/做T）
@@ -47,6 +48,8 @@ everything/
 │   ├── components/
 │   │   ├── ui.tsx           # 设计系统组件：Screen/TopBar/Card/Field/Button/Sheet/ConfirmDialog…
 │   │   ├── forms.tsx        # 交易表单、做T表单
+│   │   ├── account-row.tsx  # 账户行（首页/账户管理/选账户三处共用）
+│   │   ├── import-flow.tsx  # 导入流程：选账户 → 选图 → 识别 → 核对 → 换账户
 │   │   ├── import-plan-list.tsx  # 导入待确认列表（按图分组、勾选）
 │   │   └── import-row-editor.tsx # 待确认笔的逐笔编辑（方向/股票/字段）
 │   ├── data/                # 领域层，纯 TS，可单测

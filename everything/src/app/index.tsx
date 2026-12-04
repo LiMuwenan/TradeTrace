@@ -16,6 +16,7 @@ import {
   SectionTitle,
   Sheet,
 } from '@/components/ui'
+import { AccountRow } from '@/components/account-row'
 import { accountRows, mergedProfit, transfersDesc } from '@/data/stats'
 import { useTrade } from '@/data/trade-context'
 import {
@@ -115,6 +116,12 @@ export default function HomeScreen() {
         right={
           <View style={styles.sectionActions}>
             <Button
+              label="导入截图"
+              variant="ghost"
+              small
+              onPress={() => router.push('/import')}
+            />
+            <Button
               label="银证转账"
               variant="ghost"
               small
@@ -149,19 +156,17 @@ export default function HomeScreen() {
                 router.push({ pathname: '/account/[id]', params: { id: row.accountId } })
               }
             >
-              <Card style={styles.accountCard}>
-                <View style={styles.accountMain}>
-                  <Text style={styles.accountName}>{row.name}</Text>
-                  <Text style={styles.accountMeta}>
-                    {row.stockCount} 只股票 · 持仓 {row.holdingCount} 只
-                  </Text>
-                </View>
-                <View style={styles.accountProfit}>
-                  <Money value={row.profit} />
-                  <Text style={styles.accountProfitLabel}>累计收益</Text>
-                </View>
-                <Text style={styles.chevron}>›</Text>
-              </Card>
+              <AccountRow
+                name={row.name}
+                meta={`${row.stockCount} 只股票 · 持仓 ${row.holdingCount} 只`}
+                chevron
+                right={
+                  <View style={styles.accountProfit}>
+                    <Money value={row.profit} />
+                    <Text style={styles.accountProfitLabel}>累计收益</Text>
+                  </View>
+                }
+              />
             </RowButton>
           ))}
         </View>
@@ -273,15 +278,6 @@ const styles = StyleSheet.create({
   heroNote: { ...typography.caption, color: colors.inkOnAccentMuted, marginTop: spacing.sm },
   list: { gap: spacing.sm },
   sectionActions: { flexDirection: 'row', gap: spacing.xs },
-  accountCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: spacing.lg,
-    gap: spacing.md,
-  },
-  accountMain: { flex: 1 },
-  accountName: { ...typography.body, fontWeight: '600', color: colors.ink },
-  accountMeta: { ...typography.caption, color: colors.inkTertiary, marginTop: 3 },
   accountProfit: { alignItems: 'flex-end' },
   accountProfitLabel: { ...typography.caption, color: colors.inkTertiary, marginTop: 2 },
   chevron: { fontSize: 22, color: colors.inkTertiary, marginLeft: spacing.xs },
