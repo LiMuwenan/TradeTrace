@@ -26,7 +26,8 @@
         }
       ],
       "expo-sqlite",
-      "expo-status-bar"
+      "expo-status-bar",
+      "./plugins/with-android-proguard"
     ],
     "experiments": {
       "typedRoutes": true,

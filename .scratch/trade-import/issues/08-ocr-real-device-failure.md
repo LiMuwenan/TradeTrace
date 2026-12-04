@@ -20,12 +20,18 @@ blocked_by: [04]
 
 **待确认（诊断屏 `设置 → OCR 诊断（内部）`）：**
 
-- [ ] 真机装的是调试包还是发布包（`__DEV__` 一栏会显示）
-- [ ] 失败发生在「压缩」还是「识别」这一步
-- [ ] 原生异常原文与栈（诊断屏照实列出，`nativeStackAndroid` 有值时连 Java 帧一起显示）
-- [ ] 拉丁模型对照：中文失败、拉丁成功 → 中文模型没加载起来；两个都失败 → 引擎/初始化层面
+- [x] 真机装的是调试包还是发布包 → **发布包（无 Metro）**
+- [x] 失败发生在「压缩」还是「识别」这一步 → 压缩成功（900×2000），三条识别调用全失败
+- [x] 原生异常原文 → `Exception in HostFunction: Attempt to invoke virtual method 'java.lang.Class java.lang.Object.getClass()' on a null object reference`（无 Java 栈）
+- [x] 拉丁模型对照 → **拉丁也失败**，说明不是中文模型，而是 ML Kit 组件整体没注册上
 
-**方向（按诊断结果二选一）：**
+**结论（2026-12-04）：** 发布包开了 R8（`android.enableMinifyInReleaseBuilds=true`），ML Kit 的 registrar 靠
+manifest 字符串 + 反射加载，被裁掉后 `getClient()` 拿到空注册表 → 原生层空指针。
+修复：`plugins/with-android-proguard.js` 关掉 release 混淆并补 ML Kit keep 规则，`app.json` 登记。
+待真机用重新 prebuild + assembleRelease 的包复测；若仍失败，改用 debug 包在同一台手机对照。
+
+**方向（原计划，供参考）：**
+
 
 1. 引擎初始化问题 → 检查设备侧 ML Kit 依赖（`com.google.mlkit:text-recognition-chinese:16.0.1`），
    已知同类案例是某些机型 `Failed to init thin text recognizer`，需要更新/重置设备上的 Google Play 服务后复测。
