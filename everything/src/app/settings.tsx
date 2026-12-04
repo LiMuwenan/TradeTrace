@@ -1,3 +1,4 @@
+import { router } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 
@@ -374,6 +375,15 @@ export default function SettingsScreen() {
         </Text>
       </Card>
 
+      {/* 内部入口：截图识别在真机上出问题时，用它把「哪一步、什么错」原样拿出来 */}
+      <Button
+        label="OCR 诊断（内部）"
+        variant="ghost"
+        small
+        onPress={() => router.push('/dev/ocr')}
+        style={styles.diagnostic}
+      />
+
       <ConfirmDialog
         visible={confirming}
         title="用云端数据覆盖本机"
@@ -401,4 +411,5 @@ const styles = StyleSheet.create({
   syncButton: { flex: 1 },
   notice: { ...typography.caption, marginTop: spacing.md, lineHeight: 18 },
   steps: { ...typography.caption, color: colors.inkSecondary, lineHeight: 20 },
+  diagnostic: { alignSelf: 'center', marginTop: spacing.sm },
 })
