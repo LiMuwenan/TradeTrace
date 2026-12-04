@@ -11,6 +11,7 @@ import {
   transferFixture,
   truncatedFixture,
 } from './fixtures/ths'
+import { wanlianFixture, wanlianNoHeaderFixture } from './fixtures/wanlian'
 
 describe('parseThsStatement', () => {
   it('买入：方向、名称、价格、数量、费用、时间与日期', () => {
@@ -95,6 +96,48 @@ describe('parseThsStatement', () => {
     const row = parseThsStatement(lines, { imageWidth: 400, today: '2026-10-25' }).candidates[0]
     expect(row.date).toBe('2026-10-23')
     expect(row.time).toBe('09:49')
+  })
+
+  it('万联版式：价格与数量同处合并列，七笔全部解析', () => {
+    const result = parseThsStatement(wanlianFixture(), { imageWidth: 1260, today: '2026-12-04' })
+    expect(result.candidates.map((row) => [row.type, row.name, row.price, row.shares])).toEqual([
+      ['卖出', 'GC001', 1.2, -280],
+      ['买入', '比亚迪', 72.94, 100],
+      ['卖出', '工商银行', 9.06, -2500],
+      ['买入', '工商银行', 9.02, 2500],
+      ['买入', '工商银行', 9.1, 2400],
+      ['卖出', '工商银行', 9.17, -1400],
+      ['卖出', '工商银行', 9.07, -1500],
+    ])
+    expect(result.skipped).toHaveLength(0)
+  })
+
+  it('表头整行漏读时按流水行的列位置对齐，结果与读到表头时一致', () => {
+    const result = parseThsStatement(wanlianNoHeaderFixture(), { imageWidth: 1260, today: '2026-12-04' })
+    expect(result.candidates.map((row) => [row.type, row.name, row.price, row.shares])).toEqual([
+      ['卖出', 'GC001', 1.2, -280],
+      ['买入', '比亚迪', 72.94, 100],
+      ['卖出', '工商银行', 9.06, -2500],
+      ['买入', '工商银行', 9.02, 2500],
+      ['买入', '工商银行', 9.1, 2400],
+      ['卖出', '工商银行', 9.17, -1400],
+      ['卖出', '工商银行', 9.07, -1500],
+    ])
+    expect(result.skipped).toHaveLength(0)
+  })
+
+  it('筛选横幅里的「买入」「卖出」字样不算一笔交易', () => {
+    const banner = Array.from({ length: 30 }, (_, i) => ({
+      text: '当前页面处于已筛选中，按类型筛选了“买入”、“卖出”、“银证转账”、“分红派息”。',
+      x: 20,
+      y: 200 + i * 60,
+      width: 1210,
+      height: 40,
+      confidence: 0.95,
+    }))
+    const result = parseThsStatement(banner, { imageWidth: 1260, today: '2026-12-04' })
+    expect(result.candidates).toHaveLength(0)
+    expect(result.skipped).toHaveLength(0)
   })
 
   it('股息入账金额为负视为税补缴口径错误并提示', () => {

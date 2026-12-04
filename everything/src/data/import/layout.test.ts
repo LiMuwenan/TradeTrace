@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
 import type { OcrLine } from './types'
-import { assignColumn, findHeaderAnchors, groupIntoBands } from './layout'
+import {
+  anchorsFitLines,
+  assignColumn,
+  boundsFromAnchors,
+  findHeaderAnchors,
+  groupIntoBands,
+  inferColumnBounds,
+  resolveColumns,
+} from './layout'
 
 function line(text: string, x: number, y: number, width = 60, height = 20): OcrLine {
   return { text, x, y, width, height, confidence: 0.95 }
@@ -12,6 +20,18 @@ const header = [
   line('价格/数量', 150, 100, 80),
   line('金额/费用', 280, 100, 80),
 ]
+
+/** 一条两行式流水（合并列版式）：操作/价格/金额在上，日期/数量/费用在下 */
+function wanlianRow(y: number, name: string): OcrLine[] {
+  return [
+    line(name, 60, y, 300),
+    line('9.060', 673, y, 128),
+    line('22,650.00', 940, y, 200),
+    line('12-04 11:03', 100, y + 80, 290),
+    line('2500', 690, y + 80, 111),
+    line('--', 1143, y + 80, 57),
+  ]
+}
 
 describe('layout', () => {
   it('按纵坐标聚行带，容差内合并、超出另起一带', () => {
@@ -43,10 +63,60 @@ describe('layout', () => {
     }
   })
 
-  it('列归属按最近表头左边界', () => {
-    const anchors = findHeaderAnchors(header)!
-    expect(assignColumn(line('证券买入', 12, 160, 120), anchors)).toBe('op')
-    expect(assignColumn(line('8.500', 152, 160), anchors)).toBe('price')
-    expect(assignColumn(line('-8,505.09', 285, 160), anchors)).toBe('amount')
+  it('列归属按分界线', () => {
+    const bounds = boundsFromAnchors(findHeaderAnchors(header)!)
+    expect(assignColumn(line('证券买入', 12, 160, 120), bounds)).toBe('op')
+    expect(assignColumn(line('8.500', 152, 160), bounds)).toBe('price')
+    expect(assignColumn(line('-8,505.09', 285, 160), bounds)).toBe('amount')
+  })
+
+  it('表头锚点接不住价格列（整行读成一整块、金额列读进价格列）时判定为对不上', () => {
+    const body = [...wanlianRow(200, '卖出-工商银行'), ...wanlianRow(300, '买入-工商银行')]
+    // 三列锚点重合：所有行都会被推进金额列
+    expect(anchorsFitLines({ op: 50, price: 50, amount: 50 }, body)).toBe(false)
+    // 金额列读到了价格列的位置：价格列被挤空
+    expect(anchorsFitLines({ op: 50, price: 570, amount: 570 }, body)).toBe(false)
+    // 本版式真实的表头锚点是对得上的
+    expect(anchorsFitLines({ op: 50, price: 570, amount: 930 }, body)).toBe(true)
+  })
+
+  it('没有表头时按流水行推断分界：价格与数量归价格列，金额与费用归金额列', () => {
+    const body = [
+      ...wanlianRow(200, '卖出-工商银行'),
+      ...wanlianRow(300, '买入-工商银行'),
+      // 月份分组行里的涨跌数字是噪声，只出现一次，不该占掉一处空白
+      line('171.07', 458, 150, 110),
+    ]
+    const bounds = inferColumnBounds(body, 1260)!
+    expect(assignColumn(line('卖出-工商银行', 60, 200), bounds)).toBe('op')
+    expect(assignColumn(line('12-04 11:03', 100, 280), bounds)).toBe('op')
+    expect(assignColumn(line('9.060', 673, 200), bounds)).toBe('price')
+    expect(assignColumn(line('2500', 690, 280), bounds)).toBe('price')
+    expect(assignColumn(line('22,650.00', 940, 200), bounds)).toBe('amount')
+    expect(assignColumn(line('--', 1143, 280), bounds)).toBe('amount')
+  })
+
+  it('流水行太少或没有明显列间距时不给推断，交给兜底', () => {
+    expect(inferColumnBounds([line('9.060', 673, 200)], 1260)).toBeNull()
+    const crowded = Array.from({ length: 8 }, (_, i) => line(`${i}`, 100 + i * 10, 200 + i * 30))
+    expect(inferColumnBounds(crowded, 1260)).toBeNull()
+  })
+
+  it('定列优先级：表头对得上用表头，对不上用流水行，都不行才兜底', () => {
+    const body = [...wanlianRow(200, '卖出-工商银行'), ...wanlianRow(300, '买入-工商银行')]
+
+    expect(resolveColumns(body, { op: 50, price: 570, amount: 570 }, 1260).source).toBe('body')
+    expect(resolveColumns(body, null, 1260).source).toBe('body')
+    expect(resolveColumns([], null, 1260).source).toBe('fallback')
+
+    const zheshang = [
+      line('证券买入-工商银行', 10, 160, 200),
+      line('8.500', 150, 160),
+      line('-8,505.09', 280, 160),
+      line('买 10-23 09:49', 10, 180, 200),
+      line('1000', 150, 180),
+      line('5.09', 280, 180),
+    ]
+    expect(resolveColumns(zheshang, { op: 10, price: 150, amount: 280 }, 400).source).toBe('header')
   })
 })

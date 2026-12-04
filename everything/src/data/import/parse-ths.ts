@@ -1,7 +1,7 @@
 import type { ParseResult, ParsedRow, SkippedRow } from './types'
 import type { OcrLine } from './types'
-import { assignColumn, fallbackAnchors, findHeaderAnchors, groupIntoBands } from './layout'
-import type { ColumnAnchors, RowBand } from './layout'
+import { assignColumn, findHeaderAnchors, groupIntoBands, resolveColumns } from './layout'
+import type { ColumnBounds, RowBand } from './layout'
 import { AMOUNT_TOLERANCE } from './types'
 
 export const TEMPLATE_ZHESHANG = 'ths_zheshang_v1'
@@ -23,9 +23,22 @@ function clean(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
+/**
+ * 操作名只可能出现在操作列的开头，给一点余量容纳「普通/证券/信用」这类前缀，
+ * 以及「12-04 11:13 卖出-某股」这种把日期排在操作前面的排法。
+ *
+ * 筛选横幅里也有「买入」「卖出」字样（按类型筛选了“买入”、“卖出”…），
+ * 它出现在句子中段，不是一笔交易，不能因为句子里有这两个字就当真。
+ */
+const OPERATION_HEAD = 16
+
+const OPERATION_NAME = /银行转[存取]|申购配号|股息红利税补缴|红利税补缴|股息入账|卖出|买入/
+
 /** 从操作列文本判定业务类型；未匹配返回 null（表头/页脚/月份行等） */
 export function matchOperation(text: string): OperationMatch | null {
   const t = clean(text)
+  const head = t.match(OPERATION_NAME)
+  if (!head || (head.index ?? 0) > OPERATION_HEAD) return null
   if (/银行转[存取]/.test(t)) return { type: '银证转账', name: '', tax: false }
   if (/申购配号/.test(t)) return { type: '申购配号', name: '', tax: false }
   if (/股息红利税补缴|红利税补缴/.test(t)) {
@@ -50,11 +63,11 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100
 }
 
-function columnsOf(bands: RowBand[], anchors: ColumnAnchors): Record<string, string> {
+function columnsOf(bands: RowBand[], bounds: ColumnBounds): Record<string, string> {
   const out: Record<string, string[]> = { op: [], price: [], amount: [] }
   for (const band of bands) {
     for (const line of band.lines) {
-      out[assignColumn(line, anchors)].push(line.text)
+      out[assignColumn(line, bounds)].push(line.text)
     }
   }
   return {
@@ -81,16 +94,40 @@ function parseDate(text: string, year: number, today: string): { date: string; t
 }
 
 /**
+ * 月份分组行与页脚：里面的涨跌数字不是成交数据，推断列边界时要排除，
+ * 否则它们会落在列间空白里，把分界带偏。
+ */
+function isChromeBand(band: RowBand): boolean {
+  return band.lines.some((line) => {
+    const text = clean(line.text)
+    return (
+      /^[A-Za-z^⌃Vv\s]*\d{4}-\d{2}$/.test(text) ||
+      /无符合条件的流水数据|更多数据请调整时间范围/.test(text)
+    )
+  })
+}
+
+/**
+ * 像不像一条流水行：带操作名（买入/卖出/股息/银证转账…）或「日期 时间」。
+ *
+ * 推断列边界只能用这种行——页面顶部的账户头、筛选横幅、统计卡里的数字
+ * 横跨列间空白，混进来会把分界推到完全错误的位置。
+ */
+function isRowBand(band: RowBand): boolean {
+  return band.lines.some(
+    (line) =>
+      matchOperation(clean(line.text)) !== null || /\d{2}-\d{2}\s*\d{2}:\d{2}/.test(line.text),
+  )
+}
+
+/**
  * 解析同花顺浙商证券版式。
  * 输入为 OCR 文本行，输出候选交易 + 被跳过的非交易行；不做任何网络或引擎调用。
  */
 export function parseThsStatement(lines: OcrLine[], options: ParseOptions): ParseResult {
   const warnings: string[] = []
   const bands = groupIntoBands(lines)
-  const anchors =
-    findHeaderAnchors(lines) ?? fallbackAnchors(options.imageWidth)
-  const templateId = findHeaderAnchors(lines) ? TEMPLATE_ZHESHANG : TEMPLATE_GENERIC
-  if (templateId === TEMPLATE_GENERIC) warnings.push('未识别到标准表头，按兜底列宽解析，请核对字段')
+  const header = findHeaderAnchors(lines)
 
   const accountLine = lines.find((line) => /证券(?:公司)?/.test(line.text) && /\*\d{3,4}/.test(line.text))
   const accountHint = accountLine ? clean(accountLine.text) : ''
@@ -102,6 +139,26 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
   )
   const startIndex = headerBand ? bands.indexOf(headerBand) + 1 : 0
 
+  const bodyBands = bands
+    .slice(startIndex)
+    .filter((band) => !isChromeBand(band) && isRowBand(band))
+  const { bounds, source } = resolveColumns(
+    bodyBands.flatMap((band) => band.lines),
+    header,
+    options.imageWidth,
+  )
+  const templateId = header ? TEMPLATE_ZHESHANG : TEMPLATE_GENERIC
+  if (source === 'body') {
+    warnings.push(
+      header
+        ? '表头与流水行的列位对不上，已按流水行重新对齐，请核对字段'
+        : '没读到标准表头，已按流水行的列位置对齐，请核对字段',
+    )
+  }
+  if (source === 'fallback') {
+    warnings.push('没读到标准表头，也没读到足够的流水行，按兜底列宽解析，请核对字段')
+  }
+
   const candidates: ParsedRow[] = []
   const skipped: SkippedRow[] = []
   let year = Number(options.today.slice(0, 4))
@@ -109,7 +166,7 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
   let index = startIndex
   while (index < bands.length) {
     const band = bands[index]
-    const opText = columnsOf([band], anchors).op
+    const opText = columnsOf([band], bounds).op
 
     // 月份分组行：更新年份，继续
     const month = opText.match(/^[V^A-Za-z\s]*(\d{4})-(\d{2})$/)
@@ -134,13 +191,13 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
     const blockBands: RowBand[] = [band]
     let cursor = index + 1
     while (cursor < bands.length && blockBands.length < 3) {
-      const nextOp = columnsOf([bands[cursor]], anchors).op
+      const nextOp = columnsOf([bands[cursor]], bounds).op
       if (matchOperation(nextOp) || /^[V^A-Za-z\s]*\d{4}-\d{2}$/.test(nextOp)) break
       blockBands.push(bands[cursor])
       cursor += 1
     }
 
-    const columns = columnsOf(blockBands, anchors)
+    const columns = columnsOf(blockBands, bounds)
     const rowIndex = index
 
     if (operation.type === '银证转账' || operation.type === '申购配号') {
@@ -177,7 +234,7 @@ function parseTradingRow(
 ): { row: ParsedRow } | { skip: string } {
   const warnings: string[] = []
   const dateInfo = parseDate(columns.op, year, today)
-  if (!dateInfo) return { skip: '缺少可识别的日期（可能被截断）' }
+  if (!dateInfo) return { skip: '缺少可识别的日期' }
 
   const priceNumbers = numbers(columns.price)
   const amountNumbers = numbers(columns.amount)
@@ -186,7 +243,7 @@ function parseTradingRow(
   let confidence = averageConfidence(blockBands)
 
   if (operation.type === '买入' || operation.type === '卖出') {
-    if (priceNumbers.length < 2) return { skip: '价格或数量缺失（可能被截断）' }
+    if (priceNumbers.length < 2) return { skip: '价格或数量缺失' }
     const price = priceNumbers[0]
     const shares = Math.abs(priceNumbers[1])
     if (price <= 0 || shares <= 0) return { skip: '价格或数量非法' }
@@ -248,7 +305,7 @@ function parseTradingRow(
   }
 
   // 股息与税补缴：价格列是分红参数，不是成交价
-  if (amountNumbers.length === 0) return { skip: '股息金额缺失（可能被截断）' }
+  if (amountNumbers.length === 0) return { skip: '股息金额缺失' }
   const dividend = round2(amountNumbers[0])
   const priceRaw = priceNumbers.length > 0 ? priceNumbers[0] : null
   const feeShown = amountNumbers.length >= 2 ? amountNumbers[1] : null
