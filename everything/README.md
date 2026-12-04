@@ -48,6 +48,7 @@ npm run test       # vitest run
 - 收益统计：按账户 / 按个股 / 合并账户 / 按做T 四个维度
 - 账户级交易费率：买入 / 卖出分别配佣金率、最低佣金、过户费与印花税（印花税仅卖出），另可标记佣金是否已含规费；新建手工交易时按费率自动算出本笔手续费，手改即锁定，也可一键「按规则重算」
 - 坚果云 WebDAV 同步：把整个数据库上传到云端；下载时比对版本，由你决定是否用云端覆盖本机
+- 截图导入：账户详情页选几张同花顺对账单截图，离线识别 → 逐笔校对（可改方向/股票/价格等字段）→ 一次入库；结果页给出入库/跳过/合并笔数，重复导入不会重复入账，每笔都带图片哈希与批次标识
 - 数据模型 v2：UUID 主键、软删除墓碑；旧版 v1 数据首次启动自动迁移进 SQLite
 
 统计口径与旧版 Flutter 应用保持一致，见 `src/data/stats.ts`。
@@ -81,9 +82,14 @@ src/
     settings.tsx            # 应用设置（坚果云 WebDAV 同步）
     account/[id].tsx        # 账户详情（股票列表）
     stock/[id].tsx          # 个股详情（交易流水 / 做T）
+    import/[accountId].tsx  # 截图导入（选图 → 识别 → 待确认列表）
+    import/result.tsx       # 导入结果（入库/跳过/合并、批次溯源）
   components/
     ui.tsx                  # 基础组件（卡片、按钮、弹层、表单控件）
     forms.tsx               # 交易 / 做T / 转账 表单
+    import-plan-list.tsx    # 导入待确认列表（按图分组、勾选）
+    import-row-editor.tsx   # 待确认笔的逐笔编辑
+    trade-options.ts        # 方向选项与配色（录入与导入共用）
   data/
     ids.ts                  # UUID v4 生成（纯 TS，无依赖）
     types.ts                # 领域模型 v2（实体审计字段、dedupeKey、费用口径）
@@ -91,6 +97,7 @@ src/
     state.ts                # 纯函数状态变换（增删改 + 软删除级联 + 批量入库 ingestBatch）
     stats.ts                # 汇总与收益统计（统一过滤墓碑）
     transfer.ts             # 转账输入校验 + 浏览口径（筛选、汇总、净额）
+    import/                 # 截图导入：引擎适配、解析、导入计划、识别流水线、结果口径
     legacy-storage.ts       # 旧 JSON 的只读入口（迁移完成后即不再使用）
     db/                     # SQLite 存储层：建表、行映射、差异写入、库文件读写
     repository.ts           # 加载→必要时迁移、覆盖记录

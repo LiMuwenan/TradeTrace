@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 
 import { ImportRowEditor } from '@/components/import-row-editor'
+import { typeTone } from '@/components/trade-options'
 import { Card, Pill } from '@/components/ui'
 import type { ImportPlan, PlanEdit, PlanGroup, PlanRow } from '@/data/import/plan'
 import type { Stock } from '@/data/types'
@@ -36,12 +37,6 @@ function Checkbox({
       {checked ? <Text style={styles.checkGlyph}>✓</Text> : null}
     </Pressable>
   )
-}
-
-function typeTone(type: PlanRow['type']) {
-  if (type === '买入') return 'buy' as const
-  if (type === '卖出') return 'sell' as const
-  return 'dividend' as const
 }
 
 /** 一行里能读到的那笔交易：方向、股票、时间、价格股数、费用与金额 */

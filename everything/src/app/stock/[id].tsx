@@ -30,14 +30,9 @@ import { tradeRowLines } from '@/data/trade-amounts'
 import { useTrade } from '@/data/trade-context'
 import type { TransactionTrade } from '@/data/types'
 import { colors, spacing, typography } from '@/theme/tokens'
+import { typeTone } from '@/components/trade-options'
 import { formatNumber, formatPrice, shortDate } from '@/utils/format'
 import { goBack } from '@/utils/navigation'
-
-function typeTone(type: TransactionTrade['type']) {
-  if (type === '买入') return 'buy' as const
-  if (type === '卖出') return 'sell' as const
-  return 'dividend' as const
-}
 
 export default function StockDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()

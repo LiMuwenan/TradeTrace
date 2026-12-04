@@ -1,5 +1,5 @@
 import * as ImagePicker from 'expo-image-picker'
-import { useLocalSearchParams } from 'expo-router'
+import { router, useLocalSearchParams } from 'expo-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BackHandler, StyleSheet, Text, View } from 'react-native'
 
@@ -8,12 +8,14 @@ import { Button, Card, ConfirmDialog, EmptyState, Loading, Screen, TopBar } from
 import { createMlKitEngine } from '@/data/import/engine/mlkit'
 import { prepareImage } from '@/data/import/image-prep'
 import type { SourceImage } from '@/data/import/image-prep'
-import { applyPlanEdit, buildImportPlan, createPlanDraft } from '@/data/import/plan'
+import { applyPlanEdit, buildImportPlan, createPlanDraft, selectedBatchTrades } from '@/data/import/plan'
 import type { PlanDraft, PlanEdit, PlanRow } from '@/data/import/plan'
 import { accountHintStatus } from '@/data/import/account-hint'
+import { encodeOutcomeCounts, summarizeImport } from '@/data/import/result'
 import { recognizeBatch, skippedSummary, totalRows } from '@/data/import/pipeline'
 import type { BatchImage } from '@/data/import/pipeline'
 import { useTrade } from '@/data/trade-context'
+import type { BatchIngestResult } from '@/data/types'
 import { colors, spacing, typography } from '@/theme/tokens'
 import { errorMessage } from '@/utils/errors'
 import { todayString } from '@/utils/format'
@@ -33,7 +35,7 @@ type Phase = 'pick' | 'recognizing' | 'review'
 
 export default function ImportScreen() {
   const { accountId } = useLocalSearchParams<{ accountId: string }>()
-  const { state, ready } = useTrade()
+  const { state, ready, actions } = useTrade()
 
   const [phase, setPhase] = useState<Phase>('pick')
   const [progress, setProgress] = useState({ current: 0, total: 0 })
@@ -41,10 +43,13 @@ export default function ImportScreen() {
   const [draft, setDraft] = useState<PlanDraft | null>(null)
   const [notice, setNotice] = useState('')
   const [footerNotice, setFooterNotice] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const [pendingExit, setPendingExit] = useState(false)
 
   const cancelledRef = useRef(false)
   const aliveRef = useRef(true)
+  /** 连点保护：`submitting` 要等下一次渲染才生效，同一帧里两次点击都会穿过去 */
+  const submittingRef = useRef(false)
   /**
    * 与 `draft` 同步的引用：逐笔编辑可能在一个事件里连发多次（切方向后回填价格/股数/手续费），
    * 用渲染期的 `draft` 会让后一次把前一次覆盖掉，所以每次编辑都从最新草稿往后叠。
@@ -191,10 +196,41 @@ export default function ImportScreen() {
     edit(rowId, { kind: 'select', selected })
   }
 
+  /**
+   * 确认入库：一次提交整批，成功后整页替换成结果页。
+   *
+   * 用 replace 而不是 push，是为了让「返回」回到账户详情而不是回到这张还能再点一次的确认页；
+   * 提交期间按钮禁用，避免连点写出两批。
+   */
   function confirmIngest() {
-    // 写库与结果页在 06 号票接入；这里把「点得动但没写」说清楚，不做沉默的假动作。
-    // 提示放在按钮旁（footerNotice）而不是页头 notice：用户此刻视线就在底部。
-    setFooterNotice('入库还没接上：这一步只做逐笔校对，写进流水在下一步。')
+    if (submittingRef.current || !plan) return
+    const trades = selectedBatchTrades(plan)
+    if (trades.length === 0) return
+
+    submittingRef.current = true
+    setSubmitting(true)
+    setFooterNotice('')
+
+    let result: BatchIngestResult
+    try {
+      result = actions.ingestBatch({ accountId, trades })
+    } catch (error) {
+      // 入库入口要么产出完整状态要么抛错，不会留下半批；这里只把原因显示在按钮旁
+      setFooterNotice(`入库失败：${errorMessage(error)}`)
+      submittingRef.current = false
+      setSubmitting(false)
+      return
+    }
+
+    const outcome = summarizeImport(plan, result)
+    router.replace({
+      pathname: '/import/result',
+      params: {
+        accountId,
+        batchId: result.batchId,
+        ...encodeOutcomeCounts(outcome),
+      },
+    })
   }
 
   function handleBack() {
@@ -336,9 +372,9 @@ export default function ImportScreen() {
               </Text>
             </View>
             <Button
-              label="确认入库"
+              label={submitting ? '入库中…' : '确认入库'}
               onPress={confirmIngest}
-              disabled={plan.selectedCount === 0}
+              disabled={plan.selectedCount === 0 || submitting}
             />
           </Card>
         </>

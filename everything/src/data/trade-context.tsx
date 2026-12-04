@@ -6,6 +6,8 @@ import * as mutations from './state'
 import { createEmptyState } from './types'
 import type {
   AccountFeeInput,
+  BatchIngestInput,
+  BatchIngestResult,
   Stock,
   TradeState,
   TransactionInput,
@@ -23,6 +25,11 @@ interface TradeActions {
   editStock: (stock: Stock) => void
   removeStock: (stockId: string) => void
   createTransaction: (input: TransactionInput) => void
+  /**
+   * 截图导入的批量写入：一次产出一份完整状态（不出现部分写入），
+   * 并把本批结果（新建股票、写入流水、跳过原因）返回给调用方渲染结果页。
+   */
+  ingestBatch: (input: BatchIngestInput) => BatchIngestResult
   editTransaction: (trade: TransactionTrade) => void
   removeTransaction: (transactionId: string) => void
   /** 保存账户费率：账户一对一，已有就改写，没有才新建 */
@@ -112,6 +119,14 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       editStock: (stock) => commit((s, now) => mutations.updateStock(s, stock, now)),
       removeStock: (stockId) => commit((s, now) => mutations.deleteStock(s, stockId, now)),
       createTransaction: (input) => commit((s, now) => mutations.addTransaction(s, input, now)),
+      ingestBatch: (input) => {
+        // 不走 commit：入库要把「本批结果」交回给页面，commit 只返回新状态
+        const now = nowIso()
+        const result = mutations.ingestBatch(stateRef.current, input, now)
+        // 一笔都没写进去时 state 原样返回，replace 不会产生多余写盘
+        replace(result.state)
+        return result
+      },
       editTransaction: (trade) => commit((s, now) => mutations.updateTransaction(s, trade, now)),
       removeTransaction: (transactionId) =>
         commit((s, now) => mutations.deleteTransaction(s, transactionId, now)),
@@ -127,7 +142,7 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       // 整体替换不再回写：调用方（同步下载）拿到的状态本来就从新库文件读出来的，回写会把刚下载的内容覆盖掉
       replaceState: setLocal,
     }),
-    [commit],
+    [commit, replace],
   )
 
   const value = useMemo(() => ({ state, ready, actions }), [state, ready, actions])

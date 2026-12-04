@@ -9,3 +9,10 @@ export const TYPE_OPTIONS: { value: TransactionKind; label: string }[] = [
   { value: '卖出', label: '卖出' },
   { value: '股息', label: '股息' },
 ]
+
+/** 方向标签的配色：买入红、卖出绿、股息用强调色（A 股红涨绿跌语义） */
+export function typeTone(type: TransactionKind): 'buy' | 'sell' | 'dividend' {
+  if (type === '买入') return 'buy'
+  if (type === '卖出') return 'sell'
+  return 'dividend'
+}

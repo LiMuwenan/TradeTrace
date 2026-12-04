@@ -40,6 +40,7 @@ everything/
 │   │   ├── transfers.tsx    # 银证转账（记一笔 + 倒序列表）
 │   │   ├── account/[id].tsx # 账户详情（股票列表）
 │   │   ├── import/[accountId].tsx # 截图导入（选图 → 识别 → 待确认列表）
+│   │   ├── import/result.tsx # 导入结果（入库笔数、跳过原因、批次溯源）
 │   │   ├── stock/[id].tsx   # 个股详情（交易流水、做T关联）
 │   │   ├── summary.tsx      # 收益统计（账户/个股/合并/做T）
 │   │   └── settings.tsx     # 应用设置（坚果云 WebDAV 同步）
