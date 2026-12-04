@@ -27,6 +27,7 @@ blocked_by: []
 - [行业分类的导入契约](01-import-contract.md): 整表替换；CLI 与 Web 共用同一个 service；读四张表并做层级校验；覆盖数下降只提示不阻断；空行业丢弃；每次导入写审计。文件格式见 `quant/docs/specs/2026-12-04-行业导入文件格式.md`。
 - [行业快照的存储与读取](02-storage-snapshot.md): 统一进 `meta.db` 三张表（`industry_node` / `stock_industry` / `industry_import`）；整表替换走单事务；读取用 `MAX(ok id)` 做缓存键；无行业返回 null。
 - [行业等权涨跌与样本口径](03-aggregation-semantics.md): 后复权自算，不用 `pctChg`；单日为等权平均；5/20 日取个股区间收益的平均（A 方案）；剔除 ST、停牌、成交额 0、K 线不足 60 根；有效样本 <5 显示「样本不足」。
+- [温度页的形态](04-temperature-page.md): 主视图是**热力表**（31 行 × 当日/5 日/20 日三列并排，格底染色，不做独立图形热力图）；二级走独立路由 `/industry/:code` 复用同一张表；排序进 URL、样本不足恒在末尾；成交额占比用中性灰条不用红绿；导航放「均线位置」之后。可点原型在 `prototype/temperature.html`。
 
 ## Not yet specified
 

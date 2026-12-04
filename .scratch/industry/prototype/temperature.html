@@ -1,0 +1,997 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>行业温度 · 原型（04 号票）</title>
+<!--
+  行业温度页可点原型 —— .scratch/industry/04-temperature-page.md 的附件。
+
+  目的：为票面 7 个待决定问题给出一个可以直接看、可以点的答案，而不是文字描述。
+  - 视觉严格沿用 quant/web/src/style.css 的 token 与 AppShell 的侧栏 + 顶栏结构；
+  - 数据是示意值（31 个一级行业的名字与代码是真的，涨跌幅与占比是编的），
+    二级数据由父级值按名称散列派生出近似均值，保证「子行业等权平均 ≈ 父级」这个口径直觉成立；
+  - 路由用 hash 代替 history，这样 file:// 直接打开也能刷新保持、能复制链接；
+  - 右下角「状态」是原型专用控件，实现时不存在。
+
+  打开方式：直接双击，或 python -m http.server。
+-->
+<style>
+  /* ---------- token：与 quant/web/src/style.css 的 :root 一一对应 ---------- */
+  :root {
+    --background: #ffffff;
+    --foreground: #0e0e11;
+    --card: #ffffff;
+    --secondary: #f4f4f6;
+    --muted-foreground: #71717a;
+    --accent: #eae9f5;
+    --accent-foreground: #3b34a6;
+    --primary: #18181c;
+    --primary-foreground: #ffffff;
+    --border: #e4e4e7;
+
+    /* A 股口径：涨红跌绿，不随语义反转 */
+    --up: #dc2828;
+    --down: #239f65;
+    --flat: #71717a;
+    /* 数字用的深一档，保证染过色的格底上仍过 AA */
+    --up-ink: #af1d1d;
+    --down-ink: #2c6d4f;
+
+    --warning: #a65d07;
+    --warning-soft: #fdf3d9;
+    --destructive: #dc2626;
+
+    --radius: 12px;
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+
+    --sidenav-w: 228px;
+    --topbar-h: 56px;
+
+    --font-sans: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: #f4f4f6; /* AppShell: bg-secondary/40 */
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  a { color: inherit; text-decoration: none; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  :focus-visible { outline: 2px solid #6d5ef0; outline-offset: 2px; border-radius: 4px; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  /* ---------- 侧栏（复刻 SideNav.vue） ---------- */
+  .sidenav {
+    position: fixed; inset: 0 auto 0 0; z-index: 30;
+    width: var(--sidenav-w);
+    display: flex; flex-direction: column;
+    background: var(--background);
+    border-right: 1px solid var(--border);
+    transition: width .2s ease;
+  }
+  .sidenav.collapsed { width: 68px; }
+  .brand {
+    display: flex; align-items: center; gap: 8px;
+    height: var(--topbar-h); padding: 0 16px;
+    border-bottom: 1px solid var(--border);
+    width: 100%;
+  }
+  .sidenav.collapsed .brand { justify-content: center; padding: 0; }
+  .brand-mark {
+    display: grid; place-items: center;
+    width: 24px; height: 24px; flex: none;
+    border-radius: 6px; background: var(--primary); color: var(--primary-foreground);
+    font-size: 11px; font-weight: 700;
+  }
+  .brand-text { line-height: 1.15; text-align: left; }
+  .brand-text b { display: block; font-size: 13px; font-weight: 600; }
+  .brand-text span { font-size: 11px; color: var(--muted-foreground); }
+  .sidenav.collapsed .brand-text { display: none; }
+
+  .nav { flex: 1; overflow-y: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 20px; }
+  .nav-group-label { margin: 0 0 6px; padding: 0 8px; font-size: 11px; font-weight: 500; color: var(--muted-foreground); }
+  .sidenav.collapsed .nav-group-label { display: none; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px;
+    width: 100%; margin-bottom: 2px; padding: 7px 10px;
+    border-radius: 8px; font-size: 13.5px; text-align: left;
+    color: rgba(14, 14, 17, .8);
+    transition: background-color .12s ease, color .12s ease;
+  }
+  .nav-item:hover { background: var(--accent); color: var(--accent-foreground); }
+  .nav-item.active { background: var(--accent); color: var(--accent-foreground); font-weight: 500; }
+  .nav-item svg { width: 16px; height: 16px; flex: none; }
+  .nav-item .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sidenav.collapsed .nav-item { justify-content: center; padding: 7px 0; }
+  .sidenav.collapsed .nav-item .label,
+  .sidenav.collapsed .nav-item .chev,
+  .sidenav.collapsed .nav-foot .label { display: none; }
+  .nav-foot { border-top: 1px solid var(--border); padding: 12px; }
+  .nav-foot .nav-item { color: var(--muted-foreground); }
+
+  /* ---------- 顶栏（复刻 AppShell.vue） ---------- */
+  .shell { min-height: 100vh; }
+  .main-wrap { margin-left: var(--sidenav-w); transition: margin-left .2s ease; }
+  .sidenav.collapsed ~ .main-wrap { margin-left: 68px; }
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between;
+    height: var(--topbar-h); padding: 0 24px;
+    background: rgba(255, 255, 255, .95);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(6px);
+  }
+  .topbar-title { font-size: 13.5px; font-weight: 500; }
+  .topbar-note { font-size: 12px; color: var(--muted-foreground); }
+
+  main { padding: 20px 24px 32px; }
+
+  /* ---------- 页头 ---------- */
+  .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .page-head h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.01em; line-height: 26px; }
+  .page-sub { margin: 3px 0 0; font-size: 12px; line-height: 18px; color: var(--muted-foreground); }
+  .page-sub .dot { margin: 0 6px; color: #d4d4d8; }
+  .crumb { margin: 0 0 8px; font-size: 12.5px; color: var(--muted-foreground); display: flex; align-items: center; gap: 6px; }
+  .crumb a:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; }
+  .crumb .sep { color: #d4d4d8; }
+  .crumb .here { color: var(--foreground); font-weight: 500; }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 10px;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--background); font-size: 12.5px;
+    transition: background-color .12s ease, border-color .12s ease;
+  }
+  .btn:hover { background: var(--secondary); }
+  .btn svg { width: 13px; height: 13px; }
+  .btn.spinning svg { animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- 卡片 ---------- */
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; }
+  .card-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 16px; border-bottom: 1px solid var(--border);
+    font-size: 12px; color: var(--muted-foreground);
+  }
+  .card-toolbar .hint { display: inline-flex; align-items: center; gap: 6px; }
+  .card-toolbar kbd {
+    font-family: var(--font-mono); font-size: 11px; padding: 1px 5px;
+    border: 1px solid var(--border); border-radius: 4px; background: var(--secondary); color: #52525b;
+  }
+  .link-btn { font-size: 12px; color: var(--muted-foreground); text-decoration: underline; text-underline-offset: 2px; }
+  .link-btn:hover { color: var(--foreground); }
+
+  /* ---------- 表格 ---------- */
+  .table-scroll { max-height: calc(100vh - 186px); overflow: auto; }
+  table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .tbl thead th {
+    position: sticky; top: 0; z-index: 2;
+    padding: 0; height: 28px;
+    background: var(--secondary);
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px; font-weight: 500; color: var(--muted-foreground);
+    white-space: nowrap;
+  }
+  .tbl thead th .th-inner { display: flex; align-items: center; gap: 4px; padding: 0 10px; height: 28px; line-height: 1; }
+  .tbl thead th.right .th-inner { justify-content: flex-end; }
+  .tbl thead th.center .th-inner { justify-content: center; }
+  .th-btn { display: inline-flex; align-items: center; gap: 4px; height: 100%; width: 100%; justify-content: flex-end; color: inherit; }
+  .th-btn:hover { color: var(--foreground); }
+  .th-btn .arrow { font-size: 10px; opacity: .45; }
+  .th-btn.sorted { color: var(--foreground); font-weight: 600; }
+  .th-btn.sorted .arrow { opacity: 1; }
+
+  .tbl tbody td { height: 22px; padding: 0 10px; border-bottom: 1px solid #f4f4f5; vertical-align: middle; line-height: 1; }
+  .tbl tbody tr.row { cursor: pointer; }
+  .tbl tbody tr.row:hover td { background: #fafafa; }
+  .tbl tbody tr.row:last-child td { border-bottom: 0; }
+
+  .c-rank { width: 32px; text-align: right; color: #a1a1aa; font-size: 11.5px; }
+  .c-name { width: 214px; }
+  .name-line { display: flex; align-items: center; gap: 6px; }
+  .name-line .nm { font-size: 13px; font-weight: 500; }
+  .name-line .cd { font-size: 10.5px; color: #a1a1aa; }
+  .name-line .lvl { font-size: 10px; color: #a1a1aa; border: 1px solid var(--border); border-radius: 3px; padding: 0 3px; line-height: 14px; }
+  .name-line .chev { margin-left: auto; opacity: 0; transition: opacity .12s ease; color: #a1a1aa; }
+  .tbl tbody tr.row:hover .chev { opacity: 1; }
+
+  /* 涨幅格：整格染色，三列连成色带，读冷热像热力图，读数字仍是表 */
+  .c-pct { width: 104px; text-align: right; }
+  .c-pct .val { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 500; }
+  .c-pct .val.up { color: var(--up-ink); }
+  .c-pct .val.down { color: var(--down-ink); }
+  .c-pct .val.flat { color: var(--flat); }
+
+  .c-up { width: 168px; }
+  .c-share { width: 196px; }
+  .c-n { width: 64px; text-align: right; color: #a1a1aa; font-size: 11px; }
+  .c-pad { width: auto; }
+  .meter { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+  .meter .track { position: relative; flex: 1 1 auto; min-width: 44px; height: 4px; border-radius: 2px; background: #f1f1f3; overflow: hidden; }
+  .meter .track i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; display: block; }
+  .meter .track.rise i { background: rgba(220, 40, 40, .55); }
+  .meter .track.fall i { background: rgba(35, 159, 101, .55); }
+  /* 成交额占比用中性条：它表达权重，不表达涨跌，不能红绿 */
+  .meter .track.weight i { background: #c9c9d1; }
+  .meter .num { font-family: var(--font-mono); font-size: 11px; color: #52525b; font-variant-numeric: tabular-nums; min-width: 40px; text-align: right; }
+
+  .cell-na { display: inline-flex; align-items: center; gap: 4px; color: #a1a1aa; font-size: 11.5px; }
+  .cell-na .chip { border: 1px solid #e4e4e7; border-radius: 3px; padding: 0 3px; font-size: 10px; line-height: 14px; }
+
+  /* ---------- 空态 / 骨架 / 错误条 ---------- */
+  .error-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 14px; padding: 8px 12px;
+    border: 1px solid var(--destructive); border-radius: 8px;
+    background: var(--background); color: var(--destructive); font-size: 12.5px;
+  }
+  .error-bar .acts { display: inline-flex; gap: 12px; }
+  .error-bar .acts button { font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
+
+  .state-card { padding: 56px 24px; text-align: center; }
+  .state-card .ico { display: grid; place-items: center; width: 40px; height: 40px; margin: 0 auto 12px; border-radius: 50%; background: var(--secondary); color: #71717a; }
+  .state-card .ico svg { width: 20px; height: 20px; }
+  .state-card h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  .state-card p { margin: 6px auto 0; max-width: 480px; font-size: 12.5px; line-height: 1.65; color: var(--muted-foreground); }
+  .state-card .acts { margin-top: 18px; display: flex; gap: 8px; justify-content: center; }
+  .state-card code { font-family: var(--font-mono); font-size: 11.5px; background: var(--secondary); padding: 1px 5px; border-radius: 4px; }
+
+  .skeleton { padding: 4px 16px 16px; }
+  .skeleton .bar { height: 22px; border-radius: 4px; background: var(--secondary); margin-top: 8px; animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+
+    .foot-note {
+    margin-top: 10px; padding: 7px 12px; max-width: calc(100% - 360px);
+    background: rgba(244, 244, 246, .7); border-radius: 8px;
+    font-size: 11px; line-height: 1.55; color: var(--muted-foreground);
+  }
+
+  /* ---------- 原型专用：状态坞 + 说明抽屉 ---------- */
+  .dock {
+    position: fixed; right: 16px; bottom: 16px; z-index: 60;
+    display: flex; flex-direction: column; align-items: stretch; gap: 2px;
+    width: 84px; padding: 6px;
+    background: #18181c; color: #fff;
+    border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+    font-size: 11px;
+  }
+  .dock .tag { color: #8b8b95; letter-spacing: .02em; padding: 1px 6px 4px; }
+  .dock .pill { padding: 4px 6px; border-radius: 6px; color: #d4d4d8; text-align: left; }
+  .dock .pill:hover { background: rgb(255 255 255 / .1); color: #fff; }
+  .dock .pill.on { background: #fff; color: #18181c; font-weight: 600; }
+  .dock .sep { height: 1px; background: rgb(255 255 255 / .16); margin: 3px 2px; }
+
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 70;
+    width: 430px; max-width: 92vw;
+    background: #fff; border-left: 1px solid var(--border);
+    box-shadow: -12px 0 32px rgb(0 0 0 / .08);
+    transform: translateX(100%); transition: transform .22s ease;
+    display: flex; flex-direction: column;
+  }
+  .drawer.open { transform: none; }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+  .drawer-head h2 { margin: 0; font-size: 13.5px; font-weight: 600; }
+  .drawer-head .close { color: var(--muted-foreground); font-size: 18px; line-height: 1; padding: 2px 6px; border-radius: 6px; }
+  .drawer-head .close:hover { background: var(--secondary); color: var(--foreground); }
+  .drawer-body { overflow-y: auto; padding: 16px 18px 28px; font-size: 12.5px; line-height: 1.7; }
+  .drawer-body h3 { margin: 18px 0 6px; font-size: 12px; font-weight: 600; color: #3f3f46; letter-spacing: .01em; }
+  .drawer-body h3:first-child { margin-top: 0; }
+  .drawer-body p { margin: 0 0 6px; color: #3f3f46; }
+  .drawer-body ul { margin: 0 0 8px; padding-left: 18px; color: #3f3f46; }
+  .drawer-body li { margin: 3px 0; }
+  .drawer-body .muted { color: var(--muted-foreground); }
+  .drawer-body .rule { height: 1px; background: var(--border); margin: 16px 0; }
+  .drawer-body .decision { margin: 0 0 14px; }
+  .drawer-body .decision b { display: block; font-size: 12.5px; margin-bottom: 3px; }
+  .drawer-body .decision .why { color: var(--muted-foreground); }
+  .drawer-body .kv { display: grid; grid-template-columns: 74px 1fr; gap: 4px 10px; font-size: 12px; }
+  .drawer-body .kv dt { color: var(--muted-foreground); }
+  .drawer-body .kv dd { margin: 0; }
+  .drawer-body code { font-family: var(--font-mono); font-size: 11.5px; background: var(--secondary); padding: 1px 4px; border-radius: 3px; }
+
+  @media (max-width: 1180px) {
+    .table-scroll { max-height: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- 图标 sprite：只取原型用到的几个 lucide 图形，路径与 lucide 一致 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-dashboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14l-5-4.87 6.91-1.01L12 2z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-thermometer" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></symbol>
+  <symbol id="i-trending" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></symbol>
+  <symbol id="i-database" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M7 12h10M10 18h4"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h6"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6 1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="M16 9l-3 3 3 3"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+</svg>
+
+<div class="shell">
+  <!-- ---------- 侧栏 ---------- -->
+  <aside class="sidenav" id="sidenav">
+    <button class="brand" id="brandBtn" aria-label="返回首页">
+      <span class="brand-mark">Q</span>
+      <span class="brand-text"><b>Quant Platform</b><span>A 股数据分析</span></span>
+    </button>
+
+    <nav class="nav" aria-label="主导航">
+      <div>
+        <p class="nav-group-label">工作区</p>
+        <button class="nav-item"><svg><use href="#i-dashboard"/></svg><span class="label">控制台</span></button>
+        <button class="nav-item"><svg><use href="#i-activity"/></svg><span class="label">服务状态</span></button>
+        <button class="nav-item"><svg><use href="#i-star"/></svg><span class="label">自选</span></button>
+        <button class="nav-item"><svg><use href="#i-search"/></svg><span class="label">股票筛选</span></button>
+        <button class="nav-item"><svg><use href="#i-trending"/></svg><span class="label">均线位置</span></button>
+        <!-- 07 号决策：新增条目落在「均线位置」之后、运维类之前 -->
+        <button class="nav-item active" aria-current="page"><svg><use href="#i-thermometer"/></svg><span class="label">行业温度</span></button>
+        <button class="nav-item"><svg><use href="#i-database"/></svg><span class="label">数据状态</span></button>
+        <button class="nav-item"><svg><use href="#i-refresh"/></svg><span class="label">运行记录</span></button>
+      </div>
+      <div>
+        <p class="nav-group-label">预警与规则</p>
+        <button class="nav-item"><svg><use href="#i-filter"/></svg><span class="label">规则</span></button>
+        <button class="nav-item"><svg><use href="#i-bell"/></svg><span class="label">预警列表</span></button>
+        <button class="nav-item"><svg><use href="#i-file"/></svg><span class="label">日报</span></button>
+        <button class="nav-item"><svg><use href="#i-settings"/></svg><span class="label">通知设置</span></button>
+      </div>
+      <div>
+        <p class="nav-group-label">资源</p>
+        <button class="nav-item"><svg><use href="#i-book"/></svg><span class="label">术语表</span></button>
+        <button class="nav-item"><svg><use href="#i-home"/></svg><span class="label">返回首页</span><svg class="chev" style="width:12px;height:12px;opacity:.6"><use href="#i-chevron-right"/></svg></button>
+      </div>
+    </nav>
+
+    <div class="nav-foot">
+      <button class="nav-item" id="collapseBtn"><svg><use href="#i-panel"/></svg><span class="label">收起侧栏</span></button>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
+    <header class="topbar">
+      <p class="topbar-title" id="topbarTitle">行业温度</p>
+      <p class="topbar-note">只读行情 · 不构成投资建议</p>
+    </header>
+
+    <main id="view"></main>
+  </div>
+</div>
+
+<!-- ---------- 原型专用：状态预览 ---------- -->
+<div class="dock" role="group" aria-label="原型状态预览">
+  <span class="tag">原型 · 状态</span>
+  <button class="pill on" data-state="ok">正常</button>
+  <button class="pill" data-state="empty">未导入</button>
+  <button class="pill" data-state="noquote">无行情</button>
+  <button class="pill" data-state="error">请求失败</button>
+  <button class="pill" data-state="loading">加载中</button>
+  <span class="sep"></span>
+  <button class="pill" id="drawerBtn">说明</button>
+</div>
+
+<!-- ---------- 原型专用：决策说明 ---------- -->
+<aside class="drawer" id="drawer" aria-label="原型说明">
+  <div class="drawer-head">
+    <h2>原型说明 · 04 号票的七个答案</h2>
+    <button class="close" id="drawerClose" aria-label="关闭">×</button>
+  </div>
+  <div class="drawer-body">
+    <p class="muted">这是给「行业温度页的形态」这张票的附件：31 个一级行业的名字与代码取自申万 2021，涨跌幅与占比是<b>示意值</b>，实现时由 03 号票的聚合结果填充。视觉沿用控制台 token 与 AppShell 结构，不用另做一套。</p>
+
+    <div class="rule"></div>
+
+    <div class="decision">
+      <b>1. 主视图：热力表，不做独立图形热力图</b>
+      <p class="why">颜色染在格底，三列连成色带——读冷热像热力图，读数字仍是表。31×3 的矩阵里再画一张等价的色块图，是同一份数据的第二种排布，排序、样本不足、空态都要重做一遍，中文行业名在面积块里也放不下。<br />回头做图形版的条件：行业数到 300 量级，或要看时序演变（那就不是这一页了）。</p>
+    </div>
+
+    <div class="decision">
+      <b>2. 二级下钻：独立路由 <code>/industry/:code</code>，复用同一张表</b>
+      <p class="why">票面给的判据是「可刷新、可分享」，就地展开做不到这两件事。下钻后列结构、排序、状态矩阵与一级页完全一致，只把行换成子行业、加一条面包屑——一张表管两层，实现与维护都只有一份。</p>
+    </div>
+
+    <div class="decision">
+      <b>3. 时间：三列并排，不做分段控件</b>
+      <p class="why">这一页最有价值的读法是窗口之间的分歧：电子当日 −1.24%、20 日 +4.88%；煤炭当日 +3.42%、20 日 −2.14%。分段控件会把它拆成两次点击加一次记忆。点列头就是按该窗口排序，不需要「切换窗口」这个动作。</p>
+    </div>
+
+    <div class="decision">
+      <b>4. 排序：默认当日涨幅降序，排序进 URL</b>
+      <p class="why">当日是最常打开的视角。点列头切换窗口与方向，写进 <code>?sort=&amp;dir=</code>，刷新与分享保持。样本不足的行恒在末尾，不随升降序翻面——与 <code>/ma</code> 的缺数规则一致。同值按成交额降序、再按代码。</p>
+    </div>
+
+    <div class="decision">
+      <b>5. 每行显示什么：名次 / 行业 / 三个窗口 / 上涨占比 / 成交额占比 / 样本</b>
+      <p class="why">后三项各答一个问题：上涨占比答「行业内部有没有分歧」，成交额占比答「这一行重不重要」，样本答「这个数可不可信」。成交额用中性灰条，不用红绿——它表达权重，不表达涨跌，混色会让「银行成交占比高」被读成「银行在涨」。</p>
+    </div>
+
+    <div class="decision">
+      <b>6. 状态矩阵：五态各自可辨</b>
+      <dl class="kv">
+        <dt>未导入</dt><dd>整页空态，说明分类是手动导入的，给导入入口；不显示 31 行空表</dd>
+        <dt>样本不足</dt><dd>该格写「样本不足 n」，灰底不出数字；该行排序恒在末尾（右下角状态可预览）</dd>
+        <dt>无当日行情</dt><dd>空态「当日行情尚未入库」+ 去运行记录，沿用 <code>/ma</code> 文案</dd>
+        <dt>请求失败</dt><dd>顶部错误条 + <b>保留旧表</b>，副标题改为「上次成功 12-03 15:40」，不静默失败</dd>
+        <dt>加载中</dt><dd>骨架六行，不闪空态</dd>
+      </dl>
+    </div>
+
+    <div class="decision">
+      <b>7. 导航：工作区组，「均线位置」之后</b>
+      <p class="why">三个横截面视图连成一组：筛选（按条件找股）、均线位置（自选站在均线哪一侧）、行业温度（全市场按行业分块）。数据状态、运行记录属运维，留在后面。</p>
+    </div>
+
+    <div class="rule"></div>
+
+    <h3>URL 规则</h3>
+    <ul>
+      <li><code>/industry</code> — 31 个一级行业全景</li>
+      <li><code>/industry/:code</code> — 该一级下的二级行业</li>
+      <li><code>?sort=1d|5d|20d&amp;dir=desc|asc</code> — 排序窗口与方向，缺省即当日降序</li>
+      <li>索引非法 / 三级 code → 回 <code>/industry</code>；排序参数非法 → 回落默认并清掉参数，不报错</li>
+      <li>原型用 hash 代替 history：<code>#/industry/801080?sort=1d&amp;dir=asc</code></li>
+    </ul>
+
+    <h3>一屏验证</h3>
+    <p class="muted">行高 23px、字号 12px，31 行在 1080p 全屏（视口 940px 以上）完整可见且表格不内部滚动；更矮的屏表头吸顶、整体滚动，列宽不变。</p>
+
+    <h3>留给 05 / 06 的位置</h3>
+    <ul>
+      <li>05（行业内估值分位）：二级页是「行业内股票列表」的天然落点；若要露在页面上，按<b>加列</b>处理，不改布局。</li>
+      <li>06（日报行业异动）：复用同一份聚合与同一套样本不足判定，不新增接口。</li>
+      <li>「分类多久没更新要提示」本轮不做，副标题已露「分类导入于 11-28」为将来留位。</li>
+    </ul>
+  </div>
+</aside>
+
+<script>
+/* ---------------------------------------------------------------------------
+   数据：31 个一级行业（申万 2021，名称与代码真实，数值示意）
+   字段：code, name, 当日, 5 日, 20 日, 上涨家数占比, 成交额占比, 有效样本
+   --------------------------------------------------------------------------- */
+const L1 = [
+  ['801010', '农林牧渔', -0.72, -1.85, -3.42, 0.34, 2.31, 96],
+  ['801030', '基础化工', -0.35, 0.92, 1.44, 0.43, 5.12, 372],
+  ['801040', '钢铁', 1.86, 2.94, -0.62, 0.71, 1.86, 44],
+  ['801050', '有色金属', 2.42, 4.18, 6.35, 0.76, 6.44, 132],
+  ['801080', '电子', -1.24, -2.06, 4.88, 0.28, 14.62, 448],
+  ['801880', '汽车', 0.42, -0.68, 2.14, 0.52, 5.86, 262],
+  ['801110', '家用电器', 0.18, 1.32, -1.24, 0.49, 2.68, 88],
+  ['801120', '食品饮料', -1.68, -2.74, -5.12, 0.19, 4.92, 122],
+  ['801130', '纺织服饰', 0.24, -0.41, 0.86, 0.47, 1.02, 112],
+  ['801140', '轻工制造', -0.52, 0.34, 1.28, 0.41, 1.64, 158],
+  ['801150', '医药生物', -0.94, -1.42, -2.68, 0.32, 6.18, 486],
+  ['801160', '公用事业', 0.36, 0.74, 1.92, 0.55, 2.24, 138],
+  ['801170', '交通运输', 0.12, -0.24, 0.44, 0.48, 2.06, 124],
+  ['801180', '房地产', -2.14, -3.62, -6.84, 0.12, 1.42, 106],
+  ['801200', '商贸零售', 0.68, 1.24, -0.38, 0.58, 1.18, 96],
+  ['801210', '社会服务', 1.24, 0.86, -1.92, 0.64, 0.94, 78],
+  ['801780', '银行', 0.92, 1.68, 3.24, 0.82, 3.86, 42],
+  ['801790', '非银金融', 1.48, 2.24, 5.16, 0.74, 4.24, 88],
+  ['801230', '综合', -0.18, 0.42, 0.66, 0.45, 0.28, 24],
+  ['801710', '建筑材料', -1.42, -2.18, -4.26, 0.18, 0.86, 72],
+  ['801720', '建筑装饰', -0.64, -1.02, 0.24, 0.36, 1.34, 148],
+  ['801730', '电力设备', -1.86, -3.24, -7.42, 0.16, 9.14, 328],
+  ['801740', '国防军工', 2.86, 5.42, 8.16, 0.81, 3.42, 118],
+  ['801750', '计算机', -0.86, 1.94, 3.68, 0.37, 6.72, 336],
+  ['801760', '传媒', 1.92, 3.24, 1.14, 0.69, 3.06, 148],
+  ['801770', '通信', 0.54, 2.68, 6.42, 0.57, 4.86, 126],
+  ['801950', '煤炭', 3.42, 4.86, -2.14, 0.88, 2.42, 38],
+  ['801960', '石油石化', 1.14, 0.68, -1.42, 0.61, 2.06, 48],
+  ['801970', '环保', -0.28, -0.86, 0.92, 0.44, 0.72, 132],
+  ['801980', '美容护理', -2.42, -3.86, -6.18, 0.09, 0.48, 32],
+  ['801890', '机械设备', 0.06, 1.42, 2.86, 0.51, 6.24, 542],
+];
+
+/* 二级行业：名称取自申万 2021；三个「各 2 只」的样本不足案例按 03 号票的真实情形保留 */
+const CHILDREN = {
+  '801010': ['种植业', '渔业Ⅱ', '林业Ⅱ', '饲料', '农产品加工', '农业综合Ⅱ', '养殖业', '动物保健Ⅱ'],
+  '801030': ['化学原料', '化学制品', '化学纤维', '塑料', '橡胶', '农化制品', '非金属材料Ⅱ'],
+  '801040': ['冶钢原料', '普钢', '特钢Ⅱ'],
+  '801050': ['贵金属', '工业金属', '小金属', '能源金属', '金属新材料'],
+  '801080': ['半导体', '元件', '光学光电子', '消费电子', '电子化学品Ⅱ', '其他电子Ⅱ'],
+  '801880': ['乘用车', '商用车', '汽车零部件', '汽车服务', '摩托车及其他'],
+  '801110': ['白色家电', '黑色家电', '小家电', '厨卫电器', '照明设备Ⅱ', '家电零部件Ⅱ', '其他家电Ⅱ'],
+  '801120': ['白酒Ⅱ', '非白酒', '饮料乳品', '休闲食品', '调味发酵品Ⅱ', '食品加工'],
+  '801130': ['纺织制造', '服装家纺', '饰品'],
+  '801140': ['造纸', '包装印刷', '家居用品', '文娱用品'],
+  '801150': ['化学制药', '中药Ⅱ', '生物制品', '医药商业', '医疗器械', '医疗服务'],
+  '801160': ['电力', '燃气Ⅱ'],
+  '801170': ['物流', '铁路公路', '航空机场', '航运港口'],
+  '801180': ['房地产开发', '房地产服务'],
+  '801200': ['一般零售', '专业连锁Ⅱ', '互联网电商', '贸易Ⅱ', '旅游零售Ⅱ'],
+  '801210': ['教育', '酒店餐饮', '旅游及景区', '专业服务', '体育Ⅱ'],
+  '801780': ['国有大型银行Ⅱ', '股份制银行Ⅱ', '城商行Ⅱ', '农商行Ⅱ'],
+  '801790': ['证券Ⅱ', '保险Ⅱ', '多元金融'],
+  '801230': ['综合Ⅱ'],
+  '801710': ['水泥', '玻璃玻纤', '装修建材'],
+  '801720': ['房屋建设Ⅱ', '装修装饰Ⅱ', '基础建设', '专业工程', '工程咨询服务Ⅱ'],
+  '801730': ['电机Ⅱ', '电网设备', '光伏设备', '风电设备', '电池', '其他电源设备Ⅱ'],
+  '801740': ['航天装备Ⅱ', '航空装备Ⅱ', '地面兵装Ⅱ', '航海装备Ⅱ', '军工电子Ⅱ'],
+  '801750': ['计算机设备', 'IT服务Ⅱ', '软件开发'],
+  '801760': ['游戏Ⅱ', '广告营销', '影视院线', '数字媒体', '社交Ⅱ', '出版', '电视广播Ⅱ'],
+  '801770': ['通信服务', '通信设备'],
+  '801950': ['煤炭开采', '焦炭Ⅱ'],
+  '801960': ['油气开采Ⅱ', '油服工程', '炼化及贸易'],
+  '801970': ['环境治理', '环保设备Ⅱ'],
+  '801980': ['个护用品', '化妆品', '医疗美容'],
+  '801890': ['通用设备', '专用设备', '轨交设备Ⅱ', '工程机械', '自动化设备'],
+};
+
+/* 03 号票点名的三个「有效样本 2 只」的二级行业 */
+const INSUFFICIENT = { '农业综合Ⅱ': 2, '旅游零售Ⅱ': 2, '体育Ⅱ': 2 };
+
+/* ---------------------------------------------------------------------------
+   派生：二级数值 = 父级值 + 按名称散列的偏移；成交额在兄弟间按权重切分。
+   这样「子行业等权平均 ≈ 父级」的口径直觉成立，看图不会被假数据带偏。
+   --------------------------------------------------------------------------- */
+function fnv(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const round2 = (v) => Math.round(v * 100) / 100;
+
+const L1_ROWS = L1.map(([code, name, d1, d5, d20, up, share, n]) => ({
+  code, name, level: 1,
+  pct: { d1, d5, d20 },
+  up, share, n,
+}));
+
+function childrenOf(row) {
+  const names = CHILDREN[row.code] || [];
+  if (!names.length) return [];
+  const weights = names.map((nm) => 0.55 + (fnv(row.code + nm) % 90) / 100);
+  const weightSum = weights.reduce((a, b) => a + b, 0);
+  return names.map((nm, i) => {
+    const seed = fnv(row.code + nm);
+    const insufficient = INSUFFICIENT[nm];
+    const drift = (seed % 190) / 100 - 0.95;      /* 父级上下各约 0.95pp */
+    const drift5 = ((seed >> 5) % 300) / 100 - 1.5;
+    const drift20 = ((seed >> 9) % 500) / 100 - 2.5;
+    return {
+      code: `${row.code}-${i + 1}`,
+      name: nm,
+      level: 2,
+      pct: insufficient
+        ? { d1: null, d5: null, d20: null }
+        : {
+            d1: round2(row.pct.d1 + drift),
+            d5: round2(row.pct.d5 + drift5),
+            d20: round2(row.pct.d20 + drift20),
+          },
+      up: clamp(row.up + ((seed >> 13) % 38) / 100 - 0.19, 0.04, 0.97),
+      share: insufficient ? 0 : round2(row.share * weights[i] / weightSum),
+      n: insufficient || Math.max(3, Math.round(row.n / names.length * (0.7 + (seed % 60) / 100))),
+      insufficient: Boolean(insufficient),
+    };
+  });
+}
+
+/* ---------------------------------------------------------------------------
+   状态与路由
+   hash 路由：#/industry 与 #/industry/801080?sort=1d&dir=asc
+   生产实现是 /industry/:code（history 模式），原型用 hash 以便 file:// 也能刷新保持
+   --------------------------------------------------------------------------- */
+const SORT_KEYS = { '1d': 'd1', '5d': 'd5', '20d': 'd20' };
+const DEFAULTS = { sort: '1d', dir: 'desc' };
+const state = { view: 'ok', sort: DEFAULTS.sort, dir: DEFAULTS.dir, code: null };
+
+function readHash() {
+  const raw = location.hash.replace(/^#/, '') || '/industry';
+  const [path, query] = raw.split('?');
+  const m = path.match(/^\/industry(?:\/(\w+))?\/?$/);
+  state.code = m && m[1] ? m[1] : null;
+  /* 三级 code（801080-1）或拼错的索引：不是合法路由，render 里回一级并改写地址 */
+  state.badPath = !m && /^\/industry\//.test(path);
+  const params = new URLSearchParams(query || '');
+  const sort = params.get('sort');
+  const dir = params.get('dir');
+  state.sort = sort && SORT_KEYS[sort] ? sort : DEFAULTS.sort;
+  state.dir = dir && (dir === 'asc' || dir === 'desc') ? dir : DEFAULTS.dir;
+}
+
+function writeHash() {
+  const params = new URLSearchParams();
+  params.set('sort', state.sort);
+  params.set('dir', state.dir);
+  const path = state.code ? `/industry/${state.code}` : '/industry';
+  /* 默认排序不写进 URL，保持地址干净 */
+  const isDefault = state.sort === DEFAULTS.sort && state.dir === DEFAULTS.dir;
+  const next = `#${path}${isDefault ? '' : `?${params.toString()}`}`;
+  if (location.hash !== next) history.replaceState(null, '', next);
+}
+
+/* ---------------------------------------------------------------------------
+   口径：涨跌色按 A 股口径，红涨绿跌；样本不足不出数字
+   --------------------------------------------------------------------------- */
+const EPS = 0.005;
+
+function isInsufficient(row, key) {
+  return row.insufficient || row.pct[key] === null;
+}
+
+function pctText(v) {
+  if (v === null || v === undefined) return '—';
+  const sign = v > 0 ? '+' : '';
+  return `${sign}${v.toFixed(2)}%`;
+}
+
+function pctClass(v) {
+  if (v === null || v === undefined) return 'flat';
+  if (v > EPS) return 'up';
+  if (v < -EPS) return 'down';
+  return 'flat';
+}
+
+/** 格底染色：|涨跌| 到 3.5% 封顶，透明度 5%~32%，保证数字仍在 AA 之上 */
+function heatStyle(v) {
+  if (v === null || v === undefined) return '';
+  const mag = Math.min(Math.abs(v) / 3.5, 1);
+  const alpha = (0.05 + mag * 0.27).toFixed(3);
+  const rgb = v >= 0 ? '220,40,40' : '35,159,101';
+  return `background:rgba(${rgb},${alpha})`;
+}
+
+function sortRows(rows) {
+  const key = SORT_KEYS[state.sort];
+  const dir = state.dir === 'asc' ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const av = isInsufficient(a, key) ? null : a.pct[key];
+    const bv = isInsufficient(b, key) ? null : b.pct[key];
+    /* 样本不足恒在末尾，不随方向翻面 */
+    if (av === null && bv === null) return a.code.localeCompare(b.code);
+    if (av === null) return 1;
+    if (bv === null) return -1;
+    const diff = (av - bv) * dir;
+    if (Math.abs(diff) > 1e-9) return diff;
+    if (b.share !== a.share) return b.share - a.share;
+    return a.code.localeCompare(b.code);
+  });
+}
+
+function currentRows() {
+  if (state.code) {
+    const parent = L1_ROWS.find((r) => r.code === state.code);
+    if (!parent) return null;
+    return { parent, rows: childrenOf(parent) };
+  }
+  return { parent: null, rows: L1_ROWS };
+}
+
+const isDefaultSort = () => state.sort === DEFAULTS.sort && state.dir === DEFAULTS.dir;
+const maxShare = Math.max(...L1_ROWS.map((r) => r.share));
+
+/* ---------------------------------------------------------------------------
+   渲染
+   --------------------------------------------------------------------------- */
+function renderHead(data) {
+  const crumb = state.code
+    ? `<p class="crumb"><a href="#/industry" data-nav>行业温度</a><span class="sep">/</span><span class="here">${data.parent.name}</span></p>`
+    : '';
+
+  const title = state.code
+    ? `${data.parent.name} <span class="mono" style="font-size:12px;color:#a1a1aa;font-weight:400;letter-spacing:0">${data.parent.code}</span>`
+    : '行业温度';
+
+  const count = state.view === 'empty'
+    ? '行业分类尚未导入'
+    : state.view === 'noquote'
+      ? '行业分类已就绪，当日行情未入库'
+      : state.code
+        ? `${data.rows.length} 个二级行业<span class="dot">·</span>一级 ${pctText(data.parent.pct.d1)}／5 日 ${pctText(data.parent.pct.d5)}`
+        : '31 个一级行业<span class="dot">·</span>当日 / 5 日 / 20 日';
+
+  const dateBit = state.view === 'error'
+    ? `<span class="dot">·</span><span style="color:var(--destructive)">上次成功 12-03 15:40</span>`
+    : state.view === 'empty' || state.view === 'noquote'
+      ? ''
+      : '<span class="dot">·</span>数据日期 12-04';
+
+  return `
+    ${crumb}
+    <div class="page-head">
+      <div>
+        <h1>${title}</h1>
+        <p class="page-sub">${count}${dateBit}${state.view === 'empty' ? '' : '<span class="dot">·</span>分类导入于 11-28<span class="dot">·</span>等权口径 · 后复权'}</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        ${state.code ? '<button class="btn" data-nav data-to="#/industry">返回一级</button>' : ''}
+        <button class="btn" id="refreshBtn"><svg><use href="#i-refresh"/></svg>刷新</button>
+      </div>
+    </div>`;
+}
+
+function thSort(key, label) {
+  const sorted = state.sort === key;
+  const arrow = !sorted ? '↕' : state.dir === 'asc' ? '↑' : '↓';
+  return `
+    <th class="right" scope="col" aria-sort="${sorted ? (state.dir === 'asc' ? 'ascending' : 'descending') : 'none'}">
+      <button class="th-btn ${sorted ? 'sorted' : ''}" data-sort="${key}" title="按${label}排序">
+        ${label}<span class="arrow">${arrow}</span>
+      </button>
+    </th>`;
+}
+
+function renderTable(data) {
+  const rows = sortRows(data.rows);
+  const showRank = isDefaultSort();
+
+  const body = rows.map((row, index) => {
+    const d1 = isInsufficient(row, 'd1') ? null : row.pct.d1;
+    const d5 = isInsufficient(row, 'd5') ? null : row.pct.d5;
+    const d20 = isInsufficient(row, 'd20') ? null : row.pct.d20;
+
+    const naCell = (v, index) => (v === null
+      ? `<td class="c-pct">${index === 0
+          ? '<span class="cell-na"><span class="chip">样本不足</span></span>'
+          : '<span class="cell-na">—</span>'}</td>`
+      : `<td class="c-pct" style="${heatStyle(v)}"><span class="val ${pctClass(v)}">${pctText(v)}</span></td>`);
+
+    const nameCell = state.code
+      ? `<div class="name-line"><span class="nm">${row.name}</span></div>`
+      : `<div class="name-line">
+           <a class="nm" href="#/industry/${row.code}" data-nav>${row.name}</a>
+           <span class="cd mono">${row.code}</span>
+           <svg class="chev" width="13" height="13"><use href="#i-chevron-right"/></svg>
+         </div>`;
+
+    const upTone = row.up >= 0.5 ? 'rise' : 'fall';
+    const upPct = Math.round(row.up * 100);
+
+    return `
+      <tr class="row" data-row="${row.code}">
+        ${showRank ? `<td class="c-rank mono">${index + 1}</td>` : ''}
+        <td class="c-name">${nameCell}</td>
+        ${naCell(d1, 0)}
+        ${naCell(d5, 1)}
+        ${naCell(d20, 2)}
+        <td class="c-up">${row.insufficient
+          ? '<span class="meter" style="color:#a1a1aa">—</span>'
+          : `<span class="meter">
+               <span class="track ${upTone}"><i style="width:${upPct}%"></i></span>
+               <span class="num">${upPct}%</span>
+             </span>`}
+        </td>
+        <td class="c-share">${row.insufficient
+          ? '<span class="meter" style="color:#a1a1aa">—</span>'
+          : `<span class="meter">
+               <span class="track weight"><i style="width:${Math.round(row.share / maxShare * 100)}%"></i></span>
+               <span class="num">${row.share.toFixed(2)}%</span>
+             </span>`}
+        </td>
+        <td class="c-n mono" title="有效样本：剔除 ST、停牌、成交额 0、K 线不足 60 根">${row.n}</td>
+        <td class="c-pad" aria-hidden="true"></td>
+      </tr>`;
+  }).join('');
+
+  const sortLabel = `排序：${state.sort.replace('d', ' 日').replace('1 日', '当日')}${state.dir === 'asc' ? '升序' : '降序'}`;
+
+  return `
+    <div class="card">
+      <div class="card-toolbar">
+        <span class="hint">${sortLabel} · 点击列头切换</span>
+        <span class="hint">
+          ${isDefaultSort() ? '' : '<button class="link-btn" id="resetSort">恢复默认排序</button>'}
+        </span>
+      </div>
+      <div class="table-scroll">
+        <table class="tbl">
+          <thead>
+            <tr>
+              ${showRank ? '<th class="right" scope="col"><span class="th-inner" style="justify-content:flex-end">#</span></th>' : ''}
+              <th scope="col"><span class="th-inner">行业${state.code ? '<span style="margin-left:4px;font-weight:400;color:#a1a1aa">二级</span>' : ''}</span></th>
+              ${thSort('1d', '当日')}
+              ${thSort('5d', '5 日')}
+              ${thSort('20d', '20 日')}
+              <th class="right" scope="col"><span class="th-inner">上涨占比</span></th>
+              <th class="right" scope="col"><span class="th-inner">成交额占比</span></th>
+              <th class="right" scope="col"><span class="th-inner">样本</span></th>
+              <th class="c-pad" scope="col"><span class="th-inner" style="justify-content:flex-end;font-weight:400;color:#71717a">颜色深浅 = 涨跌幅度 · 灰条 = 成交额占比</span></th>
+            </tr>
+          </thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <p class="foot-note">
+      等权平均、后复权、收盘数据<span class="dot">·</span>剔除 ST、停牌、成交额 0、K 线不足 60 根<span class="dot">·</span>有效样本少于 5 只不出数字<span class="dot">·</span>行业归属为当前快照，不做历史分位<span class="dot">·</span>不构成投资建议
+    </p>`;
+}
+
+function renderEmpty(kind) {
+  if (kind === 'empty') {
+    return `
+      <div class="card"><div class="state-card">
+        <div class="ico"><svg><use href="#i-inbox"/></svg></div>
+        <h2>还没有行业分类数据</h2>
+        <p>行业分类是<b>手动导入</b>的：上传《申万行业分类 2021》，导入一次后，温度页、筛选与日报都读同一份归属。导入前不会有任何行业维度可看。</p>
+        <div class="acts">
+          <button class="btn" data-nav data-to="#/pipeline">去数据导入</button>
+        </div>
+      </div></div>`;
+  }
+  return '';
+}
+
+function renderNoQuote() {
+  return `
+    <div class="card"><div class="state-card">
+      <div class="ico"><svg><use href="#i-database"/></svg></div>
+      <h2>当日行情尚未入库</h2>
+      <p>行业涨跌是用成分股的收盘价算的，先有行情才有温度。请先在运行记录里完成收盘数据更新，再回来看读数。</p>
+      <div class="acts"><button class="btn" data-nav data-to="#/pipeline">去运行记录</button></div>
+    </div></div>`;
+}
+
+function renderLoading() {
+  const bars = Array.from({ length: 7 }, () => '<div class="bar"></div>').join('');
+  return `<div class="card"><div class="skeleton">${bars}</div></div>`;
+}
+
+function render() {
+  readHash();
+  if (state.badPath) {
+    location.hash = '#/industry';
+    return;
+  }
+
+  const data = currentRows();
+  const view = document.getElementById('view');
+  document.getElementById('topbarTitle').textContent = state.code && data ? data.parent.name : '行业温度';
+
+  /* 无效 code：三级或拼错的索引回落一级，并清掉 hash 参数 */
+  if (!data) {
+    state.code = null;
+    writeHash();
+    /* 地址栏也要回到一级，别让一个死链留在历史里 */
+    if (location.hash.includes('/industry/')) {
+      location.hash = '#/industry';
+      return;
+    }
+    return render();
+  }
+
+  let body = '';
+  if (state.view === 'loading') {
+    body = renderLoading();
+  } else if (state.view === 'empty') {
+    body = renderEmpty('empty');
+  } else if (state.view === 'noquote') {
+    body = renderNoQuote();
+  } else {
+    const errorBar = state.view === 'error'
+      ? `<p class="error-bar"><span>行业温度没有加载出来，下面显示的是 12-03 的旧数据。</span>
+           <span class="acts"><button data-nav data-to="#/pipeline">去运行记录</button><button id="retryBtn">重试</button></span></p>`
+      : '';
+    body = errorBar + renderTable(data);
+  }
+
+  view.innerHTML = renderHead(data) + body;
+}
+
+/* ---------------------------------------------------------------------------
+   交互：事件委托 + URL 同步
+   --------------------------------------------------------------------------- */
+document.getElementById('view').addEventListener('click', (event) => {
+  const sortBtn = event.target.closest('[data-sort]');
+  if (sortBtn) {
+    const next = sortBtn.dataset.sort;
+    if (state.sort === next) {
+      state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+    } else {
+      state.sort = next;
+      state.dir = 'desc';
+    }
+    writeHash();
+    render();
+    return;
+  }
+
+  if (event.target.closest('#resetSort')) {
+    state.sort = DEFAULTS.sort;
+    state.dir = DEFAULTS.dir;
+    writeHash();
+    render();
+    return;
+  }
+
+  if (event.target.closest('#refreshBtn')) {
+    const btn = event.target.closest('#refreshBtn');
+    btn.classList.add('spinning');
+    setTimeout(() => btn.classList.remove('spinning'), 800);
+    return;
+  }
+
+  if (event.target.closest('#retryBtn')) {
+    state.view = 'ok';
+    syncDock();
+    render();
+    return;
+  }
+
+  const nav = event.target.closest('[data-nav]');
+  if (nav) {
+    event.preventDefault();
+    if (nav.dataset.to) {
+      const target = nav.dataset.to;
+      if (target === '#/industry') { state.code = null; writeHash(); render(); return; }
+      location.hash = target;
+      return;
+    }
+    return; /* 名字上的 <a> 由 hashchange 接管 */
+  }
+
+  /* 整行可点：只有一级视图有下一层 */
+  const tr = event.target.closest('tr.row');
+  if (tr && !state.code) {
+    location.hash = `#/industry/${tr.dataset.row}`;
+  }
+});
+
+window.addEventListener('hashchange', render);
+
+/* 侧栏折叠：验证 27px 行高在折叠后的宽度下仍不换行 */
+document.getElementById('collapseBtn').addEventListener('click', () => {
+  document.getElementById('sidenav').classList.toggle('collapsed');
+});
+
+/* 原型专用：状态切换 */
+const dock = document.querySelector('.dock');
+function syncDock() {
+  dock.querySelectorAll('[data-state]').forEach((el) => {
+    el.classList.toggle('on', el.dataset.state === state.view);
+  });
+}
+dock.querySelectorAll('[data-state]').forEach((el) => {
+  el.addEventListener('click', () => {
+    state.view = el.dataset.state;
+    syncDock();
+    render();
+  });
+});
+
+/* 原型专用：说明抽屉 */
+const drawer = document.getElementById('drawer');
+document.getElementById('drawerBtn').addEventListener('click', () => drawer.classList.toggle('open'));
+document.getElementById('drawerClose').addEventListener('click', () => drawer.classList.remove('open'));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') drawer.classList.remove('open');
+});
+
+render();
+if (!location.hash) {
+  /* 首次进页面把地址规范成 #/industry，复制出去就是可分享的链接 */
+  history.replaceState(null, '', '#/industry');
+  render();
+}
+</script>
+</body>
+</html>

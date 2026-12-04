@@ -1,0 +1,206 @@
+{
+  "main": {
+    "hashes": "#/industry",
+    "title": "行业温度",
+    "rows": 31,
+    "tableScroll": {
+      "scrollHeight": 711,
+      "clientHeight": 711,
+      "overflow": 0
+    },
+    "doc": {
+      "scrollHeight": 961,
+      "viewport": 900,
+      "overflowX": 0
+    },
+    "footerInView": false,
+    "colWidths": [
+      33,
+      198,
+      98,
+      98,
+      98,
+      160,
+      185,
+      61,
+      230
+    ],
+    "firstRow": "1 煤炭 801950 +3.42% +4.86% -2.14% 88% 2.42% 38",
+    "lastRow": "31 美容护理 801980 -2.42% -3.86% -6.18% 9% 0.48% 32"
+  },
+  "sort20": {
+    "hashes": "#/industry?sort=20d&dir=desc",
+    "title": "行业温度",
+    "rows": 31,
+    "tableScroll": {
+      "scrollHeight": 711,
+      "clientHeight": 711,
+      "overflow": 0
+    },
+    "doc": {
+      "scrollHeight": 963,
+      "viewport": 900,
+      "overflowX": 0
+    },
+    "footerInView": false,
+    "colWidths": [
+      208,
+      102,
+      102,
+      102,
+      165,
+      192,
+      63,
+      230
+    ],
+    "firstRow": "国防军工 801740 +2.86% +5.42% +8.16% 81% 3.42% 118",
+    "lastRow": "电力设备 801730 -1.86% -3.24% -7.42% 16% 9.14% 328"
+  },
+  "drill": {
+    "hashes": "#/industry/801080",
+    "title": "电子 801080",
+    "rows": 6,
+    "tableScroll": {
+      "scrollHeight": 161,
+      "clientHeight": 161,
+      "overflow": 0
+    },
+    "doc": {
+      "scrollHeight": 900,
+      "viewport": 900,
+      "overflowX": 0
+    },
+    "footerInView": true,
+    "colWidths": [
+      31,
+      197,
+      99,
+      99,
+      99,
+      161,
+      186,
+      62,
+      230
+    ],
+    "firstRow": "1 元件 -0.30% -3.37% +5.95% 24% 1.34% 59",
+    "lastRow": "6 电子化学品Ⅱ -1.52% -3.36% +4.70% 27% 1.93% 57"
+  },
+  "drillNames": [
+    "元件",
+    "其他电子Ⅱ",
+    "消费电子",
+    "光学光电子",
+    "半导体",
+    "电子化学品Ⅱ"
+  ],
+  "social": {
+    "hashes": "#/industry/801210",
+    "title": "社会服务 801210",
+    "rows": 5,
+    "tableScroll": {
+      "scrollHeight": 139,
+      "clientHeight": 139,
+      "overflow": 0
+    },
+    "doc": {
+      "scrollHeight": 900,
+      "viewport": 900,
+      "overflowX": 0
+    },
+    "footerInView": true,
+    "colWidths": [
+      31,
+      197,
+      99,
+      99,
+      99,
+      161,
+      186,
+      62,
+      230
+    ],
+    "firstRow": "1 专业服务 +1.83% -1.24% -9.27% 8% 0.16% 15",
+    "lastRow": "5 体育Ⅱ 样本不足 — — — — 2"
+  },
+  "socialSortedDesc": [
+    "1 专业服务 +1.83% -1",
+    "2 旅游及景区 +0.88% +",
+    "3 酒店餐饮 +0.75% +0",
+    "4 教育 +0.29% -1.9",
+    "5 体育Ⅱ 样本不足 — — —"
+  ],
+  "drillAsc": {
+    "hashes": "#/industry/801210?sort=1d&dir=asc",
+    "title": "社会服务 801210",
+    "rows": 5,
+    "tableScroll": {
+      "scrollHeight": 139,
+      "clientHeight": 139,
+      "overflow": 0
+    },
+    "doc": {
+      "scrollHeight": 900,
+      "viewport": 900,
+      "overflowX": 0
+    },
+    "footerInView": true,
+    "colWidths": [
+      207,
+      102,
+      102,
+      102,
+      165,
+      192,
+      63,
+      230
+    ],
+    "firstRow": "教育 +0.29% -1.94% -7.51% 39% 0.11% 11",
+    "lastRow": "体育Ⅱ 样本不足 — — — — 2"
+  },
+  "drillAscOrder": {
+    "order": [
+      "教育 +0.29% -1.94%",
+      "酒店餐饮 +0.75% +0.1",
+      "旅游及景区 +0.88% +1.",
+      "专业服务 +1.83% -1.2",
+      "体育Ⅱ 样本不足 — — — —"
+    ],
+    "lastIsInsufficient": true,
+    "firstValue": "教育 +0.29% -1.94%"
+  },
+  "socialInsufficient": {
+    "text": "体育Ⅱ 样本不足 — — — — 2",
+    "naCells": 3
+  },
+  "drawerOpened": true,
+  "state_empty": {
+    "heading": "还没有行业分类数据",
+    "errorBar": false,
+    "rows": 0,
+    "sub": "行业分类尚未导入"
+  },
+  "state_noquote": {
+    "heading": "当日行情尚未入库",
+    "errorBar": false,
+    "rows": 0,
+    "sub": "行业分类已就绪，当日行情未入库·分类导入于 11-28·等权口径 · 后复权"
+  },
+  "state_error": {
+    "heading": null,
+    "errorBar": true,
+    "rows": 31,
+    "sub": "31 个一级行业·当日 / 5 日 / 20 日·上次成功 12-03 15:40·分类导入于 11-28·等权口径 · 后复权"
+  },
+  "state_loading": {
+    "heading": null,
+    "errorBar": false,
+    "rows": 0,
+    "sub": "31 个一级行业·当日 / 5 日 / 20 日·数据日期 12-04·分类导入于 11-28·等权口径 · 后复权"
+  },
+  "badRoute": {
+    "hash": "#/industry",
+    "title": "行业温度",
+    "rows": 31
+  },
+  "errors": []
+}
