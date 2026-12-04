@@ -16,7 +16,9 @@ import {
   RowButton,
   Screen,
   Sheet,
+  StatCell,
   TopBar,
+  moneyTone,
 } from '@/components/ui'
 import type { ActionItem } from '@/components/ui'
 import { AccountFeeSheet } from '@/components/forms'
@@ -26,7 +28,7 @@ import { accountDeleteImpact } from '@/data/state'
 import { useTrade } from '@/data/trade-context'
 import type { Stock } from '@/data/types'
 import { colors, spacing, typography } from '@/theme/tokens'
-import { formatNumber, formatPrice } from '@/utils/format'
+import { formatNumber, formatPrice, formatSigned } from '@/utils/format'
 import { goBack } from '@/utils/navigation'
 
 export default function AccountDetailScreen() {
@@ -165,20 +167,15 @@ export default function AccountDetailScreen() {
       </RowButton>
 
       <Card style={styles.summaryCard}>
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>累计收益</Text>
-          <Money value={profit} style={styles.summaryValue} />
-        </View>
+        <StatCell
+          label="累计收益"
+          value={formatSigned(profit, 2)}
+          tone={moneyTone(profit)}
+        />
         <View style={styles.summaryDivider} />
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>股票</Text>
-          <Text style={[styles.summaryValue, typography.number]}>{stocks.length}</Text>
-        </View>
+        <StatCell label="股票" value={`${stocks.length}`} />
         <View style={styles.summaryDivider} />
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>持仓</Text>
-          <Text style={[styles.summaryValue, typography.number]}>{holdingCount}</Text>
-        </View>
+        <StatCell label="持仓" value={`${holdingCount}`} />
       </Card>
 
       <RowButton onPress={openFee}>
@@ -322,9 +319,6 @@ export default function AccountDetailScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   summaryCard: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm },
-  summaryItem: { flex: 1, alignItems: 'center' },
-  summaryLabel: { ...typography.caption, color: colors.inkTertiary },
-  summaryValue: { fontSize: 18, fontWeight: '700', marginTop: 4 },
   summaryDivider: { width: 1, height: 32, backgroundColor: colors.line },
   sectionLabel: {
     ...typography.section,

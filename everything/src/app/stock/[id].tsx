@@ -16,7 +16,9 @@ import {
   RowButton,
   Screen,
   Sheet,
+  StatCell,
   TopBar,
+  moneyTone,
 } from '@/components/ui'
 import type { ActionItem } from '@/components/ui'
 import {
@@ -116,29 +118,33 @@ export default function StockDetailScreen() {
 
       <Card style={styles.summaryCard}>
         <View style={styles.summaryRow}>
-          <SummaryItem label="持有" value={`${formatNumber(summary.totalShares, 0)} 股`} />
-          <SummaryItem label="持仓成本" value={formatPrice(summary.avgCost)} />
-          <SummaryItem
+          <StatCell label="持有" value={`${formatNumber(summary.totalShares, 0)} 股`} size={15} />
+          <StatCell label="持仓成本" value={formatPrice(summary.avgCost)} size={15} />
+          <StatCell
             label="持仓收益"
             value={`${summary.cycleCost >= 0 ? '+' : '-'}${formatNumber(Math.abs(summary.cycleCost), 2)}`}
-            tone={summary.cycleCost >= 0 ? colors.profit : colors.loss}
+            tone={moneyTone(summary.cycleCost)}
+            size={15}
           />
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryRow}>
-          <SummaryItem
+          <StatCell
             label="总成本"
             value={summary.totalShares === 0 ? '0.000' : formatPrice(summary.totalAvgCost)}
+            size={15}
           />
-          <SummaryItem
+          <StatCell
             label="总收益"
             value={`${summary.totalCost >= 0 ? '+' : '-'}${formatNumber(Math.abs(summary.totalCost), 2)}`}
-            tone={summary.totalCost >= 0 ? colors.profit : colors.loss}
+            tone={moneyTone(summary.totalCost)}
+            size={15}
           />
-          <SummaryItem
+          <StatCell
             label="清仓收益"
             value={`${clearProfit >= 0 ? '+' : '-'}${formatNumber(Math.abs(clearProfit), 2)}`}
-            tone={clearProfit >= 0 ? colors.profit : colors.loss}
+            tone={moneyTone(clearProfit)}
+            size={15}
           />
         </View>
       </Card>
@@ -289,35 +295,10 @@ export default function StockDetailScreen() {
   )
 }
 
-function SummaryItem({
-  label,
-  value,
-  tone,
-}: {
-  label: string
-  value: string
-  tone?: string
-}) {
-  return (
-    <View style={styles.summaryItem}>
-      <Text style={styles.summaryLabel}>{label}</Text>
-      <Text
-        style={[styles.summaryValue, typography.number, tone ? { color: tone } : null]}
-        numberOfLines={1}
-      >
-        {value}
-      </Text>
-    </View>
-  )
-}
-
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   summaryCard: { marginTop: spacing.sm },
   summaryRow: { flexDirection: 'row', alignItems: 'center' },
-  summaryItem: { flex: 1, alignItems: 'center' },
-  summaryLabel: { ...typography.caption, color: colors.inkTertiary },
-  summaryValue: { fontSize: 15, fontWeight: '600', color: colors.ink, marginTop: 4 },
   summaryDivider: { height: 1, backgroundColor: colors.line, marginVertical: spacing.md },
   listHeader: {
     flexDirection: 'row',

@@ -135,6 +135,11 @@ export function HeroNumber({
   )
 }
 
+/** 金额的正负色：A 股口径，涨红跌绿 */
+export function moneyTone(value: number): string {
+  return value > 0 ? colors.profit : value < 0 ? colors.loss : colors.ink
+}
+
 export function Money({
   value,
   digits = 2,
@@ -148,17 +153,48 @@ export function Money({
   style?: StyleProp<TextStyle>
   muted?: boolean
 }) {
-  const tone = muted
-    ? colors.inkSecondary
-    : value > 0
-      ? colors.profit
-      : value < 0
-        ? colors.loss
-        : colors.ink
+  const tone = muted ? colors.inkSecondary : moneyTone(value)
   return (
     <Text style={[styles.money, typography.number, { color: tone }, style]}>
       {signed ? formatSigned(value, digits) : formatNumber(value, digits)}
     </Text>
+  )
+}
+
+/**
+ * 汇总卡里的一格：上面一行小标签，下面一列数值。
+ *
+ * 数值锁死单行，宽度不够时由系统等比缩小（Android 走
+ * `TextLayoutManager.adjustSpannableFontToFit`），不会折到第二行。
+ * 窄屏三列布局最容易踩这个坑：`+5,318.41` 这种带符号与千分位的数在
+ * 18pt 等宽字体下正好顶到列宽，一换行就只剩最后一个数字掉下去。
+ */
+export function StatCell({
+  label,
+  value,
+  tone,
+  size = 17,
+  flex = 1,
+}: {
+  label: string
+  value: string
+  tone?: string
+  size?: number
+  flex?: number
+}) {
+  return (
+    <View style={[styles.statCell, { flex }]}>
+      <Text style={styles.statLabel} numberOfLines={1}>
+        {label}
+      </Text>
+      <Text
+        style={[styles.statValue, typography.number, { fontSize: size }, tone ? { color: tone } : null]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
+        {value}
+      </Text>
+    </View>
   )
 }
 
@@ -637,6 +673,16 @@ const styles = StyleSheet.create({
   heroNumber: { fontSize: 34, fontWeight: '700', letterSpacing: -0.8 },
   titleNumber: { fontSize: 22, fontWeight: '700' },
   money: { fontSize: 15, fontWeight: '600' },
+  statCell: { alignItems: 'center', paddingHorizontal: 2 },
+  statLabel: { ...typography.caption, color: colors.inkTertiary },
+  // 撑满列宽再居中，数值才有一个确定的可用宽度给 adjustsFontSizeToFit 去缩
+  statValue: {
+    fontWeight: '700',
+    color: colors.ink,
+    marginTop: 4,
+    alignSelf: 'stretch',
+    textAlign: 'center',
+  },
   pill: {
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,

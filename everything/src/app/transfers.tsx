@@ -13,11 +13,12 @@ import {
   Fab,
   IconButton,
   Loading,
-  Money,
   Pill,
   RowButton,
   Screen,
+  StatCell,
   TopBar,
+  moneyTone,
 } from '@/components/ui'
 import type { ActionItem } from '@/components/ui'
 import { sortTransfersDesc } from '@/data/stats'
@@ -98,7 +99,8 @@ export default function TransfersScreen() {
     <Screen scroll fab={hasAccounts ? <Fab label="记录转账" onPress={openCreate} /> : undefined}>
       <TopBar title="银证转账" subtitle="不计入收益" onBack={goBack} />
 
-      {options.length > 1 ? (
+      {/* 一笔记录都没有时不显示账户筛选：没什么可筛，长账户名挤在顶上也白占一行 */}
+      {options.length > 1 && totalCount > 0 ? (
         <ChipSelect
           scroll
           options={options.map((option) => ({ value: option.accountId, label: option.label }))}
@@ -124,20 +126,15 @@ export default function TransfersScreen() {
       ) : (
         <>
           <Card style={styles.summary}>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>转入</Text>
-              <Text style={styles.summaryValue}>{formatNumber(totals.inflow, 2)}</Text>
-            </View>
+            <StatCell label="转入" value={formatNumber(totals.inflow, 2)} />
             <View style={styles.summaryDivider} />
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>转出</Text>
-              <Text style={styles.summaryValue}>{formatNumber(totals.outflow, 2)}</Text>
-            </View>
+            <StatCell label="转出" value={formatNumber(totals.outflow, 2)} />
             <View style={styles.summaryDivider} />
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>净额</Text>
-              <Money value={totals.net} style={styles.summaryValue} />
-            </View>
+            <StatCell
+              label="净额"
+              value={formatSigned(totals.net, 2)}
+              tone={moneyTone(totals.net)}
+            />
           </Card>
 
           {rows.length === 0 ? (
@@ -223,14 +220,6 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   emptyCard: { marginTop: spacing.lg },
   summary: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm },
-  summaryItem: { flex: 1, alignItems: 'center' },
-  summaryLabel: { ...typography.caption, color: colors.inkTertiary },
-  summaryValue: {
-    ...typography.number,
-    fontSize: typography.title.fontSize,
-    fontWeight: '700',
-    marginTop: spacing.xs,
-  },
   summaryDivider: { width: 1, height: spacing.xxl, backgroundColor: colors.line },
   list: { gap: spacing.sm, marginTop: spacing.md },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
