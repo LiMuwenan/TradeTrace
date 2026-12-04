@@ -42,7 +42,7 @@ blocked_by: []
 
 六张决策票全部关闭，**实现层尚未开工**：本 map 只产决策，`quant/` 里没有一行行业代码，`meta.db` 的 `industry_node` / `stock_industry` / `industry_import` 三张表还不存在，`docs/specs/` 下只有一份《行业导入文件格式》。
 
-**spec 已出**：`quant/docs/specs/2026-12-04-行业维度.md`（`status: ready-for-agent`），六条决策已收束为 40 条 user stories + 实现决定 + 两条测试缝（HTTP 接口 / `notify` 纯函数）。下一棒 `zh-to-tickets` 拆实现票。建议实现顺序（依赖单向，前面不通后面做不了）：
+**spec 已出**：`quant/docs/specs/2026-12-04-行业维度.md`（`status: ready-for-agent`，`adr: [0018]`），六条决策已收束为 40 条 user stories + 实现决定 + 两条测试缝（HTTP 接口 / `notify` 纯函数）。架构决定另记于 `docs/adr/0018-industry-dimension-as-metadata.md`。下一棒 `zh-to-tickets` 拆实现票。建议实现顺序（依赖单向，前面不通后面做不了）：
 
 1. 导入契约 + 存储（01 / 02）——含「有效期提示」留待的挂点。
 2. 聚合（03）——同时产出本票新增的 `upCount`（上涨家数），供日报段直接取用。
