@@ -28,6 +28,7 @@ blocked_by: []
 - [行业快照的存储与读取](02-storage-snapshot.md): 统一进 `meta.db` 三张表（`industry_node` / `stock_industry` / `industry_import`）；整表替换走单事务；读取用 `MAX(ok id)` 做缓存键；无行业返回 null。
 - [行业等权涨跌与样本口径](03-aggregation-semantics.md): 后复权自算，不用 `pctChg`；单日为等权平均；5/20 日取个股区间收益的平均（A 方案）；剔除 ST、停牌、成交额 0、K 线不足 60 根；有效样本 <5 显示「样本不足」。
 - [温度页的形态](04-temperature-page.md): 主视图是**热力表**（31 行 × 当日/5 日/20 日三列并排，格底染色，不做独立图形热力图）；二级走独立路由 `/industry/:code` 复用同一张表；排序进 URL、样本不足恒在末尾；成交额占比用中性灰条不用红绿；导航放「均线位置」之后。可点原型在 `prototype/temperature.html`。
+- [行业内估值分位](05-industry-valuation-percentile.md): 只做 **PE(TTM) + PB(MRQ)**（PCF 半数非正、PS 本轮不加）；百分位在**全行业在市股票**里排（只要求交易中且指标 > 0，不沿用 03 的有效样本），最小样本 **20 只**；落点是复用「低估值」预设加 `scope=market|industry` 参数，不新增第 6 个预设；亏损股 PE 百分位留空、恒排末位，PB 照常；术语用「行业 PE 百分位」，与「分位」（截断线）区分。
 
 ## Not yet specified
 
