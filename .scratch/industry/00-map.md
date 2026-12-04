@@ -26,6 +26,7 @@ blocked_by: []
 
 - [行业分类的导入契约](01-import-contract.md): 整表替换；CLI 与 Web 共用同一个 service；读四张表并做层级校验；覆盖数下降只提示不阻断；空行业丢弃；每次导入写审计。文件格式见 `quant/docs/specs/2026-12-04-行业导入文件格式.md`。
 - [行业快照的存储与读取](02-storage-snapshot.md): 统一进 `meta.db` 三张表（`industry_node` / `stock_industry` / `industry_import`）；整表替换走单事务；读取用 `MAX(ok id)` 做缓存键；无行业返回 null。
+- [行业等权涨跌与样本口径](03-aggregation-semantics.md): 后复权自算，不用 `pctChg`；单日为等权平均；5/20 日取个股区间收益的平均（A 方案）；剔除 ST、停牌、成交额 0、K 线不足 60 根；有效样本 <5 显示「样本不足」。
 
 ## Not yet specified
 
