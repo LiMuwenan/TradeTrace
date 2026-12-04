@@ -24,7 +24,7 @@ blocked_by: []
 
 ## Decisions so far
 
-（空，待第一张票关闭）
+- [行业分类的导入契约](01-import-contract.md): 整表替换；CLI 与 Web 共用同一个 service；读四张表并做层级校验；覆盖数下降只提示不阻断；空行业丢弃；每次导入写审计。文件格式见 `quant/docs/specs/2026-12-04-行业导入文件格式.md`。
 
 ## Not yet specified
 
