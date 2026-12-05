@@ -1,0 +1,45 @@
+{
+  "glossaryCount": 23,
+  "anchors": [
+    "rule",
+    "alert",
+    "edge-trigger",
+    "hit",
+    "screening",
+    "hard-filter",
+    "ma-touch",
+    "volume-ratio",
+    "turnover-rate",
+    "drawdown",
+    "earnings-yield",
+    "back-adjusted-price",
+    "quantile",
+    "percentile",
+    "industry-pe-percentile",
+    "loss-making-stock",
+    "industry-equal-weight-move",
+    "effective-sample",
+    "insufficient-sample",
+    "valuation-sample",
+    "silent-replay",
+    "state-transition",
+    "candidate-list"
+  ],
+  "linkedTermsInScreeningCopy": [
+    "E/P",
+    "分位",
+    "命中",
+    "回撤",
+    "均线到线",
+    "换手率",
+    "百分位",
+    "筛选",
+    "行业 PE 百分位",
+    "规则",
+    "量比",
+    "预警"
+  ],
+  "linkedTermsInReportCopy": [
+    "有效样本"
+  ]
+}

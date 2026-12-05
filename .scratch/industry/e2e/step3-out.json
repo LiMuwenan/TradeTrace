@@ -1,0 +1,75 @@
+{
+  "messageMaxBytes": 3800,
+  "fullReport": {
+    "messageCount": 3,
+    "messages": [
+      {
+        "name": "行动条",
+        "subject": "2026-12-01 收盘日报",
+        "bytes": 2911
+      },
+      {
+        "name": "观察条",
+        "subject": "2026-12-01 收盘日报 · 均线与自选",
+        "bytes": 2226
+      },
+      {
+        "name": "市场条",
+        "subject": "2026-12-01 收盘日报 · 行业异动（10 个）",
+        "bytes": 441
+      }
+    ],
+    "allWithinBudget": true
+  },
+  "overlong": {
+    "lineChars": 6002,
+    "lineBytes": 18006,
+    "messageCount": 8,
+    "messages": [
+      {
+        "name": "行动条",
+        "subject": "2026-12-01 收盘日报",
+        "bytes": 1465
+      },
+      {
+        "name": "行动条（续）",
+        "subject": "2026-12-01 收盘日报（续）",
+        "bytes": 3798
+      },
+      {
+        "name": "行动条（续）",
+        "subject": "2026-12-01 收盘日报（续）",
+        "bytes": 3798
+      },
+      {
+        "name": "行动条（续）",
+        "subject": "2026-12-01 收盘日报（续）",
+        "bytes": 3798
+      },
+      {
+        "name": "行动条（续）",
+        "subject": "2026-12-01 收盘日报（续）",
+        "bytes": 3798
+      },
+      {
+        "name": "行动条（续）",
+        "subject": "2026-12-01 收盘日报（续）",
+        "bytes": 3125
+      },
+      {
+        "name": "观察条",
+        "subject": "2026-12-01 收盘日报 · 均线与自选",
+        "bytes": 2225
+      },
+      {
+        "name": "市场条",
+        "subject": "2026-12-01 收盘日报 · 行业异动（10 个）",
+        "bytes": 441
+      }
+    ],
+    "headMarkerFound": true,
+    "tailMarkerFound": true,
+    "charChunkRoundTrip": true,
+    "allWithinBudget": true
+  }
+}

@@ -1,0 +1,214 @@
+{
+  "workbook": "F:\\Project\\TradeTrace\\docs\\data\\申万行业分类2021.xlsx",
+  "workbook_sha256": "04444620c7a4383253b939488e80c99c3af99faa294727346f952b9b7c802331",
+  "temp_root": "C:\\Users\\bearg\\AppData\\Local\\Temp\\quant-e2e-import-siqgigpd",
+  "cli": {
+    "run": {
+      "returncode": 0,
+      "stdout": "工作簿：F:\\Project\\TradeTrace\\docs\\data\\申万行业分类2021.xlsx\n文件行数：5216；写入 5216 只个股（一级 31 / 二级 134 / 三级 346）\n覆盖数：5216\n差异：新增 5216 / 变更 0 / 消失 0\n警告：1 条\n  [W2] 行情库中有 350 只本期无行业：sh.600001、sh.600002、sh.600003、sh.600005、sh.600065 等\n导入完成，旧快照已被整份替换\n审计：2026-12-05T12:12:21+08:00 来源 cli，sha256 04444620c7a4…，耗时 1008 ms",
+      "stderr": ""
+    },
+    "snapshot": {
+      "node_rows": 511,
+      "stock_rows": 5216,
+      "node_levels": {
+        "1": 31,
+        "2": 134,
+        "3": 346
+      },
+      "audit": {
+        "source": "cli",
+        "result": "ok",
+        "coverage": 5216,
+        "written_rows": 5216,
+        "file_rows": 5216,
+        "sha256": "04444620c7a4383253b939488e80c99c3af99faa294727346f952b9b7c802331"
+      },
+      "digest": "8c4535257d71fffc46c0adb0a7af98d2f6c604c5165fee3b8f7107c112ef2c29",
+      "sample_nodes": [
+        {
+          "code": "110000",
+          "level": 1,
+          "name": "农林牧渔",
+          "parent_code": null,
+          "index_code": "801010"
+        },
+        {
+          "code": "110100",
+          "level": 2,
+          "name": "种植业",
+          "parent_code": "110000",
+          "index_code": "801016"
+        },
+        {
+          "code": "110101",
+          "level": 3,
+          "name": "种子",
+          "parent_code": "110100",
+          "index_code": "850111"
+        }
+      ],
+      "sample_stocks": [
+        {
+          "code": "sh.600000",
+          "sw3_code": "480301"
+        },
+        {
+          "code": "sh.600004",
+          "sw3_code": "421002"
+        },
+        {
+          "code": "sh.600006",
+          "sw3_code": "280601"
+        }
+      ]
+    }
+  },
+  "web": {
+    "preview_status": 200,
+    "preview": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "result": "ok",
+        "dryRun": true,
+        "duplicate": false,
+        "preview": {
+          "fileName": "申万行业分类2021.xlsx",
+          "fileRows": 5216,
+          "writtenRows": 5216,
+          "levelCounts": {
+            "sw1": 31,
+            "sw2": 134,
+            "sw3": 346
+          },
+          "added": 5216,
+          "changed": 0,
+          "removed": 0,
+          "coverage": 5216,
+          "previousCoverage": null,
+          "coverageDelta": null,
+          "warnings": [
+            {
+              "code": "W2",
+              "message": "行情库中有 350 只本期无行业：sh.600001、sh.600002、sh.600003、sh.600005、sh.600065 等",
+              "location": null
+            }
+          ],
+          "warningCount": 1
+        },
+        "errors": [],
+        "errorCount": 0,
+        "audit": null
+      }
+    },
+    "commit_status": 200,
+    "commit": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "result": "ok",
+        "dryRun": false,
+        "duplicate": false,
+        "preview": {
+          "fileName": "申万行业分类2021.xlsx",
+          "fileRows": 5216,
+          "writtenRows": 5216,
+          "levelCounts": {
+            "sw1": 31,
+            "sw2": 134,
+            "sw3": 346
+          },
+          "added": 5216,
+          "changed": 0,
+          "removed": 0,
+          "coverage": 5216,
+          "previousCoverage": null,
+          "coverageDelta": null,
+          "warnings": [
+            {
+              "code": "W2",
+              "message": "行情库中有 350 只本期无行业：sh.600001、sh.600002、sh.600003、sh.600005、sh.600065 等",
+              "location": null
+            }
+          ],
+          "warningCount": 1
+        },
+        "errors": [],
+        "errorCount": 0,
+        "audit": {
+          "imported_at": "2026-12-05T12:12:24+08:00",
+          "source": "web",
+          "file_name": "申万行业分类2021.xlsx",
+          "sha256": "04444620c7a4383253b939488e80c99c3af99faa294727346f952b9b7c802331",
+          "file_rows": 5216,
+          "written_rows": 5216,
+          "warning_count": 1,
+          "added": 5216,
+          "changed": 0,
+          "removed": 0,
+          "coverage": 5216,
+          "elapsed_ms": 1042,
+          "result": "ok",
+          "detail": "{\"warnings\": [\"[W2] 行情库中有 350 只本期无行业：sh.600001、sh.600002、sh.600003、sh.600005、sh.600065 等\"]}"
+        }
+      }
+    }
+  },
+  "web_snapshot": {
+    "node_rows": 511,
+    "stock_rows": 5216,
+    "node_levels": {
+      "1": 31,
+      "2": 134,
+      "3": 346
+    },
+    "audit": {
+      "source": "web",
+      "result": "ok",
+      "coverage": 5216,
+      "written_rows": 5216,
+      "file_rows": 5216,
+      "sha256": "04444620c7a4383253b939488e80c99c3af99faa294727346f952b9b7c802331"
+    },
+    "digest": "8c4535257d71fffc46c0adb0a7af98d2f6c604c5165fee3b8f7107c112ef2c29",
+    "sample_nodes": [
+      {
+        "code": "110000",
+        "level": 1,
+        "name": "农林牧渔",
+        "parent_code": null,
+        "index_code": "801010"
+      },
+      {
+        "code": "110100",
+        "level": 2,
+        "name": "种植业",
+        "parent_code": "110000",
+        "index_code": "801016"
+      },
+      {
+        "code": "110101",
+        "level": 3,
+        "name": "种子",
+        "parent_code": "110100",
+        "index_code": "850111"
+      }
+    ],
+    "sample_stocks": [
+      {
+        "code": "sh.600000",
+        "sw3_code": "480301"
+      },
+      {
+        "code": "sh.600004",
+        "sw3_code": "421002"
+      },
+      {
+        "code": "sh.600006",
+        "sw3_code": "280601"
+      }
+    ]
+  },
+  "row_identical": true
+}

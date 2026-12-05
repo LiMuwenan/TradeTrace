@@ -1,0 +1,98 @@
+{
+  "tradeDate": "2026-12-01",
+  "import": {
+    "ok": true,
+    "coverage": 5216,
+    "written": 5216,
+    "warning_count": 1
+  },
+  "industry": {
+    "code": "270000",
+    "name": "电子",
+    "pct": {
+      "d1": 4.603770101226712,
+      "d5": 10.757758590788367,
+      "d20": 4.237990368747745
+    },
+    "upCount": 425,
+    "upRatio": 0.878099173553719,
+    "sampleCount": 484,
+    "amountShare": 28.188080947420996,
+    "insufficient": false
+  },
+  "detail": {
+    "parentEqualsHeatRow": true,
+    "parent": {
+      "code": "270000",
+      "name": "电子",
+      "pct": {
+        "d1": 4.603770101226712,
+        "d5": 10.757758590788367,
+        "d20": 4.237990368747745
+      },
+      "upCount": 425,
+      "upRatio": 0.878099173553719,
+      "sampleCount": 484,
+      "amountShare": 28.188080947420996,
+      "insufficient": false
+    },
+    "childCount": 6,
+    "childSampleSum": 484
+  },
+  "report": {
+    "generatedOk": true,
+    "keptExisting": false,
+    "movesCount": 10,
+    "movesUnavailable": false,
+    "reason": null,
+    "move": {
+      "code": "270000",
+      "name": "电子",
+      "pct": 4.603770101226712,
+      "upCount": 425,
+      "sampleCount": 484,
+      "amountShare": 28.188080947420996
+    },
+    "pctEqual": true,
+    "upCountEqual": true
+  },
+  "screening": {
+    "preset": "value",
+    "scope": "industry",
+    "pct": 30,
+    "returned": 100,
+    "industryMembersReturned": 11,
+    "industryFieldEqual": true,
+    "sampleRows": [
+      {
+        "code": "sz.001309",
+        "industry": {
+          "code": "270000",
+          "name": "电子"
+        },
+        "pePercentile": 0,
+        "independent": 0
+      },
+      {
+        "code": "sz.301308",
+        "industry": {
+          "code": "270000",
+          "name": "电子"
+        },
+        "pePercentile": 0,
+        "independent": 0
+      },
+      {
+        "code": "sh.688525",
+        "industry": {
+          "code": "270000",
+          "name": "电子"
+        },
+        "pePercentile": 1,
+        "independent": 1
+      }
+    ],
+    "percentileMismatches": []
+  },
+  "allConsistent": true
+}

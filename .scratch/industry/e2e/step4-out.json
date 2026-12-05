@@ -1,0 +1,45 @@
+{
+  "missingSheet": {
+    "returncode": 1,
+    "stdout": "工作簿：C:\\Users\\bearg\\AppData\\Local\\Temp\\quant-e2e-fail-aornds0_\\缺个股归属表.xlsx\n导入失败，旧快照保持可读\n  [E1] 缺少必需工作表「个股归属」",
+    "stderr": "",
+    "audit": {
+      "imported_at": "2026-12-05T12:53:32+08:00",
+      "source": "cli",
+      "file_name": "缺个股归属表.xlsx",
+      "result": "failed",
+      "coverage": null,
+      "file_rows": null,
+      "detail": "{\"errors\": [\"[E1] 缺少必需工作表「个股归属」\"]}"
+    }
+  },
+  "coverageDrop": {
+    "full": {
+      "returncode": 0,
+      "stdout": "工作簿：F:\\Project\\TradeTrace\\docs\\data\\申万行业分类2021.xlsx\n文件行数：5216；写入 5216 只个股（一级 31 / 二级 134 / 三级 346）\n覆盖数：5216\n差异：新增 5216 / 变更 0 / 消失 0\n警告：1 条\n  [W2] 行情库中有 350 只本期无行业：sh.600001、sh.600002、sh.600003、sh.600005、sh.600065 等\n导入完成，旧快照已被整份替换\n审计：2026-12-05T12:53:35+08:00 来源 cli，sha256 04444620c7a4…，耗时 987 ms"
+    },
+    "truncated": {
+      "returncode": 0,
+      "stdout": "工作簿：C:\\Users\\bearg\\AppData\\Local\\Temp\\quant-e2e-fail-aornds0_\\覆盖数下降.xlsx\n文件行数：4500；写入 4500 只个股（一级 31 / 二级 134 / 三级 346）\n覆盖数：4500，较上次 -716\n差异：新增 0 / 变更 0 / 消失 716\n警告：2 条\n  [W2] 行情库中有 1066 只本期无行业：sh.600001、sh.600002、sh.600003、sh.600005、sh.600065 等\n  [W4] 覆盖数较上次减少 716 只（上次 5216，本次 4500），快照仍会替换\n导入完成，旧快照已被整份替换\n审计：2026-12-05T12:53:38+08:00 来源 cli，sha256 8cfb0f691864…，耗时 833 ms"
+    },
+    "auditFull": {
+      "imported_at": "2026-12-05T12:53:38+08:00",
+      "source": "cli",
+      "file_name": "覆盖数下降.xlsx",
+      "result": "ok",
+      "coverage": 4500,
+      "file_rows": 4500,
+      "detail": "{\"warnings\": [\"[W2] 行情库中有 1066 只本期无行业：sh.600001、sh.600002、sh.600003、sh.600005、sh.600065 等\", \"[W4] 覆盖数较上次减少 716 只（上次 5216，本次 4500），快照仍会替换\"]}"
+    },
+    "auditTruncated": {
+      "imported_at": "2026-12-05T12:53:38+08:00",
+      "source": "cli",
+      "file_name": "覆盖数下降.xlsx",
+      "result": "ok",
+      "coverage": 4500,
+      "file_rows": 4500,
+      "detail": "{\"warnings\": [\"[W2] 行情库中有 1066 只本期无行业：sh.600001、sh.600002、sh.600003、sh.600005、sh.600065 等\", \"[W4] 覆盖数较上次减少 716 只（上次 5216，本次 4500），快照仍会替换\"]}"
+    },
+    "stockRowsAfter": 4500
+  }
+}
