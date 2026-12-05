@@ -29,6 +29,10 @@ REQUIRED_TERMS = {
     "分位",
     "均线到线",
     "命中",
+    # 行业维度（02 / 05 号票）新增：页面出现「行业 PE 百分位 12」时要有地方可点
+    "百分位",
+    "行业 PE 百分位",
+    "亏损股",
 }
 
 # 锚点一旦发布就是外部链接的一部分，中文名可改、锚点不可改，这里钉住几个关键锚点
@@ -37,6 +41,9 @@ PINNED_ANCHORS = {
     "硬过滤": "hard-filter",
     "后复权价": "back-adjusted-price",
     "均线到线": "ma-touch",
+    "百分位": "percentile",
+    "行业 PE 百分位": "industry-pe-percentile",
+    "亏损股": "loss-making-stock",
 }
 
 GROUPS = ("判定类", "数据口径类", "流程类")
@@ -100,3 +107,23 @@ def test_all_three_groups_present(items):
     groups = [item["group"] for item in items]
     assert set(groups) == set(GROUPS)
 
+
+
+def test_quantile_and_percentile_point_at_each_other(items):
+    """「分位」是截断线、「百分位」是位次：两个词被混用过，读任一条都要能看到另一条。"""
+    related = {item["term"]: set(item["related"]) for item in items}
+    assert "百分位" in related["分位"]
+    assert "分位" in related["百分位"]
+
+
+def test_percentile_terms_say_what_they_are_not(items):
+    definitions = {item["term"]: item["definition"] for item in items}
+
+    assert "历史分位" in definitions["百分位"]
+    assert "全市场排名" in definitions["百分位"]
+    # 亏损股不是 ST、也不是缺数据：三个概念各自独立
+    assert "ST" in definitions["亏损股"]
+    assert "缺数据" in definitions["亏损股"]
+    assert "PB" in definitions["亏损股"]
+    # 行业内百分位有自己的样本门槛，不能读成「取最便宜的两成」
+    assert "20 只" in definitions["行业 PE 百分位"]

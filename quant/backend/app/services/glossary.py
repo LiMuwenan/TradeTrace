@@ -129,7 +129,31 @@ GLOSSARY_ITEMS: tuple[dict, ...] = (
         "group": GROUP_MEASURE,
         "definition": "把候选按某个指标排序后取前若干比例，如 20% 表示取最靠前的两成。"
         "不是百分位排名，也不是固定条数。",
-        "related": ("筛选", "E/P"),
+        "related": ("筛选", "E/P", "百分位"),
+    },
+    {
+        "term": "百分位",
+        "anchor": "percentile",
+        "group": GROUP_MEASURE,
+        "definition": "把一组样本按某指标从小到大排队后当前值所处的位置：0 最小、100 最大，取整，只看当前快照。"
+        "不是「分位」（截断线，取前若干比例）、不是历史分位、不是全市场排名。",
+        "related": ("分位", "行业 PE 百分位", "E/P"),
+    },
+    {
+        "term": "行业 PE 百分位",
+        "anchor": "industry-pe-percentile",
+        "group": GROUP_MEASURE,
+        "definition": "在一个一级行业的估值样本里按 PE 排队时这只票的位置，0–100 取整；样本不足 20 只不出数。"
+        "不是全市场排名、不是历史分位，也不是「取最便宜的两成」。",
+        "related": ("百分位", "分位", "亏损股"),
+    },
+    {
+        "term": "亏损股",
+        "anchor": "loss-making-stock",
+        "group": GROUP_MEASURE,
+        "definition": "最近一期 peTTM ≤ 0 的股票：PE 显示「亏损」，PE 百分位留空且不进排名分母；PB 仍参与排名。"
+        "不是 ST 股，也不是缺数据。",
+        "related": ("百分位", "行业 PE 百分位"),
     },
     {
         "term": "静默回放",
