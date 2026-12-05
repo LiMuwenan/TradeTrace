@@ -44,6 +44,8 @@ CLI（`python -m app.import_industry <工作簿> -y`）与 Web 上传（`POST /a
 
 超长行文（一条 6002 字 / 18006 字节的接近阈值行）切成 8 条消息，全部 ≤ 3798 字节；首尾标记都在、`_char_chunks` 任意预算下拼回逐字相同（不切出半个汉字）。原始输出：`.scratch/industry/e2e/step3-out.json`。
 
+真发不再重演：真实 `data/meta/meta.db` 的日报快照里，2026-11-27 与 2026-12-01 均有 `pushed_at` 与 ntfy 通道记录——08 号票上线后的每日投递已经在真实通道上发生过；本票验收不向真实 ntfy 主题重发，发送组装与字节边界由 `notify` 纯函数（本节实测）与 `tests/test_report_messages.py` 覆盖。实测字节与 spec 08 号票时的估算（2520 / 1960 / 650）量级一致、均低于阈值，估算数字是旧文案形状下的记录，以本次实测为准。
+
 ### 4. 失败场景留证 ✅
 
 - **缺表**：删掉「个股归属」表的工作簿 → CLI 拒绝 `[E1] 缺少必需工作表「个股归属」`，旧快照保持可读，失败审计落库（`result=failed`，detail 含错误码）。
@@ -61,7 +63,7 @@ CLI（`python -m app.import_industry <工作簿> -y`）与 Web 上传（`POST /a
 
 ### 6. 术语链路复核与完整性断言 ✅（发现一处缺口，已修复）
 
-- **修复**：`/api/v1/glossary` 只有 19 条，日报「行业异动」不可用说明里的「有效样本」、温度页口径说明用到的「行业等权涨跌」「样本不足」「估值样本」都链不出去（这些词根 `GLOSSARY.md` 里都有，是 05 号票定名后没同步进术语接口）。已按根词条给 `app/services/glossary.py` 补四条（锚点 `industry-equal-weight-move` / `effective-sample` / `insufficient-sample` / `valuation-sample`，正文与根词条一致、保留「不是…」反例），并把日报详情页的不可用说明改用 `GlossaryText` 渲染——说明里的术语现在真的能链到 `/glossary`。
+- **修复**：`/api/v1/glossary` 只有 19 条，日报「行业异动」不可用说明里的「有效样本」、温度页口径说明用到的「行业等权涨跌」「样本不足」「估值样本」都链不出去（这些词根 `GLOSSARY.md` 里都有，是 05 号票定名后没同步进术语接口）。已按根词条给 `app/services/glossary.py` 补四条（锚点 `industry-equal-weight-move` / `effective-sample` / `insufficient-sample` / `valuation-sample`；正文**改写自**根 `GLOSSARY.md` 同名条目、口径一致，压缩到接口 120 字上限内，保留「不是…」反例），并把日报详情页的不可用说明改用 `GlossaryText` 渲染——说明里的术语现在真的能链到 `/glossary`。
 - 复核结果：筛选五套方案说明链到 12 个术语；日报说明链到「有效样本」。原始输出：`.scratch/industry/e2e/step5-terms-out.json`。
 - `tests/test_metadata_integrity.py`（说明长度上限、必查术语、方向与常量一致性）+ `tests/test_glossary_api.py` 17 条全绿。
 

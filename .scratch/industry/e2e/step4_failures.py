@@ -68,19 +68,11 @@ def stock_count(meta_dir: Path) -> int:
 
 
 def make_truncated_workbook(target: Path) -> None:
-    from openpyxl import load_workbook
+    """重建一份工作簿：个股归属只留表头 + 前 keep_rows 行（缺表场景另做）。"""
+    from openpyxl import load_workbook, Workbook
 
     wb = load_workbook(WORKBOOK, read_only=True)
-    out = target
     keep_rows = 4500
-    for title in wb.sheetnames:
-        src = wb[title]
-        rows = list(src.iter_rows(values_only=True))
-        if title != "个股归属":
-            continue
-    # 重建一份：只写表头 + 前 keep_rows 行（缺表场景另做）
-    from openpyxl import Workbook
-
     new = Workbook()
     for title, header_needed in (
         ("一级行业", None),
@@ -96,7 +88,7 @@ def make_truncated_workbook(target: Path) -> None:
         for row in rows:
             sheet.append(list(row))
     del new["Sheet"]
-    new.save(out)
+    new.save(target)
 
 
 def make_missing_sheet_workbook(target: Path) -> None:
