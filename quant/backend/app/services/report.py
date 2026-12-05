@@ -11,7 +11,7 @@ import json
 import logging
 
 from app.config import Settings
-from app.services import ma_position, rule_eval
+from app.services import industry_heat, ma_position, rule_eval
 from app.services.signals import TOUCH_NONE
 from app.storage.meta_db import connect, now_iso
 from app.storage.parquet_store import ParquetStore
@@ -30,6 +30,14 @@ logger = logging.getLogger(__name__)
 DISCLAIMER = "本内容仅为数据分析，不构成投资建议"
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
+# 行业异动取前十个一级行业（不足十个有几个算几个，不补位）
+INDUSTRY_MOVES_LIMIT = 10
+
+# 「没有行业信息」的四种原因各有标识：算不出来与算过但没有，文案不能混
+REASON_NO_CLASSIFICATION = "no-classification"
+REASON_NO_QUOTES = "no-quotes"
+REASON_NO_SAMPLE = "no-sample"
+REASON_ERROR = "error"
 
 
 def generate(
@@ -140,6 +148,7 @@ def build_content(settings: Settings, trade_date: str) -> dict:
         "nearMisses": _near_misses(rules, series, watchlist_codes, trade_date, names),
         "watchlistSummary": _watchlist_summary(series, watchlist_codes, trade_date),
         "maPositions": _ma_positions(settings, trade_date, ma_names),
+        "industryMoves": _industry_moves(settings, trade_date),
         "disclaimer": DISCLAIMER,
     }
 
@@ -279,6 +288,57 @@ def _ma_positions(settings: Settings, trade_date: str, names: dict[str, str]) ->
 def _float_or_none(value: object) -> float | None:
     """快照里的偏离是 numpy 标量，产物统一转成原生 float 再落库。"""
     return None if value is None else float(value)
+
+
+def _industry_moves(settings: Settings, trade_date: str) -> dict:
+    """日报的「行业异动」区块：全市场一级行业当日涨幅前十。
+
+    与温度页读同一处聚合（`industry_heat.snapshot`），不另算一套：同一行业同一天，
+    两处的涨幅与上涨家数逐字相等。样本不足的行业没有涨幅，**不参与排名也不补位**——
+    补到第十一名会让「前十」名不副实。
+
+    四种「没有行业信息」各有标识：未导入分类 / 当日行情未入库 / 一个行业都算不出 /
+    整段读取失败。前三种写成一个样，用户就没法判断该去补什么；第四种只置不可用并记日志，
+    日报其余段落照常生成与投递（与 `maPositions` 同一处理）。
+    """
+    try:
+        data = industry_heat.snapshot(settings, trade_date)
+    except industry_heat.NoMarketData as exc:
+        logger.warning("行业异动区块不可用：%s（%s）", trade_date, exc)
+        return _moves_unavailable(trade_date, REASON_NO_QUOTES)
+    except Exception:
+        logger.exception("行业异动区块生成失败：%s", trade_date)
+        return _moves_unavailable(trade_date, REASON_ERROR)
+
+    if data.get("classification") is None:
+        return _moves_unavailable(trade_date, REASON_NO_CLASSIFICATION)
+
+    ranked = [item for item in data["items"] if item["pct"]["d1"] is not None]
+    if not ranked:
+        return _moves_unavailable(trade_date, REASON_NO_SAMPLE)
+
+    # 涨幅降序；同涨幅按成交额降序、再按行业代码（与筛选的稳定排序同一套）
+    ranked.sort(key=lambda item: (-item["pct"]["d1"], -(item["amountShare"] or 0), item["code"]))
+    return {
+        "unavailable": False,
+        "reason": None,
+        "tradeDate": data["tradeDate"],
+        "items": [
+            {
+                "code": item["code"],
+                "name": item["name"],
+                "pct": item["pct"]["d1"],
+                "upCount": item["upCount"],
+                "sampleCount": item["sampleCount"],
+                "amountShare": item["amountShare"],
+            }
+            for item in ranked[:INDUSTRY_MOVES_LIMIT]
+        ],
+    }
+
+
+def _moves_unavailable(trade_date: str, reason: str) -> dict:
+    return {"unavailable": True, "reason": reason, "tradeDate": trade_date, "items": []}
 
 
 def _watchlist_summary(

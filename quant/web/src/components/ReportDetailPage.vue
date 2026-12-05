@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Loader2 } from 'lucide-vue-next'
 import { fetchReport } from '../api/client'
 import { metricText } from '../lib/alertFormat'
+import { formatPercent, quoteClass } from '../lib/format'
 import { TOUCH_LABELS } from '../lib/ma'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
@@ -25,6 +26,29 @@ const summary = computed(() => report.value?.watchlistSummary || null)
 const maPositions = computed(() => report.value?.maPositions?.items || [])
 // 快照不可用时不能显示「今日无到线」：那是「算过了，一条都没有」，与「算不出来」是两件事
 const maUnavailable = computed(() => Boolean(report.value?.maPositions?.unavailable))
+
+// 行业异动：与推送同源（`content.industryMoves`），页面只多给成交额占比与有效样本
+const movesBlock = computed(() => report.value?.industryMoves || null)
+const moves = computed(() => movesBlock.value?.items || [])
+const movesTitle = computed(() => {
+  if (!movesBlock.value) return '行业异动'
+  if (movesBlock.value.unavailable) return '行业异动（数据不可用）'
+  return `行业异动（${moves.value.length} 个）`
+})
+
+// 四种「没有行业信息」的文案互不相同：用户据此判断该去补分类、补行情，还是今天真的没有
+const MOVES_REASONS = {
+  'no-classification': '未导入行业分类，本次日报不含行业信息。在控制台「数据状态」里上传分类工作簿即可。',
+  'no-quotes': '当日行情未入库，本次日报不含行业信息。',
+  'no-sample': '按当日口径没有可比的行业样本（各行业有效样本均不足 5 只）。',
+  error: '行业数据读取失败，本次日报不含行业信息。',
+}
+const movesReason = computed(() => {
+  const block = movesBlock.value
+  if (!block) return '这份日报生成于行业维度上线之前，不含行业信息。'
+  if (!block.unavailable) return '今日没有可比的行业涨幅。'
+  return MOVES_REASONS[block.reason] || '本次日报不含行业信息。'
+})
 
 /** 一只票一行：`MA5、MA20 下探回升，收盘 +0.80%（连续 3 天在上方）`。 */
 function maTouchText(item) {
@@ -155,6 +179,40 @@ onMounted(load)
             均线数据不可用（当日行情未就绪），本次日报未能计算到线。
           </p>
           <p v-else class="text-sm text-muted-foreground">今日无到线。</p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{{ movesTitle }}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div
+            v-if="moves.length"
+            class="mb-1 hidden grid-cols-[1fr_90px_80px_100px_70px] gap-3 text-xs text-muted-foreground sm:grid"
+          >
+            <span>行业</span>
+            <span class="text-right">当日涨幅</span>
+            <span class="text-right">上涨家数</span>
+            <span class="text-right">成交额占比</span>
+            <span class="text-right">有效样本</span>
+          </div>
+          <ul v-if="moves.length" class="divide-y">
+            <li
+              v-for="item in moves"
+              :key="item.code"
+              class="grid grid-cols-[1fr_90px_80px_100px_70px] items-center gap-3 py-2 text-sm first:pt-0 last:pb-0"
+            >
+              <span class="truncate">{{ item.name }}</span>
+              <span class="text-right font-mono" :class="quoteClass(item.pct)">{{ formatPercent(item.pct) }}</span>
+              <span class="text-right font-mono text-xs">{{ item.upCount }}</span>
+              <span class="text-right font-mono text-xs text-muted-foreground">
+                {{ item.amountShare == null ? '—' : `${item.amountShare.toFixed(2)}%` }}
+              </span>
+              <span class="text-right font-mono text-xs text-muted-foreground">{{ item.sampleCount }}</span>
+            </li>
+          </ul>
+          <p v-else class="text-sm text-muted-foreground">{{ movesReason }}</p>
         </CardContent>
       </Card>
 
