@@ -222,6 +222,10 @@ def test_detail_returns_content(local_settings, tmp_path):
 
     assert data["report"]["tradeDate"] == rows[-1]["date"]
     assert data["disclaimer"] == notify.DISCLAIMER
+    # 同一份产物两条路径：页面带免责，推送不带
+    assert notify.DISCLAIMER not in "".join(
+        message["text"] for message in notify.report_messages(data["report"])
+    )
 
 
 def test_detail_missing_date_is_404(local_settings):
@@ -266,7 +270,7 @@ def test_silent_report_says_zero_counts_explicitly(local_settings, tmp_path):
     content = generate(make_client(local_settings), rows[-1]["date"])["report"]
 
     messages = notify.report_messages(content)
-    assert [message["label"] for message in messages] == ["观察条"]
+    assert [message["name"] for message in messages] == ["观察条"]
     assert "触发 0 / 接近 0" in messages[0]["text"]
 
 
@@ -278,7 +282,7 @@ def test_watch_subject_names_the_message_while_the_body_carries_the_counts(
 
     content = generate(make_client(local_settings), rows[-1]["date"])["report"]
 
-    messages = {message["label"]: message for message in notify.report_messages(content)}
+    messages = {message["name"]: message for message in notify.report_messages(content)}
     assert messages["行动条"]["subject"] == f"{rows[-1]['date']} 收盘日报"
     assert messages["观察条"]["subject"] == f"{rows[-1]['date']} 收盘日报 · 均线与自选"
     assert "触发 1 / 接近 1" in messages["观察条"]["text"]

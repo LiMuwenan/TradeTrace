@@ -111,7 +111,7 @@ def lines_of(text: str, marker: str) -> list[str]:
 def test_full_day_sends_three_messages_in_action_order():
     messages = notify.report_messages(full_report())
 
-    assert [message["label"] for message in messages] == ["行动条", "观察条", "市场条"]
+    assert [message["name"] for message in messages] == ["行动条", "观察条", "市场条"]
     assert messages[0]["subject"] == f"{DATE} 收盘日报"
     assert messages[1]["subject"] == f"{DATE} 收盘日报 · 均线与自选"
     assert messages[2]["subject"] == f"{DATE} 收盘日报 · 行业异动（10 个）"
@@ -160,7 +160,7 @@ def test_silent_day_sends_only_the_watch_message_and_states_zero_counts():
 
     messages = notify.report_messages(report)
 
-    assert [message["label"] for message in messages] == ["观察条"]
+    assert [message["name"] for message in messages] == ["观察条"]
     assert messages[0]["text"].splitlines()[0] == f"数据日期：{DATE} · 触发 0 / 接近 0"
     assert "今日无到线" in messages[0]["text"]
 
@@ -168,7 +168,7 @@ def test_silent_day_sends_only_the_watch_message_and_states_zero_counts():
 def test_near_misses_alone_still_warrant_an_action_message():
     messages = notify.report_messages(full_report(triggers=0, near=4, industries=0))
 
-    assert [message["label"] for message in messages] == ["行动条", "观察条"]
+    assert [message["name"] for message in messages] == ["行动条", "观察条"]
     assert "接近阈值（4 条）" in messages[0]["text"]
     assert "触发（0 条）" in messages[0]["text"]
 
@@ -179,7 +179,7 @@ def test_industry_never_gets_a_market_message_without_items():
         report = full_report()
         report["industryMoves"] = empty_moves(reason)
 
-        labels = [message["label"] for message in notify.report_messages(report)]
+        labels = [message["name"] for message in notify.report_messages(report)]
 
         assert "市场条" not in labels
         assert "行业异动" not in "".join(
@@ -215,7 +215,7 @@ def test_overlong_message_is_continued_at_section_boundaries_without_dropping_li
     report = full_report(trigger_name=long_name)
 
     messages = notify.report_messages(report)
-    action = [message for message in messages if message["label"].startswith("行动条")]
+    action = [message for message in messages if message["name"].startswith("行动条")]
 
     assert len(action) > 1
     assert action[0]["subject"] == f"{DATE} 收盘日报"
@@ -234,7 +234,7 @@ def test_a_single_line_longer_than_the_budget_is_cut_between_characters():
     report["triggers"][0]["ruleName"] = huge
 
     messages = notify.report_messages(report)
-    action = [message for message in messages if message["label"].startswith("行动条")]
+    action = [message for message in messages if message["name"].startswith("行动条")]
 
     assert len(action) > 1
     for message in action:

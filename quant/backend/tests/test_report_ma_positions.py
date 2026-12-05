@@ -41,6 +41,15 @@ def last_date(rows: list[dict]) -> str:
     return max(row["date"] for row in rows)
 
 
+def watch_text(report: dict) -> str:
+    """观察条正文（均线到线 + 自选涨跌）。推送成品只有 `report_messages` 一个出口。"""
+    return next(
+        message["text"]
+        for message in notify.report_messages(report)
+        if message["name"] == "观察条"
+    )
+
+
 def add_watchlist(settings, codes: list[str]) -> None:
     save_watchlist(
         settings.meta_dir,
@@ -95,7 +104,7 @@ def test_report_keeps_one_line_per_stock_across_moving_averages(local_settings):
 
     item = content["maPositions"]["items"][0]
     assert [touch["window"] for touch in item["touches"]] == [5, 20, 60]
-    text = notify.watch_text(content)
+    text = watch_text(content)
     line = next(line for line in text.splitlines() if TOUCHED in line)
     assert "MA5、MA20、MA60 下穿" in line
     assert text.count(TOUCHED) == 1
@@ -111,7 +120,7 @@ def test_report_ma_line_carries_the_stock_name(local_settings):
         [WatchlistEntry(code=TOUCHED, name="浦发银行", added_at="2026-01-01T00:00:00+08:00")],
     )
 
-    text = notify.watch_text(report.build_content(local_settings, last_date(rows)))
+    text = watch_text(report.build_content(local_settings, last_date(rows)))
 
     assert any(line.startswith(f"- {TOUCHED} 浦发银行 · ") for line in text.splitlines())
 
@@ -125,7 +134,7 @@ def test_report_says_no_touch_when_nothing_reaches_a_line(local_settings):
     content = report.build_content(local_settings, last_date(rows))
 
     assert content["maPositions"]["items"] == []
-    assert "今日无到线" in notify.watch_text(content)
+    assert "今日无到线" in watch_text(content)
 
 
 def test_touches_ride_the_existing_report_push_once(local_settings):
@@ -171,7 +180,7 @@ def test_detail_page_reads_the_same_ma_positions_as_the_push(local_settings):
     detail = report.report_detail(local_settings, trade_date)
 
     assert detail["report"]["maPositions"] == content["maPositions"]
-    assert "MA5、MA20、MA60 下穿" in notify.watch_text(detail["report"])
+    assert "MA5、MA20、MA60 下穿" in watch_text(detail["report"])
 
 
 def test_report_marks_ma_block_unavailable_when_snapshot_fails(local_settings):
@@ -187,7 +196,7 @@ def test_report_marks_ma_block_unavailable_when_snapshot_fails(local_settings):
     block = content["maPositions"]
     assert block["items"] == []
     assert block.get("unavailable") is True
-    text = notify.watch_text(content)
+    text = watch_text(content)
     assert "均线数据不可用" in text
     assert "今日无到线" not in text
 
@@ -203,4 +212,4 @@ def test_report_does_not_mark_block_unavailable_on_a_normal_day(local_settings):
 
     assert content["maPositions"]["items"] == []
     assert not content["maPositions"].get("unavailable")
-    assert "今日无到线" in notify.watch_text(content)
+    assert "今日无到线" in watch_text(content)

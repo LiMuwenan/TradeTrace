@@ -238,20 +238,24 @@ def test_a_broken_industry_block_does_not_break_the_report(local_settings, monke
 
 
 def test_the_ten_industries_ride_their_own_market_message(local_settings):
-    """行业异动单独一条：十行、不占行动条与观察条，且在推送预算内。"""
+    """行业异动单独一条：十行、不占行动条与观察条、数值与页面逐条相等、在预算内。"""
     trade_date = seed(local_settings)
 
     content = _report(local_settings, trade_date)
     messages = notify.report_messages(content)
 
-    market = next(message for message in messages if message["label"] == "市场条")
+    market = next(message for message in messages if message["name"] == "市场条")
     lines = [line for line in market["text"].splitlines() if line.startswith("- ")]
+    expected = [
+        f"- {item['name']} {item['pct']:+.2f}%，上涨 {item['upCount']}/{item['sampleCount']}"
+        for item in content["industryMoves"]["items"]
+    ]
     assert "行业异动（10 个）" in market["text"]
-    assert len(lines) == 10
+    assert lines == expected
     assert market["text"].splitlines()[0].startswith(f"数据日期：{trade_date}")
     assert len(market["text"].encode("utf-8")) <= notify.MESSAGE_MAX_BYTES
     # 其余两条不含行业名，分组不重叠
     others = "".join(
-        message["text"] for message in messages if message["label"] != "市场条"
+        message["text"] for message in messages if message["name"] != "市场条"
     )
     assert "行业异动" not in others

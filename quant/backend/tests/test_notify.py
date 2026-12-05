@@ -417,6 +417,15 @@ def test_usage_follows_latest_attempt_date(local_settings):
 # --- 日报「均线到线」区块（03 号票，Seam 2：纯文本函数） -------------------
 
 
+def watch_text(report: dict) -> str:
+    """观察条正文（均线到线 + 自选涨跌）。推送成品只有 `report_messages` 一个出口。"""
+    return next(
+        message["text"]
+        for message in notify.report_messages(report)
+        if message["name"] == "观察条"
+    )
+
+
 def ma_touch(
     window: int,
     touch_type: str,
@@ -460,7 +469,7 @@ def ma_report(items: list[dict]) -> dict:
     ],
 )
 def test_watch_text_names_each_ma_touch_direction(touch_type, label):
-    text = notify.watch_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, touch_type)])]))
+    text = watch_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, touch_type)])]))
 
     assert f"MA20 {label}" in text
     # 四态各带方向，不能退化成笼统的「触及」
@@ -468,7 +477,7 @@ def test_watch_text_names_each_ma_touch_direction(touch_type, label):
 
 
 def test_watch_text_merges_parallel_moving_averages_into_one_line():
-    text = notify.watch_text(
+    text = watch_text(
         ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "cross_up"), ma_touch(5, "cross_up")])])
     )
 
@@ -479,7 +488,7 @@ def test_watch_text_merges_parallel_moving_averages_into_one_line():
 
 
 def test_watch_text_keeps_directions_apart_for_one_stock():
-    text = notify.watch_text(
+    text = watch_text(
         ma_report(
             [ma_item(CODE, "浦发银行", [ma_touch(5, "touch_down"), ma_touch(20, "cross_up")])]
         )
@@ -495,14 +504,14 @@ def test_watch_text_caps_ma_lines_at_twenty_and_points_to_web():
         ma_item(f"sh.60{index:04d}", "股票", [ma_touch(20, "cross_up")]) for index in range(25)
     ]
 
-    text = notify.watch_text(ma_report(items))
+    text = watch_text(ma_report(items))
 
     assert text.count("\n- sh.60") == notify.REPORT_MAX_ITEMS
     assert "另有 5 条，见 Web" in text
 
 
 def test_watch_text_says_no_ma_touch_in_a_single_line():
-    text = notify.watch_text(ma_report([]))
+    text = watch_text(ma_report([]))
 
     assert "今日无到线" in text
     # 「暂无数据」会被读成投递失败或数据缺失
@@ -510,10 +519,10 @@ def test_watch_text_says_no_ma_touch_in_a_single_line():
 
 
 def test_watch_text_ma_line_carries_deviation_and_streak_side():
-    above = notify.watch_text(
+    above = watch_text(
         ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "touch_down", streak=3)])])
     )
-    below = notify.watch_text(
+    below = watch_text(
         ma_report(
             [
                 ma_item(
@@ -531,7 +540,7 @@ def test_watch_text_ma_line_carries_deviation_and_streak_side():
 
 def test_watch_text_ma_section_has_count_and_data_date_without_disclaimer():
     """推送不再逐条重复免责（08 号实现票）；免责的家在页面。"""
-    text = notify.watch_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "cross_up")])]))
+    text = watch_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "cross_up")])]))
 
     assert "均线到线（1 条）" in text
     assert text.splitlines()[0].startswith("数据日期：2026-06-11")
@@ -540,7 +549,7 @@ def test_watch_text_ma_section_has_count_and_data_date_without_disclaimer():
 
 @pytest.mark.parametrize("touch_type", ["cross_up", "cross_down", "touch_up", "touch_down"])
 def test_ma_touch_wording_states_facts_only(touch_type):
-    text = notify.watch_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, touch_type)])]))
+    text = watch_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, touch_type)])]))
 
     for banned in ("支撑", "压力", "买点", "有效突破"):
         assert banned not in text
@@ -551,7 +560,7 @@ def test_watch_text_says_ma_data_unavailable_instead_of_no_touch():
     report = ma_report([])
     report["maPositions"] = {"tradeDate": "2026-06-11", "items": [], "unavailable": True}
 
-    text = notify.watch_text(report)
+    text = watch_text(report)
 
     assert "均线数据不可用" in text
     assert "今日无到线" not in text
