@@ -83,6 +83,19 @@ export function outcomeSkipLines(
 }
 
 /**
+ * 跳过合计：四类「为什么没入」之和，不含截图重叠合并（那些本就和另一笔是同一条）。
+ * 口径放在这里而不是页面里累加，页面只负责展示。
+ */
+export function skippedTotal(
+  counts: Pick<
+    ImportOutcomeCounts,
+    'suspectedDuplicate' | 'invalidFields' | 'needsStock' | 'uncheckedOther'
+  >,
+): number {
+  return outcomeSkipLines(counts).reduce((sum, line) => sum + line.count, 0)
+}
+
+/**
  * 结果页的跳过数只能靠路由参数传：库里不会给「跳过」留痕，只有入库那一刻知道。
  * 字段名集中在这里编解码，避免跳转与读取两处各写一遍 key、改一个忘一个。
  */

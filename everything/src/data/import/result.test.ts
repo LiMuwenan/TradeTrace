@@ -10,6 +10,7 @@ import {
   encodeOutcomeCounts,
   importedTrades,
   outcomeSkipLines,
+  skippedTotal,
   summarizeImport,
 } from './result'
 import type { ParsedRow } from './types'
@@ -239,6 +240,15 @@ describe('导入结果：跳过分类文案', () => {
     expect(
       outcomeSkipLines({ suspectedDuplicate: 0, invalidFields: 0, needsStock: 0, uncheckedOther: 0 }),
     ).toEqual([])
+  })
+
+  it('跳过合计只算四类「为什么没入」，截图重叠合并不计入', () => {
+    expect(
+      skippedTotal({ suspectedDuplicate: 2, invalidFields: 3, needsStock: 1, uncheckedOther: 4 }),
+    ).toBe(10)
+    expect(
+      skippedTotal({ suspectedDuplicate: 0, invalidFields: 0, needsStock: 0, uncheckedOther: 0 }),
+    ).toBe(0)
   })
 })
 

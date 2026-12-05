@@ -33,7 +33,7 @@ import { useTrade } from '@/data/trade-context'
 import type { TransactionTrade } from '@/data/types'
 import { colors, spacing, typography } from '@/theme/tokens'
 import { typeTone } from '@/components/trade-options'
-import { formatNumber, formatPrice, shortDate } from '@/utils/format'
+import { formatNumber, formatPrice, formatShares, shortDate } from '@/utils/format'
 import { goBack } from '@/utils/navigation'
 
 export default function StockDetailScreen() {
@@ -181,7 +181,7 @@ export default function StockDetailScreen() {
                         </Text>
                       ) : (
                         <Text style={styles.tradeMain}>
-                          {formatNumber(Math.abs(trade.shares), 0)} 股 @{formatPrice(trade.price)}
+                          {formatShares(Math.abs(trade.shares))} 股 @{formatPrice(trade.price)}
                         </Text>
                       )}
                     </View>
