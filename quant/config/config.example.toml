@@ -12,6 +12,9 @@ raw_dir = "data/raw"
 parquet_dir = "data/market"
 # 用户数据与字典缓存：自选清单、股票名称，不随 Parquet 重建而丢失
 meta_dir = "data/meta"
+# 行业分类工作簿的默认位置（一条命令直接导入时读它）
+# 也可用环境变量 QUANT_INDUSTRY_FILE 覆盖；结构见 docs/specs/2026-12-04-行业导入文件格式.md
+industry_file = "data/industry/申万行业分类2021.xlsx"
 
 [app]
 timezone = "Asia/Shanghai"

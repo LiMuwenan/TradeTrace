@@ -49,6 +49,16 @@ def test_env_overrides_paths_and_port(config_path, monkeypatch, tmp_path):
     assert settings.meta_dir == (tmp_path / "mnt" / "meta").resolve()
 
 
+def test_industry_file_has_default_and_env_override(config_path, monkeypatch, tmp_path):
+    assert load_settings(config_path).industry_file == (
+        PROJECT_ROOT / "data/industry/申万行业分类2021.xlsx"
+    ).resolve()
+
+    booked = tmp_path / "custom.xlsx"
+    monkeypatch.setenv("QUANT_INDUSTRY_FILE", str(booked))
+    assert load_settings(config_path).industry_file == booked.resolve()
+
+
 def test_empty_env_falls_back_to_file(config_path, monkeypatch):
     monkeypatch.setenv("QUANT_RAW_DIR", "  ")
 

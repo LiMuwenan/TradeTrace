@@ -59,7 +59,7 @@ data/market/index/<code>.parquet  指数日线：一只一文件、10 列、无�
 data/market/store_state.json      因子基准与最近一次导入结果
 data/meta/stock_names.json        代码 → 名称缓存（来自数据源证券清单，只含股票）
 data/meta/index_catalog.json      指数清单：代码 → 名称（种子 8 条，可追加）
-data/meta/meta.db                 用户记录库（SQLite，标准库 sqlite3）：watchlist 自选清单（用户数据，不可从行情重建；条目带 kind=stock|index）、alert_rule 规则定义、rule_state_event 触发态变更记录（预警即其中 event='enter' 且 replayed=0 的行）、notification_config 通知配置、notification_log 投递记录、daily_report 日报快照、pipeline_run / pipeline_stage 运行与阶段记录、pipeline_cursor 增量游标
+data/meta/meta.db                 用户记录库（SQLite，标准库 sqlite3）：watchlist 自选清单（用户数据，不可从行情重建；条目带 kind=stock|index）、alert_rule 规则定义、rule_state_event 触发态变更记录（预警即其中 event='enter' 且 replayed=0 的行）、notification_config 通知配置、notification_log 投递记录、daily_report 日报快照、pipeline_run / pipeline_stage 运行与阶段记录、pipeline_cursor 增量游标、industry_node / stock_industry / industry_import 行业分类快照与导入审计
 ```
 
 `meta.db` 只存用户记录，不存行情；行情仍在 Parquet。它是嵌入式单文件库，不是独立数据库服务。注意与 `lianghua/data/meta.db` 同名但**完全无关**，禁止跨项目读写（见仓库根 `AGENTS.md`）。
@@ -74,6 +74,7 @@ data/meta/meta.db                 用户记录库（SQLite，标准库 sqlite3�
 - **禁止 import 或引用 `lianghua/`、`everything/` 的源码与数据文件**；复用通过复制代码或重建数据实现，不跨项目共享。
 - 原始 CSV 是事实源，Parquet 是派生索引；**不得修改已归档的原始文件**。
 - 落盘只存不复权价与后复权因子，不存前复权数据。
+- **行业归属是元数据，不是行情**（ADR 0018）：落 `meta.db` 三表，不进 Parquet、不走 `Ingestor`、不改 `data/market` 下任何文件。只有一个写入口 `app/services/industry_import.import_industry`（CLI 与 Web 上传共用），只保当前快照、不留历史批次；读取一律走 `app/services/industry.snapshot`，**任何消费方不得另存一份行业映射**，否则下次导入后会出现两套事实。
 - **指数不进规则范围**：`rule_eval.scope_codes` 与 `rules._watchlist` 只取 `kind=stock` 的自选条目，指数也不能作为单只规则的目标。指数没有停牌标记与复权因子，让 05 的判定链认两种数据源等于把判定复制一遍（ADR 0010）。
 - **指数代码必须带市场前缀**：`normalize_index_code` 拒绝裸 6 位——`000001` 既可能是上证指数也可能是平安银行，推断必然出错。
 - **规则定义只有一个写入口：Web 的规则页**（`app/services/rules.py`）。05 号的 TOML 种子导入已随 06 上线删除，不要再加回配置文件写规则的第二条路径。
@@ -90,6 +91,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m app          # 监听地址与端口取自 config/config.toml
 .\.venv\Scripts\python.exe -m app.import_history [历史目录]  # 默认读 config 的 raw_dir
 .\.venv\Scripts\python.exe -m app.daily_update [YYYY-MM-DD]  # 只做增量取数，不做求值与日报
+.\.venv\Scripts\python.exe -m app.import_industry [工作簿] [--dry-run] [-y]  # 默认读 config 的 data.industry_file
 
 # 收盘流水线（取数 → 求值推送 → 日报）：定时随服务启动，无需单独进程
 # config.toml 里 schedule.enabled = true、schedule.time = "18:00"；

@@ -66,6 +66,44 @@ CREATE TABLE IF NOT EXISTS watchlist (
     sort_order INTEGER NOT NULL
 );
 
+-- 行业树：当前生效的一级/二级/三级。导入时整表替换，不留历史（ADR 0018）
+CREATE TABLE IF NOT EXISTS industry_node (
+    code        TEXT PRIMARY KEY,              -- 6 位分类代码
+    level       INTEGER NOT NULL CHECK (level IN (1, 2, 3)),
+    name        TEXT    NOT NULL,
+    parent_code TEXT,                          -- 一级为 NULL
+    index_code  TEXT                           -- 申万指数代码，可空
+);
+CREATE INDEX IF NOT EXISTS idx_industry_node_parent
+    ON industry_node (parent_code);
+
+-- 个股当前所属三级行业；没有行业的股票不写行（读取时为 null，不是「未分类」）
+CREATE TABLE IF NOT EXISTS stock_industry (
+    code     TEXT PRIMARY KEY,                 -- sh.600519
+    sw3_code TEXT NOT NULL REFERENCES industry_node(code)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_industry_sw3
+    ON stock_industry (sw3_code);
+
+-- 每次导入尝试一行（含失败），同时是快照版本的依据（MAX(id) WHERE result='ok'）
+CREATE TABLE IF NOT EXISTS industry_import (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    imported_at   TEXT    NOT NULL,
+    source        TEXT    NOT NULL CHECK (source IN ('cli', 'web')),
+    file_name     TEXT,
+    sha256        TEXT,
+    file_rows     INTEGER,
+    written_rows  INTEGER,
+    warning_count INTEGER,
+    added         INTEGER,
+    changed       INTEGER,
+    removed       INTEGER,
+    coverage      INTEGER,
+    elapsed_ms    INTEGER,
+    result        TEXT    NOT NULL CHECK (result IN ('ok', 'failed')),
+    detail        TEXT
+);
+
 -- 通知配置：单行（id = 1）。运行时由设置页修改，因此不放 config.toml（ADR 0009）
 CREATE TABLE IF NOT EXISTS notification_config (
     id            INTEGER PRIMARY KEY CHECK (id = 1),

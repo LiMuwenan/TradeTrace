@@ -7,7 +7,7 @@
 
 字段取值的优先级：环境变量 > 配置文件 > 代码默认值。容器部署时挂载点、
 监听端口随宿主机变化，用 QUANT_HOST / QUANT_PORT / QUANT_RAW_DIR /
-QUANT_PARQUET_DIR / QUANT_META_DIR 覆盖，不必把宿主机路径写进镜像。
+QUANT_PARQUET_DIR / QUANT_META_DIR / QUANT_INDUSTRY_FILE 覆盖，不必把宿主机路径写进镜像。
 
 数据目录之类的相对路径一律相对 quant 项目根解析，不受启动时工作目录影响。
 """
@@ -43,6 +43,8 @@ class Settings:
     raw_dir: Path
     parquet_dir: Path
     meta_dir: Path
+    # 行业分类工作簿的默认位置：CLI 不传文件参数时读它，可通过 data.industry_file 改
+    industry_file: Path
     timezone: str
     log_level: str
     cors_origins: list[str] = field(default_factory=list)
@@ -114,6 +116,11 @@ def load_settings(config_path: Path | str | None = None) -> Settings:
         ),
         # 用户数据与字典缓存（自选清单、股票名称），与可重建的 Parquet 分开
         meta_dir=_resolve_dir(_env("QUANT_META_DIR") or data.get("meta_dir", "data/meta")),
+        # 行业分类工作簿：随仓库提供实体文件，但放 data/ 下（数据目录不入库）
+        industry_file=_resolve_path(
+            _env("QUANT_INDUSTRY_FILE")
+            or data.get("industry_file", "data/industry/申万行业分类2021.xlsx")
+        ),
         timezone=timezone,
         log_level=str(app.get("log_level", "INFO")).upper(),
         cors_origins=cors_origins,
@@ -155,3 +162,8 @@ def _resolve_dir(value: str) -> Path:
     if not path.is_absolute():
         path = PROJECT_ROOT / path
     return path.resolve()
+
+
+def _resolve_path(value: str) -> Path:
+    """解析文件路径。与目录不同，这里不要求存在——文件缺失由使用方给出可操作提示。"""
+    return _resolve_dir(value)

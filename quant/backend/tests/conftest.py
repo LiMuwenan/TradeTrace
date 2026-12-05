@@ -48,6 +48,7 @@ def local_settings(tmp_path) -> Settings:
         raw_dir=tmp_path / "raw",
         parquet_dir=tmp_path / "parquet",
         meta_dir=tmp_path / "meta",
+        industry_file=tmp_path / "industry" / "申万行业分类2021.xlsx",
         timezone="Asia/Shanghai",
         log_level="INFO",
         cors_origins=["http://localhost:5173"],
