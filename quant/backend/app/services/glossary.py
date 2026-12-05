@@ -156,6 +156,38 @@ GLOSSARY_ITEMS: tuple[dict, ...] = (
         "related": ("百分位", "行业 PE 百分位"),
     },
     {
+        "term": "行业等权涨跌",
+        "anchor": "industry-equal-weight-move",
+        "group": GROUP_MEASURE,
+        "definition": "一个行业在给定窗口内的涨跌：先算每只有效样本的区间收益，再取简单平均，不按市值加权。"
+        "不是申万行业指数的涨跌幅（本仓库没有接行业指数行情），也不是成交额加权。",
+        "related": ("有效样本", "样本不足"),
+    },
+    {
+        "term": "有效样本",
+        "anchor": "effective-sample",
+        "group": GROUP_MEASURE,
+        "definition": "参与某次行业聚合的股票：当日有交易、非 ST、成交额大于 0，且库内至少有 60 根 K 线。"
+        "不是全部成分股（ST、停牌、新股被剔除），也不是「上市满 60 个交易日」的同义词。",
+        "related": ("行业等权涨跌", "样本不足", "估值样本"),
+    },
+    {
+        "term": "样本不足",
+        "anchor": "insufficient-sample",
+        "group": GROUP_MEASURE,
+        "definition": "一个行业的有效样本少于 5 只：不输出涨跌幅（返回 null），页面显示「样本不足」，行业仍留在列表里。"
+        "不是数据缺失（成分股存在，只是太少），也不是空行业（空行业连成分股都没有）。",
+        "related": ("有效样本", "行业等权涨跌"),
+    },
+    {
+        "term": "估值样本",
+        "anchor": "valuation-sample",
+        "group": GROUP_MEASURE,
+        "definition": "参与行业内估值百分位排名的股票：当日有交易（tradestatus = 1）且该指标为正；不剔 ST、不限成交额。"
+        "不是行业聚合用的「有效样本」——两套分母刻意不同，同一个行业在两个页面会看到不同的样本数。",
+        "related": ("有效样本", "行业 PE 百分位"),
+    },
+    {
         "term": "静默回放",
         "anchor": "silent-replay",
         "group": GROUP_FLOW,

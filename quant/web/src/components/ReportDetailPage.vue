@@ -3,9 +3,11 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Loader2 } from 'lucide-vue-next'
 import { fetchReport } from '../api/client'
+import { glossaryTerms, loadGlossaryTerms } from '../lib/glossary'
 import { metricText } from '../lib/alertFormat'
 import { formatPercent, quoteClass } from '../lib/format'
 import { TOUCH_LABELS } from '../lib/ma'
+import GlossaryText from './GlossaryText.vue'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
@@ -97,7 +99,10 @@ function summaryText(value) {
   return parts.join(' · ')
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadGlossaryTerms()
+})
 </script>
 
 <template>
@@ -212,7 +217,7 @@ onMounted(load)
               <span class="text-right font-mono text-xs text-muted-foreground">{{ item.sampleCount }}</span>
             </li>
           </ul>
-          <p v-else class="text-sm text-muted-foreground">{{ movesReason }}</p>
+          <p v-else class="text-sm text-muted-foreground"><GlossaryText :text="movesReason" :terms="glossaryTerms" /></p>
         </CardContent>
       </Card>
 
