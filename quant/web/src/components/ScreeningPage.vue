@@ -99,6 +99,16 @@ function paramSpec(name) {
   return presetParams.value.find((param) => param.name === name)
 }
 
+/** 行业内模式下「分位」是百分位上限，不是「前 N%」的截断线（术语表：分位 ≠ 百分位）。 */
+function isIndustryScope() {
+  return paramValues.value.scope === 'industry'
+}
+
+function paramLabel(spec) {
+  if (spec.name === 'pct' && isIndustryScope()) return '行业 PE 百分位上限'
+  return spec.label
+}
+
 function paramOptions(spec) {
   if (!spec) return []
   if (spec.options) return spec.options
@@ -111,6 +121,7 @@ function paramOptions(spec) {
 }
 
 function optionText(spec, option) {
+  if (spec.name === 'pct' && isIndustryScope()) return `≤ ${option}`
   const unit = PARAM_UNITS[spec.name] || {}
   if (unit.options) return unit.options[option] ?? String(option)
   return `${unit.prefix ?? ''}${option}${unit.suffix ?? ''}`
@@ -132,7 +143,7 @@ function paramProblem(spec) {
     typeof option === 'number' ? Number(option) === Number(value) : option === value
   )
   if (accepted) return ''
-  return `${spec.label}应为 ${options.map((option) => optionText(spec, option)).join(' 或 ')}`
+  return `${paramLabel(spec)}应为 ${options.map((option) => optionText(spec, option)).join(' 或 ')}`
 }
 
 function parseParam(spec, raw) {
@@ -539,7 +550,7 @@ onMounted(initialize)
       <CardContent class="flex flex-wrap items-end gap-4 p-5">
         <div v-for="spec in presetParams" :key="spec.name">
           <label :for="`screen-${spec.name}`" class="mb-1 block text-xs text-muted-foreground">
-            {{ spec.label }}
+            {{ paramLabel(spec) }}
           </label>
           <select
             :id="`screen-${spec.name}`"

@@ -26,6 +26,7 @@ from openpyxl import load_workbook
 
 from app.config import Settings
 from app.services.industry import LEVEL_LABELS, IndustryNode, clear_cache, snapshot
+from app.storage import industry_store
 from app.storage.meta_db import connect, now_iso
 from app.storage.parquet_store import ParquetStore
 
@@ -231,7 +232,11 @@ def import_industry(
             ),
         )
 
-    if skip_duplicate and not dry_run and _last_success_sha256(settings) == _digest(data):
+    if (
+        skip_duplicate
+        and not dry_run
+        and industry_store.last_success_sha256(settings.meta_dir) == _digest(data)
+    ):
         return ImportResult(result="ok", dry_run=False, duplicate=True)
 
     try:
@@ -388,29 +393,6 @@ def _previous_state(settings: Settings) -> tuple[Mapping[str, str], int | None]:
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def _last_success_sha256(settings: Settings) -> str | None:
-    """最近一次成功导入的文件哈希；没导过为 None。
-
-    用它判断「这份文件是不是已经在库里」：比时间窗可靠，也不用猜用户是不是双击了。
-    读不出（meta.db 不可读）时按「没导过」处理——宁可多写一次，也不能把该导的挡掉。
-    """
-    try:
-        conn = connect(settings.meta_dir)
-    except sqlite3.Error:
-        logger.warning("读取行业导入审计失败，按首次导入处理", exc_info=True)
-        return None
-    try:
-        row = conn.execute(
-            "SELECT sha256 FROM industry_import WHERE result = 'ok' ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-    except sqlite3.Error:
-        logger.warning("读取行业导入审计失败，按首次导入处理", exc_info=True)
-        return None
-    finally:
-        conn.close()
-    return None if row is None else row["sha256"]
 
 
 def _diff(current: Mapping[str, str], new: Mapping[str, str]) -> tuple[int, int, int]:

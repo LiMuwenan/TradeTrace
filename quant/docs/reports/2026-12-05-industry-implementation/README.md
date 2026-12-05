@@ -22,8 +22,8 @@
 | 04 | 上传入口 | 「数据状态」分区多一行「行业分类 导入于 2026-12-05 · 覆盖 5216 只」+「上传行业分类」按钮 |
 | 04 | 预览 | 选工作簿后出预览：新增 0 / 变更 0 / 消失 0 / 覆盖数 5216（与上次相同）/ 一级 31 · 二级 134 · 三级 346，按钮变「确认导入 / 取消」 |
 | 04 | 重复确认 | 同一份文件再点「确认导入」→「这份文件与库内快照相同，没有重复写入」，审计只多一条 |
-| 05 | 行业内 | `?preset=value&pct=20&scope=industry` → 共 534 只（从 2532 只硬过滤池中），按行业 PE 百分位升序，0 打头 |
-| 05 | 全市场 | `?scope=market` → 共 280 只，仍按 E/P 降序（首行 `E/P 32.4%，PE 3.1`） |
+| 05 | 行业内 | `?preset=value&pct=20&scope=industry` → 共 534 只（从 2532 只硬过滤池中），按行业 PE 百分位升序，0 打头；参数标签变「行业 PE 百分位上限」，选项 `≤ 20` / `≤ 30` |
+| 05 | 全市场 | `?scope=market` → 共 280 只，仍按 E/P 降序（首行 `E/P 32.4%，PE 3.1`），参数标签仍是「分位 / 前 20%」 |
 | 05 | 脏 scope | `?scope=bogus` → 地址被改写成 `scope=market`，结果与全市场一致，不报错 |
 | 07 | 日报卡片 | 「行业异动（10 个）」，列：行业 / 当日涨幅 / 上涨家数 / 成交额占比 / 有效样本；10 行按涨幅降序 |
 | — | 控制台错误 | 全程 `Runtime.exceptionThrown` 为空 |
@@ -41,6 +41,17 @@
 | `07-upload-preview.png` | 选文件后的预览面板（未写库） |
 | `08-upload-duplicate.png` | 重复确认：不重复写，提示在行内 |
 | `09-report-industry-card.png` | 日报详情页的「行业异动（10 个）」卡片 |
+
+## 评审后修正（同一次会话内）
+
+- **全市场低估值可能整页 500**：`_run_value` 里 `pe = _number(peTTM)` 把 NaN 变成 None，
+  再喂 `np.isfinite` 会抛 TypeError——任意一只票 `peTTM` 缺失就整页失败。改成用窗口里的原始
+  float 判空，`test_value_survives_a_stock_with_missing_valuation` 守这个坑。
+- **参数标签与口径不符**：行业内模式下「分位 / 前 20%」读起来是截断线，实际是百分位上限。
+  改成按 scope 出标签（`行业 PE 百分位上限` / `≤ 20`），与术语表「分位 ≠ 百分位」一致。
+- **SQL 收进 storage 层**：新增 `app/storage/industry_store.py`，行业快照与导入审计的读法
+  只有一份，`services/industry.py` 与 `services/industry_import.py` 不再直接写 SQL
+  （`quant/AGENTS.md`「SQL 只在 storage 层」）。
 
 ## 已知取舍
 

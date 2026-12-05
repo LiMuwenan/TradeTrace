@@ -26,6 +26,7 @@
 - **重复确认幂等**：`import_industry(..., skip_duplicate=True)` 比对上一条成功审计的 `sha256`，
   相同就返回 `duplicate: true` 且不写。判断依据是库内状态而不是时间窗——双击、刷新后再点、
   隔天再点，行为一致；CLI 不开这个开关（命令行每次都是一次显式尝试，留痕比省事重要）。
+  读审计走 `app/storage/industry_store.last_success_sha256()`，服务层不直接写 SQL。
 - `GET /api/v1/data/status` 增加 `industry: {importedAt, coverage, version} | null`，
   与温度页读同一处快照。导入成功后服务已清缓存，页面只重取状态即可就地更新，
   不需要刷新整页。

@@ -474,6 +474,31 @@ def test_value_filters_invalid_valuation_fields(local_settings):
     assert all(code not in codes for code in {"sh.600001", "sh.600002", "sh.600004", "sh.600005"})
 
 
+def test_value_survives_a_stock_with_missing_valuation(local_settings):
+    """peTTM 为空（不是 0）时只是这只票不进结果，不能让整个方案抛异常。
+
+    `_number(NaN)` 会变成 None，再喂给 `np.isfinite` 就是 TypeError——一只票的字段缺失
+    能把整页低估值打挂，是这条用例守的坑。
+    """
+    screening.clear_cache()
+    rows = value_rows("sh.600000", 10000, 5)
+    rows += market_rows(
+        "sh.600001",
+        [10.0] * 60,
+        volumes=[10000.0] * 60,
+        turns=[1.0] * 60,
+        pe_ttms=[float("nan")] * 60,
+        pb_mrqs=[1.0] * 60,
+        pcf_ncf_ttms=[1.0] * 60,
+    )
+    write_market(local_settings, rows)
+
+    result = screening.run_preset(local_settings, "value", {"pct": 20})
+
+    assert [item["code"] for item in result["items"]] == ["sh.600000"]
+    assert result["universeCount"] == 2
+
+
 def test_value_cap_cutoff_uses_full_universe(local_settings):
     screening.clear_cache()
     rows = []

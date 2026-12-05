@@ -152,6 +152,7 @@ report.screenIndustryExtra = await evaluate(`
   const cells = [...document.querySelectorAll('tbody tr')].slice(0, 5).map((tr) =>
     [...tr.querySelectorAll('td')].map((td) => td.innerText.replace(/\\s+/g, ' ').trim()));
   const select = document.querySelector('#screen-scope');
+  const pctSelect = document.querySelector('#screen-pct');
   const toolbar = [...document.querySelectorAll('div')]
     .map((d) => d.innerText.trim())
     .find((text) => text.startsWith('已按') || text.startsWith('按方案推荐顺序'));
@@ -160,6 +161,8 @@ report.screenIndustryExtra = await evaluate(`
     firstRows: cells,
     scopeValue: select?.value,
     scopeOptions: [...(select?.options || [])].map((o) => o.innerText.trim()),
+    pctLabel: document.querySelector('label[for="screen-pct"]')?.innerText.trim(),
+    pctOptions: [...(pctSelect?.options || [])].map((o) => o.innerText.trim()),
     toolbar,
   };
 `)

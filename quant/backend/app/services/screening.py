@@ -977,19 +977,21 @@ def _run_value(store: ParquetStore, meta_dir: str, trade_date: str, pct: int, sc
                 market_cap = float(window.close[last] * shares)
                 all_caps.append(market_cap)
 
-        pe = _number(window.pe_ttm[last])
+        pe_value = window.pe_ttm[last]
         if scope == SCOPE_INDUSTRY:
             if not _industry_hit(valuations.get(code), pct):
                 continue
             ep = None
         else:
-            pb = window.pb_mrq[last]
-            pcf = window.pcf_ncf_ttm[last]
-            if not all(np.isfinite(value) for value in (pe, pb, pcf)):
+            # 判空用窗口里的原始 float（NaN 会让 isfinite 为假）；先转 None 再判 isfinite 会抛
+            # TypeError——一只票的 peTTM 缺失就能把整页低估值打挂
+            pb_value = window.pb_mrq[last]
+            pcf_value = window.pcf_ncf_ttm[last]
+            if not all(np.isfinite(value) for value in (pe_value, pb_value, pcf_value)):
                 continue
-            if pe is None or pe <= 0 or pb <= 0 or pcf <= 0 or pe < VALUE_MIN_PE:
+            if pe_value <= 0 or pb_value <= 0 or pcf_value <= 0 or pe_value < VALUE_MIN_PE:
                 continue
-            ep = 1 / pe
+            ep = 1 / float(pe_value)
 
         candidates.append(
             {

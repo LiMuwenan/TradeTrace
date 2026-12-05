@@ -75,3 +75,18 @@
   样本不足的行业整行不进结果、亏损股走 PB 且排末尾、市值尾部剔除关闭、ST/停牌不进结果、
   非法 scope 回落、全市场排序不变、`why` 与结果数值一致、全市场模式下百分位只作参考）。
 - 既有断言按新契约更新三处：`params` / `defaults` 多了 `scope`，`why` 明细多了百分位两行。
+
+### 评审后修正
+
+1. **全市场低估值可能整页 500**：`pe = _number(peTTM)` 把 NaN 变成 `None`，再喂给
+   `np.isfinite` 抛 TypeError——任意一只票 `peTTM` 缺失就整页失败（改前是 nan，只会跳过）。
+   改为用窗口里的原始 float 判空，补 `test_value_survives_a_stock_with_missing_valuation`。
+2. **参数标签与口径不符**：行业内模式下参数仍写「分位 / 前 20%」，读起来是截断线，实际是
+   百分位上限。改成按 scope 出标签（`行业 PE 百分位上限` / `≤ 20` / `≤ 30`），与术语表
+   「分位是截断线、百分位是位次」一致。
+3. **SQL 收进 storage 层**：新增 `app/storage/industry_store.py`（版本号、快照三张表、
+   最近成功导入的哈希），`services/industry.py` 与 `services/industry_import.py` 不再直接写
+   SQL，符合 `quant/AGENTS.md`「SQL 只在 storage 层」。
+4. 已知口径边界（保留）：百分位用 `bisect_left`，同值并列取较低位次；样本全等这种退化情形
+   会一起落在 0（最小值端），真实浮点 PE 不会出现，已写进模块 docstring。
+

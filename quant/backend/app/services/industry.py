@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
-from app.storage.meta_db import connect
+from app.storage import industry_store
 
 LEVEL_LABELS = {1: "一级", 2: "二级", 3: "三级"}
 
@@ -131,22 +131,15 @@ _CACHE_LOCK = threading.Lock()
 def snapshot(meta_dir: Path | str) -> IndustrySnapshot:
     """读取当前生效的行业快照。没有导入过时返回空快照（version=0）。"""
     key = str(Path(meta_dir).resolve())
-    conn = connect(meta_dir)
-    try:
-        row = conn.execute(
-            "SELECT COALESCE(MAX(id), 0) AS version FROM industry_import WHERE result = 'ok'"
-        ).fetchone()
-        version = int(row["version"])
-        with _CACHE_LOCK:
-            cached = _CACHE.get(key)
-        if cached is not None and cached[0] == version:
-            return cached[1]
-        loaded = _load(conn, version)
-        with _CACHE_LOCK:
-            _CACHE[key] = (version, loaded)
-        return loaded
-    finally:
-        conn.close()
+    version = industry_store.read_version(meta_dir)
+    with _CACHE_LOCK:
+        cached = _CACHE.get(key)
+    if cached is not None and cached[0] == version:
+        return cached[1]
+    loaded = _load(meta_dir, version)
+    with _CACHE_LOCK:
+        _CACHE[key] = (version, loaded)
+    return loaded
 
 
 def lookup(meta_dir: Path | str, code: str) -> StockIndustry | None:
@@ -160,7 +153,8 @@ def clear_cache() -> None:
         _CACHE.clear()
 
 
-def _load(conn, version: int) -> IndustrySnapshot:
+def _load(meta_dir: Path | str, version: int) -> IndustrySnapshot:
+    node_rows, stock_rows, last = industry_store.read_snapshot(meta_dir)
     nodes = {
         row["code"]: IndustryNode(
             code=row["code"],
@@ -169,16 +163,9 @@ def _load(conn, version: int) -> IndustrySnapshot:
             parent_code=row["parent_code"],
             index_code=row["index_code"],
         )
-        for row in conn.execute("SELECT code, level, name, parent_code, index_code FROM industry_node")
+        for row in node_rows
     }
-    stock_sw3 = {
-        row["code"]: row["sw3_code"]
-        for row in conn.execute("SELECT code, sw3_code FROM stock_industry")
-    }
-    last = conn.execute(
-        "SELECT imported_at, coverage FROM industry_import WHERE result = 'ok'"
-        " ORDER BY id DESC LIMIT 1"
-    ).fetchone()
+    stock_sw3 = {row["code"]: row["sw3_code"] for row in stock_rows}
     return IndustrySnapshot(
         version=version,
         nodes=nodes,
