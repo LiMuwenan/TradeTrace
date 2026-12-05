@@ -50,6 +50,9 @@ def test_metadata_lists_five_presets(local_settings):
     assert items[1]["defaults"] == {"n": 20, "threshold": 15}
     assert items[2]["defaults"] == {"k": 2.5}
     assert items[3]["defaults"] == {"pct": 20, "scope": "market"}
+    # 低估值两个参数的顺序是契约：`pct` 的标签按 scope 变（前 N% / 百分位上限），
+    # 页面按数组顺序出控件，范围必须排在分位之前，否则读起来是「先有阈值再选范围」
+    assert [param["name"] for param in items[3]["params"]] == ["scope", "pct"]
     assert items[4]["defaults"] == {"window": 20, "side": "any"}
     assert [param["name"] for param in items[4]["params"]] == ["window", "side"]
     assert items[4]["params"][0]["options"] == [5, 20, 60]

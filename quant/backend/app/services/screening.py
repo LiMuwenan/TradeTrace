@@ -240,21 +240,23 @@ PRESETS: dict[str, dict] = {
                 ],
             }
         },
-        "defaults": {"pct": VALUE_DEFAULT_PCT, "scope": SCOPE_DEFAULT},
+        "defaults": {"scope": SCOPE_DEFAULT, "pct": VALUE_DEFAULT_PCT},
+        # 范围在前、分位在后：`pct` 的标签按 scope 变（前 N% / 百分位上限），
+        # 先选范围再读阈值才读得通，页面按这个数组顺序出控件
         "params": [
-            {
-                "name": "pct",
-                "label": "分位",
-                "type": "enum",
-                "options": list(VALUE_PCT_OPTIONS),
-                "default": VALUE_DEFAULT_PCT,
-            },
             {
                 "name": "scope",
                 "label": "比较范围",
                 "type": "enum",
                 "options": list(SCOPE_OPTIONS),
                 "default": SCOPE_DEFAULT,
+            },
+            {
+                "name": "pct",
+                "label": "分位",
+                "type": "enum",
+                "options": list(VALUE_PCT_OPTIONS),
+                "default": VALUE_DEFAULT_PCT,
             },
         ],
     },

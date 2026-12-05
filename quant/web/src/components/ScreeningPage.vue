@@ -165,11 +165,22 @@ function parseParam(spec, raw) {
 const thresholdOptions = computed(() => paramOptions(paramSpec('threshold')))
 const kOptions = computed(() => paramOptions(paramSpec('k')))
 const pctOptions = computed(() => paramOptions(paramSpec('pct')))
+// 最宽的一档（30）：空态提示与「放宽一档」按钮都读它，不在页面里再写一遍 30
+const widestPct = computed(() => pctOptions.value.at(-1) ?? 30)
+// 空结果时的「放宽一档」按钮：全市场是「前 N% 分位」，行业内是「百分位上限」，措辞跟着范围走
+const loosePctText = computed(() =>
+  isIndustryScope() ? `把上限放宽到 ${widestPct.value}` : `改用 ${widestPct.value}% 分位`
+)
 
 const emptyHint = computed(() => {
   if (presetId.value === 'volume') return '可以试着降低量比下限。'
   if (presetId.value === 'oversold') return '可以试着降低回撤阈值。'
-  if (presetId.value === 'value') return '可以试试放宽到 30% 分位。'
+  if (presetId.value === 'value') {
+    // 行业内模式下 `pct` 是百分位上限，不是「前 N%」的截断线（术语表：分位 ≠ 百分位）
+    return isIndustryScope()
+      ? `可以试试把行业 PE 百分位上限放宽到 ${widestPct.value}。`
+      : `可以试试放宽到 ${widestPct.value}% 分位。`
+  }
   if (presetId.value === 'ma_touch') return '可以切到「任一」方向，或换一条更短的均线。'
   return '可以试着缩短时间窗。'
 })
@@ -177,7 +188,24 @@ const subtitle = computed(() => {
   if (!result.value) return '按当日收盘数据筛选'
   return `共 ${result.value.total} 只 · 数据日期 ${result.value.tradeDate}`
 })
-const orderText = computed(() => (sortKey.value ? '当前排序' : '按推荐顺序'))
+/** 「升序 / 降序」只写一次：推荐顺序与用户点列头的提示都用它。 */
+function directionText(direction) {
+  return direction === 'asc' ? '升序' : '降序'
+}
+
+/**
+ * 推荐顺序由后端 `ranking` 说明：全市场是 E/P 降序、行业内是行业 PE 百分位升序。
+ * 页面不自己按方案名猜排法——「最便宜的在最前」要能被读出来，而不只是结果恰好如此。
+ */
+const recommendedOrder = computed(() => {
+  const ranking = result.value?.ranking
+  if (!ranking) return '按方案推荐顺序'
+  // 纯拉丁指标名（E/P）与中文之间留空格，`按E/P降序` 挤在一起读不通；
+  // 「行业 PE 百分位」这种中英混排的标签自己带空格，不再额外加
+  const label = /[\u4e00-\u9fff]/.test(ranking.label) ? ranking.label : ` ${ranking.label} `
+  return `按${label}${directionText(ranking.direction)}`
+})
+const orderText = computed(() => (sortKey.value ? '当前排序' : recommendedOrder.value))
 const footerText = computed(() => {
   if (!result.value) return ''
   // 截断条数取响应里的 returned，不在页面里再写一遍 100
@@ -189,10 +217,11 @@ const footerText = computed(() => {
 const universeText = computed(() =>
   result.value ? `从 ${result.value.universeCount} 只中筛出` : ''
 )
+
 const sortSummary = computed(() =>
   sortKey.value
-    ? `已按${SORT_LABELS[sortKey.value]}${sortDir.value === 'asc' ? '升序' : '降序'}`
-    : '按方案推荐顺序'
+    ? `已按${SORT_LABELS[sortKey.value]}${directionText(sortDir.value)}`
+    : recommendedOrder.value
 )
 const sortedItems = computed(() => {
   const items = result.value?.items || []
@@ -415,7 +444,7 @@ async function useLooseK() {
 }
 
 async function useLoosePct() {
-  paramValues.value.pct = pctOptions.value.at(-1) ?? 30
+  paramValues.value.pct = widestPct.value
   await run()
 }
 
@@ -636,13 +665,13 @@ onMounted(initialize)
           改用 {{ thresholdOptions[0] }}% 回撤阈值
         </Button>
         <Button
-          v-else-if="presetId === 'value' && paramValues.pct < (pctOptions.at(-1) ?? 30)"
+          v-else-if="presetId === 'value' && paramValues.pct < widestPct"
           variant="outline"
           size="sm"
           class="mt-4"
           @click="useLoosePct"
         >
-          改用 {{ pctOptions.at(-1) }}% 分位
+          {{ loosePctText }}
         </Button>
         <Button
           v-else-if="presetId === 'ma_touch' && paramValues.side !== 'any'"
@@ -679,7 +708,8 @@ onMounted(initialize)
       </div>
       <div class="max-h-[calc(100vh-20rem)] overflow-auto">
         <table class="w-full min-w-[1120px] text-sm">
-          <thead class="sticky top-0 z-10 border-b bg-secondary text-xs text-muted-foreground">
+          <!-- 表头一律不换行：列一多，`最新价` / `行业 PE 百分位` 会被拆成两行，读起来像两个词 -->
+          <thead class="sticky top-0 z-10 whitespace-nowrap border-b bg-secondary text-xs text-muted-foreground">
             <tr>
               <th class="px-4 py-2.5 text-left font-medium">
                 <button type="button" class="inline-flex items-center gap-1 hover:text-foreground" @click="toggleSort('code')">
@@ -701,12 +731,12 @@ onMounted(initialize)
                   涨跌幅 <span class="text-[10px]">{{ sortMark('pctChg') }}</span>
                 </button>
               </th>
-              <th class="hidden px-4 py-2.5 text-right font-medium lg:table-cell">
+              <th class="px-4 py-2.5 text-right font-medium">
                 <button type="button" class="inline-flex items-center gap-1 hover:text-foreground" @click="toggleSort('amount')">
                   成交额 <span class="text-[10px]">{{ sortMark('amount') }}</span>
                 </button>
               </th>
-              <th class="hidden px-4 py-2.5 text-right font-medium lg:table-cell">
+              <th class="px-4 py-2.5 text-right font-medium">
                 <button type="button" class="inline-flex items-center gap-1 hover:text-foreground" @click="toggleSort('turn')">
                   换手率 <span class="text-[10px]">{{ sortMark('turn') }}</span>
                 </button>
@@ -725,7 +755,9 @@ onMounted(initialize)
               <th class="px-4 py-2.5 text-right font-medium">加入自选</th>
             </tr>
           </thead>
-          <tbody>
+          <!-- 数据格默认不换行（列一多，`5.92 亿` 会在「亿」前断、`2026-12-07` 会折两行）；
+               仅「命中依据」与整行明细是句子，单独放回换行 -->
+          <tbody class="whitespace-nowrap">
             <template v-for="item in sortedItems" :key="item.code">
               <tr
                 class="cursor-pointer border-b hover:bg-accent/40"
@@ -740,12 +772,12 @@ onMounted(initialize)
                 <td class="px-4 py-3 text-right font-mono" :class="quoteClass(item.pctChg)">
                   {{ formatPercent(item.pctChg) }}
                 </td>
-                <td class="hidden px-4 py-3 text-right font-mono lg:table-cell">{{ formatAmount(item.amount) }}</td>
-                <td class="hidden px-4 py-3 text-right font-mono lg:table-cell">{{ formatTurn(item.turn) }}</td>
+                <td class="px-4 py-3 text-right font-mono">{{ formatAmount(item.amount) }}</td>
+                <td class="px-4 py-3 text-right font-mono">{{ formatTurn(item.turn) }}</td>
                 <td class="px-4 py-3 text-right font-mono">
                   {{ item.pePercentile ?? '—' }}
                 </td>
-                <td class="px-4 py-3 text-xs text-muted-foreground">{{ item.evidence }}</td>
+                <td class="whitespace-normal px-4 py-3 text-xs text-muted-foreground">{{ item.evidence }}</td>
                 <td class="hidden px-4 py-3 text-right font-mono text-xs text-muted-foreground lg:table-cell">
                   {{ result.tradeDate }}
                 </td>
@@ -773,7 +805,7 @@ onMounted(initialize)
                 </td>
               </tr>
               <tr v-if="isWhyOpen(item.code)" class="border-b bg-secondary/30">
-                <td colspan="11" class="px-4 py-3">
+                <td colspan="11" class="whitespace-normal px-4 py-3">
                   <WhyDetail :items="item.why" />
                 </td>
               </tr>
