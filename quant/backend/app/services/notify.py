@@ -93,13 +93,38 @@ class AlertNotifier:
         )
 
     def send_report(self, report: dict) -> PushOutcome:
-        """日报：走同一条降级链，但不占每日预警额度（它不是一条预警）。"""
-        return self._deliver(
-            self._config(),
-            {"subject": report_subject(report), "text": report_text(report)},
-            event_id=None,
-            trade_date=str(report.get("tradeDate") or ""),
-        )
+        """日报：1–3 条消息逐条投递，仍走同一条降级链、仍不占每日预警额度。
+
+        配置只读一次；每条独立记日志，某条失败不影响其余继续发。整体成功的判据是
+        **每条都成功**——只要有任意一条没送到，这一天就算没投递，留给补投重发。
+        """
+        config = self._config()
+        trade_date = str(report.get("tradeDate") or "")
+        outcomes = [
+            (
+                message,
+                self._deliver(
+                    config,
+                    {"subject": message["subject"], "text": message["text"]},
+                    event_id=None,
+                    trade_date=trade_date,
+                    label=message["label"],
+                ),
+            )
+            for message in report_messages(report)
+        ]
+
+        failed = [(message, outcome) for message, outcome in outcomes if not outcome.ok]
+        channel = next((outcome.channel for _, outcome in outcomes if outcome.ok), None)
+        if failed:
+            return PushOutcome(
+                ok=False,
+                channel=channel,
+                error="；".join(
+                    f"{message['label']}：{outcome.error}" for message, outcome in failed
+                ),
+            )
+        return PushOutcome(ok=True, channel=channel)
 
     def _deliver(
         self,
@@ -108,12 +133,13 @@ class AlertNotifier:
         *,
         event_id: int | None,
         trade_date: str,
+        label: str | None = None,
     ) -> PushOutcome:
         errors: list[str] = []
         if config.ntfy_ready:
             try:
                 self._ntfy_sender(config, payload)
-                self._log(trade_date, event_id, "ntfy", notify_store.RESULT_OK, None)
+                self._log(trade_date, event_id, "ntfy", notify_store.RESULT_OK, label)
                 return PushOutcome(ok=True, channel="ntfy")
             except Exception as exc:  # 网络、超时、鉴权失败一律降级
                 logger.warning("ntfy 推送失败，尝试邮件兜底：%s", exc)
@@ -123,14 +149,16 @@ class AlertNotifier:
             try:
                 self._email_sender(config, payload)
                 result = notify_store.RESULT_FALLBACK if errors else notify_store.RESULT_OK
-                self._log(trade_date, event_id, "email", result, "；".join(errors) or None)
+                self._log(
+                    trade_date, event_id, "email", result, _detail(label, "；".join(errors))
+                )
                 return PushOutcome(ok=True, channel="email")
             except Exception as exc:
                 logger.warning("邮件发送失败：%s", exc)
                 errors.append(f"邮件：{exc}")
 
         detail = "；".join(errors) or "未配置任何通知通道"
-        self._log(trade_date, event_id, None, notify_store.RESULT_FAILED, detail)
+        self._log(trade_date, event_id, None, notify_store.RESULT_FAILED, _detail(label, detail))
         return PushOutcome(ok=False, error=detail)
 
     def _config(self) -> notify_store.NotificationConfig:
@@ -233,39 +261,233 @@ def _alert_payload(alert: dict) -> dict:
     return {"subject": alert_title(alert), "text": alert_text(alert)}
 
 
-def report_subject(report: dict) -> str:
-    triggers = report.get("triggers") or []
-    return f"{report.get('tradeDate') or ''} 收盘日报（{len(triggers)} 条触发）".strip()
+def _detail(label: str | None, text: str | None) -> str | None:
+    """投递记录的错误摘要前缀上消息名，才能在日志里看出是哪一条出的问题。"""
+    if not label:
+        return text
+    return f"{label}：{text}" if text else label
 
 
-def report_text(report: dict) -> str:
-    """日报正文。手机上看不到 Web，所以「今天到底有没有事」必须一眼能读到。"""
+# --- 日报消息：按「要不要动手」拆成三条（行业维度 08 号实现票） ------------
+
+# 单条推送的字节预算。ntfy 默认单条上限 4096，留出余量；超出就按段落边界续发。
+# 与自建 ntfy 的 `max-message-size` 耦合，调大上限时应改成读配置而不是改这个常量。
+MESSAGE_MAX_BYTES = 3800
+
+# 消息名同时是投递记录里 `detail` 的前缀，日志与正文对得上
+MESSAGE_ACTION = "行动条"
+MESSAGE_WATCH = "观察条"
+MESSAGE_MARKET = "市场条"
+
+
+def report_date(report: dict) -> str:
+    return str(report.get("dataDate") or report.get("tradeDate") or "—")
+
+
+def action_subject(report: dict) -> str:
+    return f"{report_date(report)} 收盘日报"
+
+
+def watch_subject(report: dict) -> str:
+    return f"{report_date(report)} 收盘日报 · 均线与自选"
+
+
+def market_subject(report: dict) -> str:
+    return f"{report_date(report)} 收盘日报 · 行业异动（{len(_moves(report))} 个）"
+
+
+def report_messages(report: dict) -> list[dict]:
+    """把日报拆成 1–3 条消息（超预算时再加续发条），顺序固定 行动 → 观察 → 市场。
+
+    分组依据是收到消息后要做的动作，不是内容主题：行动条出现即代表今天有事，
+    观察条每天必发兼任心跳，市场条与持仓无关、想看才看。
+    """
+    messages: list[dict] = []
+    if (report.get("triggers") or []) or (report.get("nearMisses") or []):
+        messages += _pack(
+            MESSAGE_ACTION, action_subject(report), _header(report), _action_sections(report)
+        )
+
+    messages += _pack(
+        MESSAGE_WATCH,
+        watch_subject(report),
+        _header(report, _count_summary(report)),
+        _watch_sections(report),
+    )
+
+    if _moves(report):
+        messages += _pack(
+            MESSAGE_MARKET, market_subject(report), _header(report), _market_sections(report)
+        )
+    return messages
+
+
+def action_text(report: dict) -> str:
+    """行动条：只装要打开 App 处理的（触发 + 接近阈值）。"""
+    return _render(_header(report), _action_sections(report))
+
+
+def watch_text(report: dict) -> str:
+    """观察条：只需看一眼的（均线到线 + 自选涨跌），每天必发。"""
+    return _render(_header(report, _count_summary(report)), _watch_sections(report))
+
+
+def market_text(report: dict) -> str | None:
+    """市场条：行业异动。没有任何可比的行业时返回 None——不发「行业数据不可用」。"""
+    sections = _market_sections(report)
+    return None if not sections else _render(_header(report), sections)
+
+
+def _count_summary(report: dict) -> str:
+    """行动条被跳过时，「今天有没有事」仍要读得到，所以观察条首行给出计数。"""
+    triggers = len(report.get("triggers") or [])
+    near = len(report.get("nearMisses") or [])
+    return f"触发 {triggers} / 接近 {near}"
+
+
+def _header(report: dict, extra: str | None = None) -> str:
+    line = f"数据日期：{report_date(report)}"
+    return f"{line} · {extra}" if extra else line
+
+
+def _action_sections(report: dict) -> list[list[str]]:
     triggers = report.get("triggers") or []
     near = report.get("nearMisses") or []
-    summary = report.get("watchlistSummary") or {}
-
-    lines = [
-        report_subject(report),
-        "",
-        f"数据日期：{report.get('dataDate') or report.get('tradeDate') or '—'}",
-        "",
-        f"触发（{len(triggers)} 条）",
+    return [
+        [f"触发（{len(triggers)} 条）", *_report_items(triggers)],
+        [f"接近阈值（{len(near)} 条）", *_report_items(near)],
     ]
-    lines.extend(_report_items(triggers))
-    lines.extend(["", f"接近阈值（{len(near)} 条）"])
-    lines.extend(_report_items(near))
-    lines.extend(["", *_ma_section(report.get("maPositions") or {})])
-    lines.extend(
-        [
-            "",
-            f"自选涨跌：{summary.get('total', 0)} 只，"
-            f"涨 {summary.get('up', 0)} / 跌 {summary.get('down', 0)} / 平 {summary.get('flat', 0)}",
-        ]
-    )
+
+
+def _watch_sections(report: dict) -> list[list[str]]:
+    summary = report.get("watchlistSummary") or {}
+    return [
+        _ma_section(report.get("maPositions") or {}),
+        _summary_block(summary),
+    ]
+
+
+def _summary_block(summary: dict) -> list[str]:
+    lines = [
+        f"自选涨跌（{summary.get('total', 0)} 只）",
+        f"涨 {summary.get('up', 0)} / 跌 {summary.get('down', 0)} / 平 {summary.get('flat', 0)}",
+    ]
     if summary.get("suspended"):
         lines.append(f"其中停牌 {summary['suspended']} 只")
-    lines.extend(["", DISCLAIMER])
-    return "\n".join(lines)
+    return lines
+
+
+def _moves(report: dict) -> list[dict]:
+    block = report.get("industryMoves") or {}
+    if block.get("unavailable"):
+        return []
+    return [item for item in block.get("items") or [] if item.get("pct") is not None]
+
+
+def _market_sections(report: dict) -> list[list[str]]:
+    items = _moves(report)
+    if not items:
+        return []
+    return [[f"行业异动（{len(items)} 个）", *(_move_line(item) for item in items)]]
+
+
+def _move_line(item: dict) -> str:
+    return (
+        f"- {item.get('name') or ''} {float(item['pct']):+.2f}%，"
+        f"上涨 {item.get('upCount', 0)}/{item.get('sampleCount', 0)}"
+    )
+
+
+def _render(header: str, blocks: list[list[str]]) -> str:
+    return "\n\n".join([header, *("\n".join(block) for block in blocks)])
+
+
+def _bytes(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def _pack(
+    label: str,
+    subject: str,
+    header: str,
+    blocks: list[list[str]],
+    *,
+    limit: int = MESSAGE_MAX_BYTES,
+) -> list[dict]:
+    """按字节预算切成若干条；除第一条外主题加「（续）」，正文仍以数据日期开头。"""
+    if not blocks:
+        return []
+    return [
+        {
+            "label": label if index == 0 else f"{label}（续）",
+            "subject": subject if index == 0 else f"{subject}（续）",
+            "text": _render(header, chunk),
+        }
+        for index, chunk in enumerate(_chunk(header, blocks, limit))
+    ]
+
+
+def _chunk(header: str, blocks: list[list[str]], limit: int) -> list[list[list[str]]]:
+    """整条放得下就一条；放不下按段落边界切，一段都放不下才进 `_split_block`。"""
+    chunks: list[list[list[str]]] = []
+    pending: list[list[str]] = []
+
+    def fits(block: list[str]) -> bool:
+        return _bytes(_render(header, [*pending, block])) <= limit
+
+    for block in blocks:
+        if fits(block):
+            pending.append(block)
+            continue
+        if pending:
+            chunks.append(pending)
+            pending = []
+        for part in _split_block(block, header, limit):
+            if pending and not fits(part):
+                chunks.append(pending)
+                pending = []
+            pending.append(part)
+    if pending:
+        chunks.append(pending)
+    return chunks or [[]]
+
+
+def _split_block(block: list[str], header: str, limit: int) -> list[list[str]]:
+    """单段自身超限：先在行边界对半切，切到只剩一行才按字符切（永不切出半个汉字）。"""
+    if _bytes(_render(header, [block])) <= limit:
+        return [block]
+
+    if len(block) == 1:  # 没有段标题的裸行
+        return [[piece] for piece in _char_chunks(block[0], limit)]
+
+    title, lines = block[0], block[1:]
+    if len(lines) == 1:
+        budget = limit - _bytes(_render(header, [[title]])) - 1
+        return [[title, piece] for piece in _char_chunks(lines[0], budget)]
+
+    half = len(lines) // 2
+    return [
+        *_split_block([title, *lines[:half]], header, limit),
+        *_split_block([title, *lines[half:]], header, limit),
+    ]
+
+
+def _char_chunks(text: str, budget: int) -> list[str]:
+    """按字符累计切分，保证每片都落在完整字符之间。"""
+    budget = max(budget, 1)
+    chunks: list[str] = []
+    current: list[str] = []
+    size = 0
+    for char in text:
+        width = len(char.encode("utf-8"))
+        if current and size + width > budget:
+            chunks.append("".join(current))
+            current, size = [], 0
+        current.append(char)
+        size += width
+    if current:
+        chunks.append("".join(current))
+    return chunks
 
 
 REPORT_MAX_ITEMS = 20

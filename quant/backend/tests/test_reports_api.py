@@ -244,31 +244,42 @@ def test_bad_paging_is_400(local_settings):
     assert client.get("/api/v1/reports", params={"pageSize": 0}).status_code == 400
 
 
-def test_report_text_is_self_contained(local_settings, tmp_path):
+def test_report_messages_are_self_contained(local_settings, tmp_path):
     rows, rule_id = seed(local_settings, tmp_path, [10, 10, 10, 9.8])
     add_trigger(local_settings, rule_id, rows[-1]["date"])
     content = generate(make_client(local_settings), rows[-1]["date"])["report"]
 
-    text = notify.report_text(content)
+    messages = notify.report_messages(content)
+    text = "\n".join(message["text"] for message in messages)
 
     assert rows[-1]["date"] in text
     assert CODE in text
     assert "均线 2 日" in text
-    assert "不构成投资建议" in text
+    # 免责只在页面：三条消息里一句都不重复
+    assert "不构成投资建议" not in text
 
 
-def test_report_text_says_no_trigger_explicitly(local_settings, tmp_path):
-    rows, _ = seed(local_settings, tmp_path, [10, 10, 10])
+def test_silent_report_says_zero_counts_explicitly(local_settings, tmp_path):
+    """行动条被跳过时，观察条首行仍要让「今天有没有事」可读。"""
+    rows, _ = seed(local_settings, tmp_path, [10, 10, 10, 5])  # 既没触发也没接近
 
-    text = notify.report_text(generate(make_client(local_settings), rows[-1]["date"])["report"])
+    content = generate(make_client(local_settings), rows[-1]["date"])["report"]
 
-    assert "无" in text
+    messages = notify.report_messages(content)
+    assert [message["label"] for message in messages] == ["观察条"]
+    assert "触发 0 / 接近 0" in messages[0]["text"]
 
 
-def test_report_subject_carries_count(local_settings, tmp_path):
+def test_watch_subject_names_the_message_while_the_body_carries_the_counts(
+    local_settings, tmp_path
+):
     rows, rule_id = seed(local_settings, tmp_path, [10, 10, 10, 9.8])
     add_trigger(local_settings, rule_id, rows[-1]["date"])
 
     content = generate(make_client(local_settings), rows[-1]["date"])["report"]
 
-    assert notify.report_subject(content) == f"{rows[-1]['date']} 收盘日报（1 条触发）"
+    messages = {message["label"]: message for message in notify.report_messages(content)}
+    assert messages["行动条"]["subject"] == f"{rows[-1]['date']} 收盘日报"
+    assert messages["观察条"]["subject"] == f"{rows[-1]['date']} 收盘日报 · 均线与自选"
+    assert "触发 1 / 接近 1" in messages["观察条"]["text"]
+    assert "触发（1 条）" in messages["行动条"]["text"]

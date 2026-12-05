@@ -459,16 +459,16 @@ def ma_report(items: list[dict]) -> dict:
         ("touch_down", "下探回升"),
     ],
 )
-def test_report_text_names_each_ma_touch_direction(touch_type, label):
-    text = notify.report_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, touch_type)])]))
+def test_watch_text_names_each_ma_touch_direction(touch_type, label):
+    text = notify.watch_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, touch_type)])]))
 
     assert f"MA20 {label}" in text
     # 四态各带方向，不能退化成笼统的「触及」
     assert "触及" not in text
 
 
-def test_report_text_merges_parallel_moving_averages_into_one_line():
-    text = notify.report_text(
+def test_watch_text_merges_parallel_moving_averages_into_one_line():
+    text = notify.watch_text(
         ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "cross_up"), ma_touch(5, "cross_up")])])
     )
 
@@ -478,8 +478,8 @@ def test_report_text_merges_parallel_moving_averages_into_one_line():
     assert text.count(CODE) == 1
 
 
-def test_report_text_keeps_directions_apart_for_one_stock():
-    text = notify.report_text(
+def test_watch_text_keeps_directions_apart_for_one_stock():
+    text = notify.watch_text(
         ma_report(
             [ma_item(CODE, "浦发银行", [ma_touch(5, "touch_down"), ma_touch(20, "cross_up")])]
         )
@@ -490,30 +490,30 @@ def test_report_text_keeps_directions_apart_for_one_stock():
     assert "MA20 上穿" in line
 
 
-def test_report_text_caps_ma_lines_at_twenty_and_points_to_web():
+def test_watch_text_caps_ma_lines_at_twenty_and_points_to_web():
     items = [
         ma_item(f"sh.60{index:04d}", "股票", [ma_touch(20, "cross_up")]) for index in range(25)
     ]
 
-    text = notify.report_text(ma_report(items))
+    text = notify.watch_text(ma_report(items))
 
     assert text.count("\n- sh.60") == notify.REPORT_MAX_ITEMS
     assert "另有 5 条，见 Web" in text
 
 
-def test_report_text_says_no_ma_touch_in_a_single_line():
-    text = notify.report_text(ma_report([]))
+def test_watch_text_says_no_ma_touch_in_a_single_line():
+    text = notify.watch_text(ma_report([]))
 
     assert "今日无到线" in text
     # 「暂无数据」会被读成投递失败或数据缺失
     assert "暂无数据" not in text
 
 
-def test_report_text_ma_line_carries_deviation_and_streak_side():
-    above = notify.report_text(
+def test_watch_text_ma_line_carries_deviation_and_streak_side():
+    above = notify.watch_text(
         ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "touch_down", streak=3)])])
     )
-    below = notify.report_text(
+    below = notify.watch_text(
         ma_report(
             [
                 ma_item(
@@ -529,28 +529,29 @@ def test_report_text_ma_line_carries_deviation_and_streak_side():
     assert "收盘 -0.80%（连续 1 天在下方）" in below
 
 
-def test_report_text_ma_section_has_count_and_disclaimer():
-    text = notify.report_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "cross_up")])]))
+def test_watch_text_ma_section_has_count_and_data_date_without_disclaimer():
+    """推送不再逐条重复免责（08 号实现票）；免责的家在页面。"""
+    text = notify.watch_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, "cross_up")])]))
 
     assert "均线到线（1 条）" in text
-    assert "2026-06-11" in text
-    assert "不构成投资建议" in text
+    assert text.splitlines()[0].startswith("数据日期：2026-06-11")
+    assert "不构成投资建议" not in text
 
 
 @pytest.mark.parametrize("touch_type", ["cross_up", "cross_down", "touch_up", "touch_down"])
 def test_ma_touch_wording_states_facts_only(touch_type):
-    text = notify.report_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, touch_type)])]))
+    text = notify.watch_text(ma_report([ma_item(CODE, "浦发银行", [ma_touch(20, touch_type)])]))
 
     for banned in ("支撑", "压力", "买点", "有效突破"):
         assert banned not in text
 
 
-def test_report_text_says_ma_data_unavailable_instead_of_no_touch():
+def test_watch_text_says_ma_data_unavailable_instead_of_no_touch():
     """数据不可用时不能写「今日无到线」：那是「算过了，一条都没有」的说法。"""
     report = ma_report([])
     report["maPositions"] = {"tradeDate": "2026-06-11", "items": [], "unavailable": True}
 
-    text = notify.report_text(report)
+    text = notify.watch_text(report)
 
     assert "均线数据不可用" in text
     assert "今日无到线" not in text
