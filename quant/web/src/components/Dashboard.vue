@@ -4,11 +4,11 @@ import { useRouter } from 'vue-router'
 import { AccordionContent, AccordionHeader, AccordionItem, AccordionRoot, AccordionTrigger } from 'reka-ui'
 import {
   Activity, ChevronDown, ChevronRight, CircleHelp, Database, Home, LifeBuoy, Menu,
-  RefreshCw, Search, Settings2, Star,
+  RefreshCw, Search, Settings2, Star, Upload,
 } from 'lucide-vue-next'
 import {
-  addToWatchlist, fetchAlerts, fetchDataStatus, fetchHealth, fetchWatchlist,
-  removeFromWatchlist, searchStocks, startIndexHistory,
+  addToWatchlist, commitIndustryImport, fetchAlerts, fetchDataStatus, fetchHealth,
+  fetchWatchlist, previewIndustryImport, removeFromWatchlist, searchStocks, startIndexHistory,
 } from '../api/client'
 import { cn } from '../lib/utils'
 import Badge from './ui/Badge.vue'
@@ -86,6 +86,108 @@ const lastImport = computed(() => {
 })
 
 const missingDates = computed(() => status.value?.missingDates || [])
+
+// --- 行业分类上传（04 号票）-----------------------------------------------
+// 上传 -> 预览 -> 确认三步都在这一个分区里完成：预览不写库，取消/关掉不留副作用
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+const fileInput = ref(null)
+const importBusy = ref(false)
+const importError = ref('')
+const importNotice = ref('')
+// 后端 ImportResult 原样保存：result=ok 时渲染 preview，result=failed 时渲染 errors
+const importResult = ref(null)
+const pickedFile = ref(null)
+
+const industry = computed(() => status.value?.industry ?? null)
+const preview = computed(() => (importResult.value?.result === 'ok' ? importResult.value.preview : null))
+const importErrors = computed(() =>
+  importResult.value?.result === 'failed' ? importResult.value.errors || [] : []
+)
+const coverageDelta = computed(() => {
+  const delta = preview.value?.coverageDelta
+  if (delta === null || delta === undefined) return ''
+  if (delta === 0) return '（与上次相同）'
+  return delta > 0 ? `（+${delta}）` : `（${delta}）`
+})
+
+function openFilePicker() {
+  fileInput.value?.click()
+}
+
+async function onFilePicked(event) {
+  const file = event.target.files?.[0]
+  // 清掉 value，才能再选同一个文件（重新预览）
+  event.target.value = ''
+  if (!file) return
+
+  importError.value = ''
+  importNotice.value = ''
+  importResult.value = null
+  if (!file.name.toLowerCase().endsWith('.xlsx')) {
+    importError.value = '只支持 .xlsx 工作簿；.xls 请先在 Excel 里另存为 .xlsx 再上传'
+    return
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    importError.value = `文件 ${(file.size / 1024 / 1024).toFixed(1)} MB，超过 5 MB 上限，请确认没有选到别的表格`
+    return
+  }
+
+  pickedFile.value = file
+  importBusy.value = true
+  try {
+    importResult.value = await previewIndustryImport(file)
+  } catch (err) {
+    pickedFile.value = null
+    importError.value = err.message
+  } finally {
+    importBusy.value = false
+  }
+}
+
+async function confirmImport() {
+  if (!pickedFile.value || importBusy.value) return
+  importBusy.value = true
+  importError.value = ''
+  try {
+    const result = await commitIndustryImport(pickedFile.value)
+    if (result.result !== 'ok') {
+      // 结构问题在确认时才暴露（文件在预览后被改过）：照旧逐条列出来，不假装成功
+      importResult.value = result
+      return
+    }
+    importResult.value = null
+    pickedFile.value = null
+    importNotice.value = result.duplicate
+      ? '这份文件与库内快照相同，没有重复写入'
+      : `已导入 ${result.preview?.writtenRows ?? 0} 只归属`
+    await refreshStatus()
+  } catch (err) {
+    importError.value = err.message
+  } finally {
+    importBusy.value = false
+  }
+}
+
+function cancelImport() {
+  importResult.value = null
+  pickedFile.value = null
+  importError.value = ''
+  importNotice.value = ''
+}
+
+/** 导入成功后只重取状态：分类导入时间与覆盖数就地更新，不刷新整页。 */
+async function refreshStatus() {
+  try {
+    status.value = await fetchDataStatus()
+  } catch (err) {
+    importError.value = `状态刷新失败：${err.message}`
+  }
+}
+
+function levelSummary(counts) {
+  if (!counts) return ''
+  return `一级 ${counts.sw1 ?? 0} · 二级 ${counts.sw2 ?? 0} · 三级 ${counts.sw3 ?? 0}`
+}
 
 const stats = computed(() => [
   { label: '已归档行数', value: status.value ? status.value.totalRows.toLocaleString() : '—', icon: Database },
@@ -395,6 +497,98 @@ onMounted(() => {
                     <span v-if="missingDates.length > 12" class="text-xs text-muted-foreground">还有 {{ missingDates.length - 12 }} 个</span>
                   </template>
                 </span>
+              </div>
+
+              <div class="flex flex-wrap gap-4 px-5 py-3">
+                <span class="w-28 shrink-0 text-sm text-muted-foreground">行业分类</span>
+                <div class="flex-1 space-y-2">
+                  <p class="text-sm">
+                    <template v-if="industry">
+                      导入于 <span class="font-mono">{{ String(industry.importedAt || '').slice(0, 10) }}</span>
+                      · 覆盖 <span class="font-mono">{{ industry.coverage }}</span> 只
+                    </template>
+                    <span v-else class="text-muted-foreground">
+                      尚未导入——温度页、筛选的「行业内」范围与日报的行业段都读这一份归属
+                    </span>
+                  </p>
+
+                  <div class="flex flex-wrap items-center gap-2">
+                    <input ref="fileInput" type="file" accept=".xlsx" class="hidden" @change="onFilePicked" />
+                    <Button variant="outline" size="sm" :disabled="importBusy" @click="openFilePicker">
+                      <Upload class="h-3.5 w-3.5" />
+                      {{ importBusy ? '处理中…' : importResult ? '换一份文件' : '上传行业分类' }}
+                    </Button>
+                    <span class="text-xs text-muted-foreground">.xlsx，≤ 5 MB；先预览，确认后才写库</span>
+                  </div>
+
+                  <p v-if="importError" class="text-sm text-destructive">{{ importError }}</p>
+                  <p v-if="importNotice" class="text-sm text-success">{{ importNotice }}</p>
+
+                  <div v-if="preview" class="rounded-lg border p-3 text-sm">
+                    <div class="flex flex-wrap items-baseline justify-between gap-2">
+                      <span class="font-medium">{{ preview.fileName }}</span>
+                      <span class="text-xs text-muted-foreground">
+                        文件 {{ preview.fileRows }} 行 · 写入 {{ preview.writtenRows }} 只
+                      </span>
+                    </div>
+
+                    <dl class="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-4">
+                      <div>
+                        <dt class="text-muted-foreground">新增</dt>
+                        <dd class="font-mono">{{ preview.added }}</dd>
+                      </div>
+                      <div>
+                        <dt class="text-muted-foreground">变更</dt>
+                        <dd class="font-mono">{{ preview.changed }}</dd>
+                      </div>
+                      <div>
+                        <dt class="text-muted-foreground">消失</dt>
+                        <dd class="font-mono">{{ preview.removed }}</dd>
+                      </div>
+                      <div>
+                        <dt class="text-muted-foreground">覆盖数</dt>
+                        <dd class="font-mono">
+                          {{ preview.coverage }}<span class="text-muted-foreground">{{ coverageDelta }}</span>
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <p class="mt-2 text-xs text-muted-foreground">{{ levelSummary(preview.levelCounts) }}</p>
+
+                    <ul v-if="preview.warnings.length" class="mt-2 space-y-1 text-xs text-warning">
+                      <li v-for="(warning, index) in preview.warnings" :key="`w-${index}`">
+                        [{{ warning.code }}] {{ warning.message }}
+                        <span v-if="warning.location" class="text-muted-foreground">（{{ warning.location }}）</span>
+                      </li>
+                      <li v-if="preview.warningCount > preview.warnings.length" class="text-muted-foreground">
+                        另有 {{ preview.warningCount - preview.warnings.length }} 条，见审计记录
+                      </li>
+                    </ul>
+
+                    <div class="mt-3 flex items-center gap-2">
+                      <Button size="sm" :disabled="importBusy" @click="confirmImport">
+                        {{ importBusy ? '写入中…' : '确认导入' }}
+                      </Button>
+                      <Button variant="ghost" size="sm" :disabled="importBusy" @click="cancelImport">取消</Button>
+                    </div>
+                  </div>
+
+                  <div v-if="importErrors.length" class="rounded-lg border border-destructive p-3 text-sm">
+                    <p class="font-medium text-destructive">
+                      这份工作簿有 {{ importResult.errorCount }} 处结构问题，整批未导入（旧快照仍在）
+                    </p>
+                    <ul class="mt-2 space-y-1 text-xs">
+                      <li v-for="(issue, index) in importErrors" :key="`e-${index}`">
+                        <span class="font-mono text-destructive">[{{ issue.code }}]</span> {{ issue.message }}
+                        <span v-if="issue.location" class="text-muted-foreground">（{{ issue.location }}）</span>
+                      </li>
+                      <li v-if="importResult.errorCount > importErrors.length" class="text-muted-foreground">
+                        另有 {{ importResult.errorCount - importErrors.length }} 条
+                      </li>
+                    </ul>
+                    <Button variant="ghost" size="sm" class="mt-2" @click="cancelImport">关闭</Button>
+                  </div>
+                </div>
               </div>
             </CardContent>
           </Card>

@@ -16,6 +16,8 @@ dependencies = [
     "baostock>=0.8.9",
     # 行业分类工作簿只读加载（.xlsx）；应用代码只用读接口，不做 Excel 写入
     "openpyxl>=3.1",
+    # Web 上传工作簿用 multipart/form-data；FastAPI 解析表单需要它
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]

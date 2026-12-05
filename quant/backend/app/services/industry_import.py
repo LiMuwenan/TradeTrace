@@ -173,6 +173,8 @@ class ImportResult:
     errors: tuple[ImportIssue, ...] = ()
     error_total: int = 0
     audit: dict | None = None
+    # 同一份文件已经在库里：没有写第二次，也没有留第二条审计（Web 双击「确认导入」）
+    duplicate: bool = False
 
     @property
     def ok(self) -> bool:
@@ -182,6 +184,7 @@ class ImportResult:
         return {
             "result": self.result,
             "dryRun": self.dry_run,
+            "duplicate": self.duplicate,
             "preview": None if self.preview is None else self.preview.as_dict(),
             "errors": [issue.as_dict() for issue in self.errors],
             "errorCount": self.error_total,
@@ -196,11 +199,15 @@ def import_industry(
     dry_run: bool = False,
     file_bytes: bytes | None = None,
     file_name: str | None = None,
+    skip_duplicate: bool = False,
 ) -> ImportResult:
     """导入一份行业分类工作簿。
 
     `file_bytes` 为 None 时读 `settings.industry_file`（CLI 的默认路径）；Web 上传直接传字节。
     `dry_run=True` 只解析与预览，不写库、不留审计——预演不是一次导入尝试。
+    `skip_duplicate=True` 时，若库内当前快照就来自同一份文件（sha256 相同），直接返回
+    `duplicate=True`：Web 的「确认导入」被双击时不该产生第二条审计、第二次整表替换。
+    CLI 不开这个开关——每次命令行导入都是一次显式的尝试，留痕比省事重要。
     """
     if source not in SOURCES:
         raise ValueError(f"source 只能是 {'/'.join(SOURCES)}，当前为 {source!r}")
@@ -223,6 +230,9 @@ def import_industry(
                 [ImportIssue("E7", f"文件超过 {MAX_FILE_BYTES // (1024 * 1024)} MB 上限")]
             ),
         )
+
+    if skip_duplicate and not dry_run and _last_success_sha256(settings) == _digest(data):
+        return ImportResult(result="ok", dry_run=False, duplicate=True)
 
     try:
         plan = _parse_workbook(data, quote_codes=_quote_codes(settings))
@@ -376,6 +386,33 @@ def _previous_state(settings: Settings) -> tuple[Mapping[str, str], int | None]:
     return view.stock_sw3, previous_coverage
 
 
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _last_success_sha256(settings: Settings) -> str | None:
+    """最近一次成功导入的文件哈希；没导过为 None。
+
+    用它判断「这份文件是不是已经在库里」：比时间窗可靠，也不用猜用户是不是双击了。
+    读不出（meta.db 不可读）时按「没导过」处理——宁可多写一次，也不能把该导的挡掉。
+    """
+    try:
+        conn = connect(settings.meta_dir)
+    except sqlite3.Error:
+        logger.warning("读取行业导入审计失败，按首次导入处理", exc_info=True)
+        return None
+    try:
+        row = conn.execute(
+            "SELECT sha256 FROM industry_import WHERE result = 'ok' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    except sqlite3.Error:
+        logger.warning("读取行业导入审计失败，按首次导入处理", exc_info=True)
+        return None
+    finally:
+        conn.close()
+    return None if row is None else row["sha256"]
+
+
 def _diff(current: Mapping[str, str], new: Mapping[str, str]) -> tuple[int, int, int]:
     added = sum(1 for code in new if code not in current)
     removed = sum(1 for code in current if code not in new)
@@ -422,7 +459,7 @@ def _audit_row(
         "imported_at": now_iso(settings.timezone),
         "source": source,
         "file_name": file_name,
-        "sha256": hashlib.sha256(data).hexdigest(),
+        "sha256": _digest(data),
         "file_rows": file_rows,
         "written_rows": written_rows,
         "warning_count": len(warnings),

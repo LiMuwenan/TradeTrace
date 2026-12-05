@@ -43,6 +43,44 @@ export function fetchDataStatus() {
   return request('/data/status')
 }
 
+// --- 行业分类上传（04 号票）-----------------------------------------------
+
+/**
+ * multipart 上传：与 `request` 共用解包与错误口径，但不设 JSON 头——
+ * 浏览器要自己带 boundary，手写 Content-Type 会让后端解析不出文件。
+ */
+async function upload(path, file) {
+  const form = new FormData()
+  form.append('file', file)
+  let response
+  try {
+    response = await fetch(`${BASE_URL}${path}`, { method: 'POST', body: form })
+  } catch {
+    throw new ApiError('无法连接后端服务，请确认服务已启动', 0)
+  }
+
+  let body
+  try {
+    body = await response.json()
+  } catch {
+    throw new ApiError(`响应不是合法 JSON（HTTP ${response.status}）`, response.status)
+  }
+  if (!response.ok || body.code !== 0) {
+    throw new ApiError(body.message || `请求失败（HTTP ${response.status}）`, response.status)
+  }
+  return body.data
+}
+
+/** 只看会发生什么：不写库、不留审计。结构错误也走 200，结果里带 E1–E7 清单。 */
+export function previewIndustryImport(file) {
+  return upload('/industries/import/preview', file)
+}
+
+/** 确认导入：整表替换。同一份文件重复确认只会返回 `duplicate: true`。 */
+export function commitIndustryImport(file) {
+  return upload('/industries/import', file)
+}
+
 export function fetchWatchlist() {
   return request('/watchlist')
 }
