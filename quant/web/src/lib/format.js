@@ -7,6 +7,18 @@ export function quoteClass(value) {
   return 'text-flat'
 }
 
+/**
+ * 染色格底上的涨跌色：比 quoteClass 深一档（`--up-ink` / `--down-ink`）。
+ * 格底已经染了色，原色压上去对比度会掉到 4:1 以下。
+ */
+export function quoteInkTone(value) {
+  if (isMissing(value)) return 'text-muted-foreground'
+  const number = Number(value)
+  if (number > 0.005) return 'text-up-ink'
+  if (number < -0.005) return 'text-down-ink'
+  return 'text-flat'
+}
+
 export function formatPrice(value) {
   return isMissing(value) ? '—' : Number(value).toFixed(2)
 }

@@ -7,6 +7,7 @@ import NotificationSettingsPage from './components/NotificationSettingsPage.vue'
 import RulesPage from './components/RulesPage.vue'
 import ScreeningPage from './components/ScreeningPage.vue'
 import MaPositionsPage from './components/MaPositionsPage.vue'
+import IndustryHeatPage from './components/IndustryHeatPage.vue'
 import GlossaryPage from './components/GlossaryPage.vue'
 import ReportsPage from './components/ReportsPage.vue'
 import ReportDetailPage from './components/ReportDetailPage.vue'
@@ -26,6 +27,7 @@ const routes = [
   { path: '/rules', name: 'rules', component: RulesPage },
   { path: '/screen', name: 'screen', component: ScreeningPage },
   { path: '/ma', name: 'ma-positions', component: MaPositionsPage },
+  { path: '/industry', name: 'industry-heat', component: IndustryHeatPage },
   { path: '/glossary', name: 'glossary', component: GlossaryPage },
   { path: '/stocks/:code', name: 'stock-detail', component: StockDetailPage, props: true },
   { path: '/reports', name: 'reports', component: ReportsPage },

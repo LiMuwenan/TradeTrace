@@ -152,6 +152,16 @@ export function fetchScreenings() {
   return request('/screenings')
 }
 
+// --- 行业温度（02 号票）---------------------------------------------------
+
+/**
+ * 31 个一级行业的当日 / 5 日 / 20 日等权读数，附带数据日期与分类导入元数据。
+ * 分类没导时 `items` 为空、`classification` 为 null（不是 404）；当日行情没入库才是 404。
+ */
+export function fetchIndustries() {
+  return request('/industries')
+}
+
 // --- 术语表（01 号票）-----------------------------------------------------
 
 /** 术语正文只在后端存一份，规则/筛选说明里的术语都链到这里的锚点。 */

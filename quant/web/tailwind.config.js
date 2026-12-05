@@ -52,6 +52,9 @@ export default {
         up: 'hsl(var(--up))',
         down: 'hsl(var(--down))',
         flat: 'hsl(var(--flat))',
+        // 染色格底上的数字专用：比 --up / --down 深一档
+        'up-ink': 'hsl(var(--up-ink))',
+        'down-ink': 'hsl(var(--down-ink))',
         success: {
           DEFAULT: 'hsl(var(--success))',
           soft: 'hsl(var(--success-soft))',

@@ -274,6 +274,30 @@ class ParquetStore:
         frame = self._query(f"SELECT DISTINCT date FROM {self._read_sql()} ORDER BY date")
         return set(frame["date"].tolist())
 
+    def bar_counts(self, end_date: str) -> dict[str, int]:
+        """截至 `end_date`（含）每只标的的有效 K 线根数（`tradestatus = 1` 的行）。
+
+        行业聚合用它判「库内 K 线 ≥ 60 根」。刻意不按窗口内的行数近似：窗口行数等于
+        「最近 N 个交易日一天没停牌」，会把历史上停过一天的票挡在外面。
+        """
+        try:
+            files = self.year_files()
+        except OSError as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        if not files:
+            return {}
+        sql = f"""
+            SELECT code, count(*) AS bars
+            FROM {self._read_sql()}
+            WHERE date <= ? AND tradestatus = 1
+            GROUP BY code
+        """
+        try:
+            frame = self._query(sql, [end_date])
+        except (duckdb.Error, OSError) as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        return {str(row.code): int(row.bars) for row in frame.itertuples(index=False)}
+
     def _read_sql(self) -> str:
         glob = str(self.root / "*.parquet").replace("\\", "/").replace("'", "''")
         return f"read_parquet('{glob}', union_by_name = true)"

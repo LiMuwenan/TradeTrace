@@ -1,0 +1,86 @@
+{
+  "main": {
+    "url": "http://127.0.0.1:8765/industry",
+    "subtitle": "31 个一级行业 · 当日 / 5 日 / 20 日 · 数据日期 2026-11-30 · 分类导入于 2026-12-05 · 覆盖 5216 只",
+    "rowCount": 31,
+    "firstRow": "1 煤炭 740000 +0.41% +0.26% +1.26% 45% 0.66% 33",
+    "tableHeight": 710,
+    "viewport": {
+      "w": 1440,
+      "h": 900
+    },
+    "docOverflow": 73,
+    "cardOverflow": 0,
+    "rankHeader": "#",
+    "heatCells": 93,
+    "errorBar": false
+  },
+  "sort5d": {
+    "label": "5 日 ↕",
+    "state": {
+      "url": "http://127.0.0.1:8765/industry?sort=5d",
+      "firstRow": "银行 480000 +0.25% +0.74% +0.27% 52% 0.73% 42",
+      "headerRank": "行业",
+      "sortedHeader": "5 日 ↓"
+    }
+  },
+  "sort5dAsc": {
+    "url": "http://127.0.0.1:8765/industry?sort=5d&dir=asc",
+    "firstRow": "美容护理 770000 -0.37% -1.19% -0.69% 50% 0.50% 28"
+  },
+  "afterReload": {
+    "url": "http://127.0.0.1:8765/industry?sort=5d&dir=asc",
+    "firstRow": "美容护理 770000 -0.37% -1.19% -0.69% 50% 0.50% 28"
+  },
+  "04-glossary-percentile": {
+    "url": "http://127.0.0.1:8765/glossary#percentile",
+    "found": true,
+    "term": "百分位",
+    "highlighted": true,
+    "inViewport": true,
+    "related": [
+      "分位",
+      "行业 PE 百分位",
+      "E/P"
+    ]
+  },
+  "05-glossary-industry-pe-percentile": {
+    "url": "http://127.0.0.1:8765/glossary#industry-pe-percentile",
+    "found": true,
+    "term": "行业 PE 百分位",
+    "highlighted": true,
+    "inViewport": true,
+    "related": [
+      "百分位",
+      "分位",
+      "亏损股"
+    ]
+  },
+  "06-glossary-loss-making-stock": {
+    "url": "http://127.0.0.1:8765/glossary#loss-making-stock",
+    "found": true,
+    "term": "亏损股",
+    "highlighted": true,
+    "inViewport": true,
+    "related": [
+      "百分位",
+      "行业 PE 百分位"
+    ]
+  },
+  "nav": {
+    "order": [
+      "控制台",
+      "服务状态",
+      "自选",
+      "股票筛选",
+      "均线位置",
+      "行业温度",
+      "数据状态",
+      "运行记录",
+      "规则"
+    ],
+    "active": [
+      "行业温度"
+    ]
+  }
+}
