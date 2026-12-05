@@ -46,13 +46,22 @@ def book_bytes(stocks: list[tuple]) -> bytes:
         book,
         "二级行业",
         ["sw1", "sw2", "sw2_code"],
-        [("农林牧渔", "种植业", "110100"), ("银行", "股份制银行Ⅱ", "480100")],
+        [
+            ("农林牧渔", "种植业", "110100"),
+            ("银行", "股份制银行Ⅱ", "480100"),
+            # 第二个二级一行股票都没有：二级清单要照常列出并标样本不足
+            ("银行", "国有大型银行Ⅱ", "480200"),
+        ],
     )
     _sheet(
         book,
         "三级行业",
         ["sw1", "sw2", "sw3", "sw3_code"],
-        [("农林牧渔", "种植业", "种子", "110101"), ("银行", "股份制银行Ⅱ", "股份制银行Ⅲ", "480301")],
+        [
+            ("农林牧渔", "种植业", "种子", "110101"),
+            ("银行", "股份制银行Ⅱ", "股份制银行Ⅲ", "480301"),
+            ("银行", "国有大型银行Ⅱ", "国有大型银行Ⅲ", "480201"),
+        ],
     )
     _sheet(
         book,
@@ -242,3 +251,97 @@ def test_only_level_one_industries_are_returned(local_settings):
 
     assert set(items) == {"110000", "480000"}
     assert items["480000"]["name"] == "银行"
+
+
+# ------------------------------------------------------------ 二级下钻（03 号票）
+
+
+def _detail(settings, code: str) -> dict:
+    response = _client(settings).get(f"/api/v1/industries/{code}")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["code"] == 0
+    return body["data"]
+
+
+def test_detail_lists_every_child_of_the_industry(local_settings):
+    seed(local_settings)
+
+    data = _detail(local_settings, "480000")
+
+    assert [item["code"] for item in data["items"]] == ["480100", "480200"]
+    assert data["items"][0]["name"] == "股份制银行Ⅱ"
+    assert data["tradeDate"] == _detail(local_settings, "480000")["tradeDate"]
+
+
+def test_detail_parent_row_equals_panorama_row(local_settings):
+    """点进去看到的「银行」必须与全景里那一行逐字相等——同一份聚合，不另算一次。"""
+    seed(local_settings)
+    panorama = _items(local_settings)["480000"]
+
+    data = _detail(local_settings, "480000")
+
+    assert data["industry"] == panorama
+    # 二级样本加总等于一级样本：同一批股票只是换了分组键
+    assert sum(item["sampleCount"] for item in data["items"]) == panorama["sampleCount"]
+
+
+def test_detail_keeps_child_without_samples_and_marks_it_insufficient(local_settings):
+    seed(local_settings)
+
+    children = {item["code"]: item for item in _detail(local_settings, "480000")["items"]}
+
+    empty = children["480200"]
+    assert empty["sampleCount"] == 0
+    assert empty["insufficient"] is True
+    assert empty["pct"] == {"d1": None, "d5": None, "d20": None}
+    # 没有样本就没有成交额，占比是 0 而不是 null（null 表示「算不出来」）
+    assert empty["amountShare"] == 0
+    assert empty["upRatio"] is None
+    assert children["480100"]["insufficient"] is False
+
+
+def test_detail_second_level_uses_the_same_sample_rules(local_settings):
+    """二级也走有效样本口径：4 只的行业不出数字，与一级页同一套判定。"""
+    seed(local_settings)
+
+    data = _detail(local_settings, "110000")
+
+    assert [item["code"] for item in data["items"]] == ["110100"]
+    child = data["items"][0]
+    assert child["sampleCount"] == 4
+    assert child["insufficient"] is True
+    assert data["industry"]["insufficient"] is True
+
+
+def test_detail_rejects_level_two_and_unknown_codes(local_settings):
+    seed(local_settings)
+    client = _client(local_settings)
+
+    for code in ("480100", "480301", "999999", "bank"):
+        response = client.get(f"/api/v1/industries/{code}")
+        assert response.status_code == 404, f"{code} 应为 404：{response.text}"
+        assert response.json()["code"] == 404
+
+
+def test_detail_without_classification_returns_empty_not_404(local_settings):
+    seed(local_settings, missing_industry=True)
+
+    response = _client(local_settings).get("/api/v1/industries/480000")
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["items"] == []
+    assert data["industry"] is None
+    assert data["classification"] is None
+
+
+def test_detail_without_market_data_returns_404(local_settings):
+    import_industry(
+        local_settings, "cli", file_bytes=book_bytes(bank_stocks()), file_name="industry.xlsx"
+    )
+
+    response = _client(local_settings).get("/api/v1/industries/480000")
+
+    assert response.status_code == 404
+    assert response.json()["message"] == "当日行情尚未入库"

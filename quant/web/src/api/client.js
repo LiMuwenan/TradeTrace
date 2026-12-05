@@ -162,6 +162,14 @@ export function fetchIndustries() {
   return request('/industries')
 }
 
+/**
+ * 某个一级行业本身 + 它下面的二级清单（03 号票）。
+ * 代码不是一级行业（拼错、或给的是二级/三级代码）时后端返回 404，页面据此回落全景。
+ */
+export function fetchIndustryDetail(code) {
+  return request(`/industries/${encodeURIComponent(code)}`)
+}
+
 // --- 术语表（01 号票）-----------------------------------------------------
 
 /** 术语正文只在后端存一份，规则/筛选说明里的术语都链到这里的锚点。 */

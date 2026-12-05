@@ -43,8 +43,29 @@ class NoMarketData(Exception):
     """库内没有可用的交易日行情；接口据此返回 404。"""
 
 
+class UnknownIndustry(Exception):
+    """没有这个一级行业：代码拼错，或给的是二级 / 三级代码。接口据此返回 404。
+
+    二级页的地址是 `/industry/:code`，拼错或粘错层级都会落到这里。返回 404 而不是
+    空清单，是为了让前端能回落到一级全景并改写地址，而不是留一张空表在历史里。
+    """
+
+
 def snapshot(settings: Settings, trade_date: str | None = None) -> dict:
     """返回温度页所需的整份数据：元数据 + 31 个一级行业的横截面读数。"""
+    return _build(settings, trade_date, parent=None)
+
+
+def industry_detail(settings: Settings, sw1_code: str, trade_date: str | None = None) -> dict:
+    """一个一级行业本身 + 它下面的二级清单（03 号票）。
+
+    `industry` 与 `items` 来自同一次聚合、同一份快照：父行的数字必须与一级全景里
+    那一行逐字相等，否则用户点进去会看到两个不同的「银行」。
+    """
+    return _build(settings, trade_date, parent=sw1_code)
+
+
+def _build(settings: Settings, trade_date: str | None, parent: str | None) -> dict:
     store = ParquetStore(settings.parquet_dir)
     day = trade_date or store.latest_date()
     if day is None:
@@ -52,17 +73,38 @@ def snapshot(settings: Settings, trade_date: str | None = None) -> dict:
 
     view = industry.snapshot(settings.meta_dir)
     if view.is_empty:
-        # 没导分类与有没有行情是两件事，页面文案不同，所以这里不报 404
-        return {"tradeDate": day, "classification": None, "items": []}
+        # 没导分类与有没有行情是两件事，页面文案不同，所以这里不报 404。
+        # 分类为空时也不校验代码：此时「这个行业存不存在」还没有答案，页面该说的是
+        # 「分类尚未导入」，而不是把用户带到一级全景去猜。
+        payload: dict = {"tradeDate": day, "classification": None, "items": []}
+        if parent is not None:
+            payload["industry"] = None
+        return payload
+
+    if parent is not None:
+        node = view.node(parent)
+        if node is None or node.level != 1:
+            raise UnknownIndustry(f"没有这个一级行业：{parent}")
 
     frame = store.window_frame(day, LOOKBACK)
     if frame.empty or str(frame["date"].max()) != day:
         raise NoMarketData("当日行情尚未入库")
 
+    bars = store.bar_counts(day)
+    top = _aggregate(frame, bars, day, view, view.level(1), level=1)
+    if parent is None:
+        return {
+            "tradeDate": day,
+            "classification": {"importedAt": view.imported_at, "coverage": view.coverage},
+            "items": top,
+        }
+
+    children = [node for node in view.children(parent) if node.level == 2]
     return {
         "tradeDate": day,
         "classification": {"importedAt": view.imported_at, "coverage": view.coverage},
-        "items": _aggregate(frame, store.bar_counts(day), day, view),
+        "industry": next(item for item in top if item["code"] == parent),
+        "items": _aggregate(frame, bars, day, view, children, level=2),
     }
 
 
@@ -75,7 +117,20 @@ class _Sample:
     market_amount: float
 
 
-def _aggregate(frame: pd.DataFrame, bars: Mapping[str, int], day: str, view: IndustrySnapshot) -> list[dict]:
+def _aggregate(
+    frame: pd.DataFrame,
+    bars: Mapping[str, int],
+    day: str,
+    view: IndustrySnapshot,
+    nodes: list,
+    *,
+    level: int,
+) -> list[dict]:
+    """一层行业的读数。`nodes` 决定出哪些行，`level` 决定按哪一级归属分组。
+
+    一级与二级走同一个函数：分组键不同，其余（有效样本、三档窗口、成交额占比）
+    完全一致，因此「二级的样本数加总等于一级」不是靠事后对齐，而是同一批股票。
+    """
     # 停牌行与缺后复权价的行不进任何窗口（与 `_load_window` 同口径）
     frame = frame[(frame["tradestatus"] == 1) & frame["adjClose"].notna()]
     dates = sorted(frame["date"].unique())
@@ -87,15 +142,15 @@ def _aggregate(frame: pd.DataFrame, bars: Mapping[str, int], day: str, view: Ind
     returns = _window_returns(frame, dates, candidates["adjClose"])
     sample_frame = candidates.loc[candidates.index.intersection(returns["d1"].index)]
     if sample_frame.empty:
-        return [_item(node, [], None) for node in view.level(1)]
+        return [_item(node, [], None) for node in nodes]
 
     sample = _Sample(
         returns=returns,
         amounts=sample_frame["amount"],
         market_amount=float(sample_frame["amount"].sum()),
     )
-    groups = _group_by_level1(sample_frame.index, view)
-    return [_item(node, groups.get(node.code, []), sample) for node in view.level(1)]
+    groups = _group_by_level(sample_frame.index, view, level)
+    return [_item(node, groups.get(node.code, []), sample) for node in nodes]
 
 
 def _window_returns(frame: pd.DataFrame, dates: list[str], adj_close: pd.Series) -> dict[str, pd.Series]:
@@ -112,13 +167,14 @@ def _window_returns(frame: pd.DataFrame, dates: list[str], adj_close: pd.Series)
     return returns
 
 
-def _group_by_level1(codes, view: IndustrySnapshot) -> dict[str, list[str]]:
-    """股票 → 一级行业代码。没有归属的股票不进任何行业（不猜、不并到「其他」）。"""
+def _group_by_level(codes, view: IndustrySnapshot, level: int) -> dict[str, list[str]]:
+    """股票 → 指定层级行业代码。没有归属的股票不进任何行业（不猜、不并到「其他」）。"""
     groups: dict[str, list[str]] = {}
     for code in codes:
         found = view.lookup(code)
         if found is not None:
-            groups.setdefault(found.sw1_code, []).append(code)
+            key = found.sw1_code if level == 1 else found.sw2_code
+            groups.setdefault(key, []).append(code)
     return groups
 
 

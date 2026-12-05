@@ -28,6 +28,8 @@ const routes = [
   { path: '/screen', name: 'screen', component: ScreeningPage },
   { path: '/ma', name: 'ma-positions', component: MaPositionsPage },
   { path: '/industry', name: 'industry-heat', component: IndustryHeatPage },
+  // 二级下钻（03 号票）：独立路由而不是就地展开，这样「半导体今天怎么样」能刷新、能分享
+  { path: '/industry/:code', name: 'industry-detail', component: IndustryHeatPage, props: true },
   { path: '/glossary', name: 'glossary', component: GlossaryPage },
   { path: '/stocks/:code', name: 'stock-detail', component: StockDetailPage, props: true },
   { path: '/reports', name: 'reports', component: ReportsPage },

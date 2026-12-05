@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Flame, Loader2, RefreshCw } from 'lucide-vue-next'
-import { fetchIndustries } from '../api/client'
+import { ChevronRight, Flame, Loader2, RefreshCw } from 'lucide-vue-next'
+import { fetchIndustries, fetchIndustryDetail } from '../api/client'
 import { formatPercent, quoteInkTone } from '../lib/format'
 import { cn } from '../lib/utils'
 import AppShell from './AppShell.vue'
@@ -11,12 +11,16 @@ import Card from './ui/Card.vue'
 import CardContent from './ui/CardContent.vue'
 
 /**
- * 「行业温度」页（02 号票）：一张表看完 31 个一级行业在当日 / 5 日 / 20 日的冷热。
+ * 「行业温度」页：一张表看完一级 / 二级行业的当日、5 日、20 日冷热。
  *
  * 三个时间窗并排而不是分段控件：这一页最有价值的读法是窗口之间的分歧
  * （电子当日 −1.2% 而 20 日 +4.9%），分段会把它拆成两次点击加一次记忆。
  *
- * 数据只有一条来源：`GET /api/v1/industries`（`industry_heat` 的产出）。
+ * **一张表管两层**（决策票 04）：`/industry` 是 31 个一级行业，`/industry/:code` 是
+ * 该一级下的二级清单。列、排序、空态、样本不足判定完全共用，只换行与面包屑——
+ * 二级页不是第二个界面，因此也不会出现两套口径。
+ *
+ * 数据只有一条来源：`GET /api/v1/industries[/:code]`（`industry_heat` 的产出）。
  * 排序一律在前端做，且写进 URL——刷新与分享后顺序还在；默认（当日降序）不写进地址，
  * 地址保持干净。样本不足的行恒在末尾，不随升降序翻面。
  *
@@ -43,6 +47,10 @@ const noMarketData = ref(false)
 // 保留旧表时告诉用户「这是上次的数」，不把旧数当新数
 const lastSuccess = ref('')
 
+/** 地址里的二级代码；空串表示一级全景。 */
+const code = computed(() => (route.params.code ? String(route.params.code) : ''))
+const industry = computed(() => data.value?.industry ?? null)
+
 const sort = computed(() =>
   COLUMNS.some((column) => column.key === route.query.sort) ? String(route.query.sort) : DEFAULT_SORT
 )
@@ -56,12 +64,19 @@ const notImported = computed(() => data.value !== null && classification.value =
 const skeleton = computed(() => loading.value && !data.value && !noMarketData.value)
 const showErrorBar = computed(() => Boolean(error.value) && (hasRows.value || !noMarketData.value))
 
+const pageTitle = computed(() => (code.value && industry.value ? industry.value.name : '行业温度'))
+
 const subtitle = computed(() => {
   if (notImported.value) return '行业分类尚未导入'
-  if (!data.value) return '31 个一级行业 · 当日 / 5 日 / 20 日等权涨跌'
+  if (!data.value) {
+    return code.value ? '该一级行业下的二级行业' : '31 个一级行业 · 当日 / 5 日 / 20 日等权涨跌'
+  }
   if (noMarketData.value && !hasRows.value) return '行业分类已就绪，当日行情未入库'
+  const scope = code.value
+    ? `${items.value.length} 个二级行业`
+    : `${items.value.length} 个一级行业`
   return [
-    `${items.value.length} 个一级行业`,
+    scope,
     '当日 / 5 日 / 20 日',
     `数据日期 ${data.value.tradeDate}`,
     `分类导入于 ${dayOf(classification.value.importedAt)}`,
@@ -120,6 +135,11 @@ function shareWidth(item) {
   return `${Math.min(100, Math.round(((item.amountShare ?? 0) / maxShare.value) * 100))}%`
 }
 
+/** 一级行点进二级：带上当前排序参数，下钻后顺序不变。 */
+function detailTarget(item) {
+  return { path: `/industry/${item.code}`, query: route.query }
+}
+
 /** 非法 sort/dir 回落默认并清参：地址里不留死链，也不报错（决策票 04 的 URL 规则）。 */
 function sanitizeQuery() {
   const raw = route.query
@@ -131,7 +151,7 @@ function sanitizeQuery() {
     (raw.sort === undefined || raw.sort === DEFAULT_SORT) &&
     (raw.dir === undefined || raw.dir === DEFAULT_DIR)
   if (!validSort || !validDir || redundant) {
-    router.replace({ path: '/industry', query: {} })
+    router.replace({ path: route.path, query: {} })
   }
 }
 
@@ -151,11 +171,12 @@ function setSort(key) {
   const query = {}
   if (nextSort !== DEFAULT_SORT) query.sort = nextSort
   if (nextDir !== DEFAULT_DIR) query.dir = nextDir
-  router.replace({ path: '/industry', query })
+  // 路径带上当前层级：二级页排序后仍在二级页
+  router.replace({ path: route.path, query })
 }
 
 function resetSort() {
-  router.replace({ path: '/industry', query: {} })
+  router.replace({ path: route.path, query: {} })
 }
 
 function chartLabel() {
@@ -176,11 +197,19 @@ function stamp() {
 async function load() {
   loading.value = true
   error.value = ''
+  const target = code.value
   try {
-    data.value = await fetchIndustries()
+    data.value = target ? await fetchIndustryDetail(target) : await fetchIndustries()
     noMarketData.value = false
     lastSuccess.value = stamp()
   } catch (err) {
+    if (target && err.status === 404) {
+      // 拼错的代码、三级代码、或当日行情未入库：回落到一级全景并改写地址，不留死链。
+      // 全景页会把真正的原因说出来（分类没导 / 行情没入库），比停在一张空表上清楚。
+      data.value = null
+      router.replace({ path: '/industry', query: route.query })
+      return
+    }
     // 失败保留上一次结果：只在从没拿到过数据时才落到空态卡片
     noMarketData.value = err.status === 404
     error.value = err.message
@@ -191,6 +220,8 @@ async function load() {
 
 // 前进/后退可能带回一个非法或等价的地址，进来就清掉；清完 query 为空，不会再触发
 watch(() => route.query, sanitizeQuery)
+// 一级 ↔ 二级、二级 ↔ 二级：地址变了就按新层级取数
+watch(code, load)
 onMounted(() => {
   sanitizeQuery()
   load()
@@ -201,15 +232,25 @@ onMounted(() => {
   <AppShell>
     <div class="mb-3 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="text-xl font-semibold tracking-tight">行业温度</h1>
+        <nav v-if="code" class="mb-1 flex items-center gap-1 text-xs text-muted-foreground" aria-label="面包屑">
+          <router-link to="/industry" class="hover:text-foreground hover:underline underline-offset-2">行业温度</router-link>
+          <ChevronRight class="h-3 w-3" />
+          <span class="text-foreground">{{ industry?.name || code }}</span>
+        </nav>
+        <h1 class="text-xl font-semibold tracking-tight">{{ pageTitle }}</h1>
         <p class="mt-1 text-sm text-muted-foreground">
           {{ subtitle }}
           <span v-if="showErrorBar && lastSuccess" class="ml-1 text-destructive">· 上次成功 {{ lastSuccess }}</span>
         </p>
       </div>
-      <Button variant="outline" size="sm" :disabled="loading" @click="load">
-        <RefreshCw :class="cn('h-3.5 w-3.5', loading && 'animate-spin')" /> 刷新
-      </Button>
+      <div class="flex items-center gap-2">
+        <Button v-if="code" variant="outline" size="sm" @click="router.push('/industry')">
+          返回一级
+        </Button>
+        <Button variant="outline" size="sm" :disabled="loading" @click="load">
+          <RefreshCw :class="cn('h-3.5 w-3.5', loading && 'animate-spin')" /> 刷新
+        </Button>
+      </div>
     </div>
 
     <p
@@ -248,7 +289,9 @@ onMounted(() => {
         <thead class="border-b bg-secondary text-[11px] text-muted-foreground">
           <tr>
             <th v-if="isDefaultSort" class="w-9 px-2 py-1.5 text-right font-medium" title="按当日涨幅排序的名次">#</th>
-            <th class="px-2.5 py-1.5 text-left font-medium">行业</th>
+            <th class="px-2.5 py-1.5 text-left font-medium">
+              行业 <span v-if="code" class="ml-0.5 text-[10px] font-normal opacity-70">二级</span>
+            </th>
             <th
               v-for="column in COLUMNS"
               :key="column.key"
@@ -278,7 +321,13 @@ onMounted(() => {
             </td>
             <td class="px-2.5 py-0">
               <span class="flex items-baseline gap-1.5">
-                <span class="text-[13px] font-medium leading-[21px]">{{ item.name }}</span>
+                <router-link
+                  v-if="!code"
+                  :to="detailTarget(item)"
+                  class="text-[13px] font-medium leading-[21px] hover:text-primary hover:underline underline-offset-2"
+                  :title="`查看${item.name}下的二级行业`"
+                >{{ item.name }}</router-link>
+                <span v-else class="text-[13px] font-medium leading-[21px]">{{ item.name }}</span>
                 <span class="font-mono text-[10px] text-muted-foreground">{{ item.code }}</span>
               </span>
             </td>
@@ -344,6 +393,18 @@ onMounted(() => {
         </p>
         <router-link to="/dashboard#data-status" class="mt-4 inline-block text-sm text-primary hover:underline">
           去数据导入 →
+        </router-link>
+      </CardContent>
+    </Card>
+
+    <Card v-else-if="code && industry">
+      <CardContent class="px-6 py-12 text-center">
+        <p class="text-sm font-medium">该一级行业下没有二级行业</p>
+        <p class="mt-1 text-sm text-muted-foreground">
+          当前这份分类里「{{ industry.name }}」没有下级，可能是工作簿里这一层被裁掉了。
+        </p>
+        <router-link to="/industry" class="mt-4 inline-block text-sm text-primary hover:underline">
+          返回一级全景 →
         </router-link>
       </CardContent>
     </Card>

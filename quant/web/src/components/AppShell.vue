@@ -17,6 +17,7 @@ const PAGE_TITLES = {
   '/rules': '规则',
   '/screen': '股票筛选',
   '/ma': '均线位置',
+  '/industry': '行业温度',
   '/glossary': '术语表',
   '/reports': '日报',
   '/pipeline': '运行记录',
