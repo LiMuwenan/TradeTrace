@@ -436,7 +436,7 @@ def test_value_ranks_ep_and_excludes_smallest_caps(local_settings):
     thirty = screening.run_preset(local_settings, "value", {"pct": 30})
 
     assert twenty["preset"] == {"id": "value", "label": "低估值"}
-    assert twenty["params"] == {"pct": 20}
+    assert twenty["params"] == {"pct": 20, "scope": "market"}
     assert twenty["ranking"] == {"metric": "ep", "direction": "desc", "label": "E/P"}
     assert twenty["universeCount"] == 10
     assert twenty["total"] == 2

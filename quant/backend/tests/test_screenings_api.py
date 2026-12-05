@@ -49,7 +49,7 @@ def test_metadata_lists_five_presets(local_settings):
     assert items[0]["params"][0]["options"] == [20, 60]
     assert items[1]["defaults"] == {"n": 20, "threshold": 15}
     assert items[2]["defaults"] == {"k": 2.5}
-    assert items[3]["defaults"] == {"pct": 20}
+    assert items[3]["defaults"] == {"pct": 20, "scope": "market"}
     assert items[4]["defaults"] == {"window": 20, "side": "any"}
     assert [param["name"] for param in items[4]["params"]] == ["window", "side"]
     assert items[4]["params"][0]["options"] == [5, 20, 60]
@@ -159,7 +159,7 @@ def test_value_run_and_pct_validation(local_settings):
 
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    assert data["params"] == {"pct": 20}
+    assert data["params"] == {"pct": 20, "scope": "market"}
     assert data["items"][0]["evidence"] == "E/P 20.0%，PE 5.0"
 
     assert client.get(

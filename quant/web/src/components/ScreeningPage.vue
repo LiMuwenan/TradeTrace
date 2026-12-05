@@ -38,7 +38,7 @@ const explainOpen = ref(false)
 const glossary = glossaryTerms
 const presetId = ref('trend')
 // 参数值按 name 存放，控件由后端元数据的 params 驱动，加方案不必再加一套 ref/校验/URL 复原
-const DEFAULT_PARAMS = { n: 60, threshold: 15, k: 2.5, pct: 20, window: 20, side: 'any' }
+const DEFAULT_PARAMS = { n: 60, threshold: 15, k: 2.5, pct: 20, window: 20, side: 'any', scope: 'market' }
 const paramValues = ref({ ...DEFAULT_PARAMS })
 const loading = ref(false)
 const error = ref('')
@@ -64,6 +64,7 @@ const SORT_LABELS = {
   pctChg: '涨跌幅',
   amount: '成交额',
   turn: '换手率',
+  pePercentile: '行业 PE 百分位',
 }
 
 const currentPreset = computed(
@@ -73,7 +74,7 @@ const presetParams = computed(() => currentPreset.value?.params || [])
 // 说明区的降级口径与 /ma 共用一处：只在确实没有可渲染的说明时才报失败/加载中
 const { failed: explainFailed, loading: explainLoading } = presetExplainState(presetId)
 
-// 各参数的展示单位：数字参数拼前后缀，字符串参数（方向）给中文名
+// 各参数的展示单位：数字参数拼前后缀，字符串参数（方向、比较范围）给中文名
 const PARAM_UNITS = {
   n: { suffix: ' 日' },
   threshold: { suffix: '%' },
@@ -81,7 +82,18 @@ const PARAM_UNITS = {
   pct: { prefix: '前 ', suffix: '%' },
   window: { prefix: 'MA' },
   side: { options: { any: '任一', up: '上穿', down: '下穿' } },
+  scope: { options: { market: '全市场', industry: '行业内' } },
 }
+
+// 非法值静默回落默认的参数：地址里的脏 scope 不该把整页卡在错误提示上（05 号票「回落全市场」）
+const SILENT_FALLBACK = new Set(['scope'])
+
+/** 说明面板按比较范围取文案：行业内与全市场的判定、排序都不是一回事。 */
+const explain = computed(() => {
+  const preset = currentPreset.value
+  if (!preset) return null
+  return preset.explainByScope?.[paramValues.value.scope] || preset.explain
+})
 
 function paramSpec(name) {
   return presetParams.value.find((param) => param.name === name)
@@ -182,13 +194,16 @@ const sortedItems = computed(() => {
     if (stringKeys.includes(key)) {
       compared = String(left[key] ?? '').localeCompare(String(right[key] ?? ''), 'zh')
     } else {
-      const leftValue = Number(left[key])
-      const rightValue = Number(right[key])
+      // null 必须先变成 NaN 再判：`Number(null)` 是 0，会把「没有百分位的亏损股」
+      // 排到最便宜的一端，升序时直接顶到第一行
+      const leftValue = left[key] === null || left[key] === undefined ? NaN : Number(left[key])
+      const rightValue = right[key] === null || right[key] === undefined ? NaN : Number(right[key])
       const leftMissing = !Number.isFinite(leftValue)
       const rightMissing = !Number.isFinite(rightValue)
+      // 缺数恒在末尾，不随升/降序翻面（与行业温度页、/ma 同一套约定）
       if (leftMissing && rightMissing) compared = 0
-      else if (leftMissing) compared = 1
-      else if (rightMissing) compared = -1
+      else if (leftMissing) return 1
+      else if (rightMissing) return -1
       else compared = leftValue - rightValue
     }
     compared *= direction
@@ -247,8 +262,13 @@ function _applyQueryState() {
     const raw = queryValue(route.query[spec.name])
     if (raw === undefined) continue
     const parsed = parseParam(spec, raw)
-    if (parsed === undefined) problems.push(paramProblem(spec) || `${spec.label}取值无效`)
-    else paramValues.value[spec.name] = parsed
+    if (parsed === undefined) {
+      // scope 脏值回落默认并继续，其余参数照旧报错（它们是真的填错了）
+      if (SILENT_FALLBACK.has(spec.name)) paramValues.value[spec.name] = spec.default
+      else problems.push(paramProblem(spec) || `${spec.label}取值无效`)
+    } else {
+      paramValues.value[spec.name] = parsed
+    }
   }
 
   if (problems.length) {
@@ -508,7 +528,7 @@ onMounted(initialize)
     <PresetExplainPanel
       v-model:open="explainOpen"
       :summary="currentPreset?.description"
-      :explain="currentPreset?.explain"
+      :explain="explain"
       :terms="glossary"
       :loading="explainLoading"
       :failed="explainFailed"
@@ -647,7 +667,7 @@ onMounted(initialize)
         </button>
       </div>
       <div class="max-h-[calc(100vh-20rem)] overflow-auto">
-        <table class="w-full min-w-[1040px] text-sm">
+        <table class="w-full min-w-[1120px] text-sm">
           <thead class="sticky top-0 z-10 border-b bg-secondary text-xs text-muted-foreground">
             <tr>
               <th class="px-4 py-2.5 text-left font-medium">
@@ -680,6 +700,14 @@ onMounted(initialize)
                   换手率 <span class="text-[10px]">{{ sortMark('turn') }}</span>
                 </button>
               </th>
+              <th
+                class="px-4 py-2.5 text-right font-medium"
+                title="所属一级行业内 PE(TTM) 的百分位：0 最便宜、100 最贵；亏损股与样本不足为空"
+              >
+                <button type="button" class="inline-flex items-center gap-1 hover:text-foreground" @click="toggleSort('pePercentile')">
+                  行业 PE 百分位 <span class="text-[10px]">{{ sortMark('pePercentile') }}</span>
+                </button>
+              </th>
               <th class="px-4 py-2.5 text-left font-medium">命中依据</th>
               <th class="hidden px-4 py-2.5 text-right font-medium lg:table-cell">数据日期</th>
               <th class="px-2 py-2.5 text-center font-medium" title="展开这一行的判定明细">为什么</th>
@@ -693,13 +721,19 @@ onMounted(initialize)
                 @click="goDetail(item.code)"
               >
                 <td class="px-4 py-3 font-mono text-xs text-primary">{{ item.code }}</td>
-                <td class="px-4 py-3">{{ item.name || '—' }}</td>
+                <td class="px-4 py-3">
+                  {{ item.name || '—' }}
+                  <span v-if="item.industry" class="ml-1 text-xs text-muted-foreground">{{ item.industry.name }}</span>
+                </td>
                 <td class="px-4 py-3 text-right font-mono">{{ formatPrice(item.close) }}</td>
                 <td class="px-4 py-3 text-right font-mono" :class="quoteClass(item.pctChg)">
                   {{ formatPercent(item.pctChg) }}
                 </td>
                 <td class="hidden px-4 py-3 text-right font-mono lg:table-cell">{{ formatAmount(item.amount) }}</td>
                 <td class="hidden px-4 py-3 text-right font-mono lg:table-cell">{{ formatTurn(item.turn) }}</td>
+                <td class="px-4 py-3 text-right font-mono">
+                  {{ item.pePercentile ?? '—' }}
+                </td>
                 <td class="px-4 py-3 text-xs text-muted-foreground">{{ item.evidence }}</td>
                 <td class="hidden px-4 py-3 text-right font-mono text-xs text-muted-foreground lg:table-cell">
                   {{ result.tradeDate }}
@@ -728,7 +762,7 @@ onMounted(initialize)
                 </td>
               </tr>
               <tr v-if="isWhyOpen(item.code)" class="border-b bg-secondary/30">
-                <td colspan="10" class="px-4 py-3">
+                <td colspan="11" class="px-4 py-3">
                   <WhyDetail :items="item.why" />
                 </td>
               </tr>

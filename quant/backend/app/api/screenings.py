@@ -23,6 +23,7 @@ def run_screening(
     threshold: str | None = None,
     k: str | None = None,
     pct: str | None = None,
+    scope: str | None = None,
     window: str | None = None,
     side: str | None = None,
 ) -> dict:
@@ -35,6 +36,8 @@ def run_screening(
         params["k"] = k
     if pct is not None:
         params["pct"] = pct
+    if scope is not None:
+        params["scope"] = scope
     if window is not None:
         params["window"] = window
     if side is not None:

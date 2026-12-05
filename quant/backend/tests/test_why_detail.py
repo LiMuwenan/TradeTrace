@@ -19,7 +19,8 @@ EXPECTED_LABELS = {
     "trend": ("后复权收盘 vs 前 60 日最高", "突破幅度", "量比"),
     "oversold": ("回撤幅度", "当日涨跌幅", "开 / 收"),
     "volume": ("量比", "当日涨跌幅", "近 20 日价格位置"),
-    "value": ("PE(TTM)", "PB(MRQ)", "PCF(TTM)", "E/P", "总市值（估算）"),
+    # 百分位在行业归属未导入时只有一行「无行业归属」，见下方断言
+    "value": ("PE(TTM)", "PB(MRQ)", "PCF(TTM)", "E/P", "总市值（估算）", "行业 PE 百分位"),
     "ma_touch": ("MA5 均线值", "当日最高 / 最低", "触及方向", "方向依据"),
 }
 
@@ -145,12 +146,15 @@ def test_value_detail_lists_three_valuations_and_cap(local_settings):
     item = items_of(local_settings, "value", {"pct": 20})[0]
 
     assert labels(item) == list(EXPECTED_LABELS["value"]) + list(HARD_LABELS)
-    assert [row["passed"] for row in item["why"]] == [True] * 5 + [True, None, None, None]
+    assert [row["passed"] for row in item["why"]] == [True] * 5 + [None] + [True, None, None, None]
     assert item["why"][0]["actual"] == "5.00"
     assert item["why"][0]["expected"] == "> 0 且 ≥ 3"
     assert item["why"][3]["actual"] == "20.0%"
     assert item["why"][3]["expected"] == "降序取前 20%"
     assert "剔除最小 30%" in item["why"][4]["expected"]
+    # 没有行业归属时百分位不给数，也不打叉（不是「被拒」，是「无从比较」）
+    assert item["why"][5]["actual"] == "无行业归属"
+    assert item["pePercentile"] is None and item["industry"] is None
 
 
 @pytest.mark.parametrize("preset", ["trend", "oversold", "volume", "value"])

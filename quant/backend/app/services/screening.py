@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from app.config import Settings
-from app.services import why
+from app.services import industry, industry_valuation, why
 from app.services.signals import (
     TOUCH_CROSS_DOWN,
     TOUCH_CROSS_UP,
@@ -71,6 +71,12 @@ VALUE_MIN_PE = 3.0
 VALUE_SHELL_QUANTILE = 0.3
 VALUE_PCT_OPTIONS = (20, 30)
 VALUE_DEFAULT_PCT = VALUE_PCT_OPTIONS[0]
+# 「比较范围」：全市场（默认）或同行业。同一套低估值逻辑换比较范围，不新增第 6 个预设
+SCOPE_MARKET = "market"
+SCOPE_INDUSTRY = "industry"
+SCOPE_OPTIONS = (SCOPE_MARKET, SCOPE_INDUSTRY)
+SCOPE_DEFAULT = SCOPE_MARKET
+SCOPE_LABELS = {SCOPE_MARKET: "全市场", SCOPE_INDUSTRY: "行业内"}
 
 _MIN_AMOUNT_WAN = int(MIN_AMOUNT / 10_000)
 
@@ -194,7 +200,7 @@ PRESETS: dict[str, dict] = {
     VALUE: {
         "id": VALUE,
         "label": "低估值",
-        "description": "盈利为正，E/P 处于市场低分位",
+        "description": "盈利为正，E/P 或行业 PE 百分位处于低档",
         "explain": {
             "conditions": [
                 f"PE(TTM) > 0 且 ≥ {VALUE_MIN_PE:g}，PB(MRQ) > 0，PCF(TTM) > 0：三个估值都为正才算可比",
@@ -203,13 +209,38 @@ PRESETS: dict[str, dict] = {
             ],
             "filters": list(HARD_FILTERS),
             "ranking": f"按 E/P 降序，同 E/P 按成交额降序；先取前 {VALUE_DEFAULT_PCT}% 再截到 {MAX_ITEMS} 只",
-            "notFor": "无行业分类，结果可能偏向金融/地产/建筑；也不适合判断成长性",
+            "notFor": (
+                "无行业分类，结果可能偏向金融/地产/建筑；"
+                "要按同行业比贵贱，把「比较范围」切到「行业内」"
+            ),
             "caveats": [
                 "市值用 收盘价 × 股本（成交量 ÷ 换手率）估算，不是流通市值口径",
                 "E/P 是 PE 的倒数，不是股息率；E/P 越大只说明相对价格越便宜",
             ],
         },
-        "defaults": {"pct": VALUE_DEFAULT_PCT},
+        # 比较范围切换后判定与排序都变，说明必须跟着变——两套文案放在同一处，
+        # 前端按当前 scope 取，不在页面里拼业务口径（05 号票）
+        "explainByScope": {
+            SCOPE_INDUSTRY: {
+                "conditions": [
+                    "按所属一级行业算 PE 百分位：只在同行业的盈利股里排队，0 最小、100 最大",
+                    f"取行业 PE 百分位 ≤ 分位的股票；亏损股没有 PE 百分位，改用 PB 百分位判定并恒排末尾",
+                    f"行业估值样本不足 {industry_valuation.MIN_SAMPLES} 只时不出百分位，该行业本期没有结果",
+                ],
+                "filters": list(HARD_FILTERS),
+                "ranking": (
+                    f"按行业 PE 百分位升序（越便宜越靠前），同百分位按成交额降序、再按代码；"
+                    f"最多展示 {MAX_ITEMS} 只"
+                ),
+                "notFor": "只在同一行业内比较，不跨行业比贵贱；行业归属取当前快照，不是历史分位",
+                "caveats": [
+                    "百分位在「当日交易中且 PE(TTM) > 0」的同行里排，不剔 ST、不限成交额、不要求 K 线长度",
+                    f"行业内比较不剔除最小 {VALUE_SHELL_QUANTILE * 100:.0f}% 市值：行业之间市值结构差异太大，"
+                    "再剔三成等于删掉半个行业",
+                ],
+            }
+        },
+        "defaults": {"pct": VALUE_DEFAULT_PCT, "scope": SCOPE_DEFAULT},
         "params": [
             {
                 "name": "pct",
@@ -217,7 +248,14 @@ PRESETS: dict[str, dict] = {
                 "type": "enum",
                 "options": list(VALUE_PCT_OPTIONS),
                 "default": VALUE_DEFAULT_PCT,
-            }
+            },
+            {
+                "name": "scope",
+                "label": "比较范围",
+                "type": "enum",
+                "options": list(SCOPE_OPTIONS),
+                "default": SCOPE_DEFAULT,
+            },
         ],
     },
     MA_TOUCH: {
@@ -355,7 +393,7 @@ def run_preset(
     if preset_id not in PRESETS:
         raise UnknownPreset(f"未知筛选方案：{preset_id}")
 
-    params_tuple = _normalize_params(preset_id, params)
+    params_tuple = _normalize_params(settings, preset_id, params)
     store = ParquetStore(settings.parquet_dir)
     try:
         trade_date = store.latest_date()
@@ -366,7 +404,13 @@ def run_preset(
 
     try:
         data = copy.deepcopy(
-            _cached_run(str(settings.parquet_dir), trade_date, preset_id, params_tuple)
+            _cached_run(
+                str(settings.parquet_dir),
+                str(settings.meta_dir),
+                trade_date,
+                preset_id,
+                params_tuple,
+            )
         )
     except MarketDataError as exc:
         raise MarketDataUnavailable("行情数据暂不可读，请稍后重试") from exc
@@ -377,7 +421,7 @@ def run_preset(
 
 
 def _normalize_params(
-    preset_id: str, params: dict[str, Any] | None
+    settings: Settings, preset_id: str, params: dict[str, Any] | None
 ) -> tuple[int | float | str, ...]:
     """把请求参数收敛成缓存 key 用的元组；`side` 是字符串，注解必须容得下它。"""
     if preset_id == TREND:
@@ -390,7 +434,10 @@ def _normalize_params(
     if preset_id == VOLUME:
         return (_choice_float(params, _param_spec(VOLUME, "k")),)
     if preset_id == VALUE:
-        return (_choice_int(params, _param_spec(VALUE, "pct")),)
+        scope = _scope(params, _param_spec(VALUE, "scope"))
+        # 缓存键带上行业快照版本：导入新分类后必须重算，不能吃旧缓存
+        version = industry.snapshot(settings.meta_dir).version if scope == SCOPE_INDUSTRY else 0
+        return (_choice_int(params, _param_spec(VALUE, "pct")), scope, version)
     if preset_id == MA_TOUCH:
         return (
             _choice_int(params, _param_spec(MA_TOUCH, "window")),
@@ -453,9 +500,21 @@ def _side(params: dict[str, Any] | None, spec: dict) -> str:
     return value
 
 
+def _scope(params: dict[str, Any] | None, spec: dict) -> str:
+    """比较范围只有 market / industry；非法值静默回落全市场，不报错。
+
+    票面要求「非法值回落全市场并清参」：地址里的脏参数不该把整页卡在错误提示上，
+    回落之后页面会把 `scope=market` 写回地址，脏值自然消失。
+    """
+    raw = (params or {}).get(spec["name"], spec["default"])
+    value = "" if raw is None else str(raw)
+    return value if value in spec["options"] else spec["default"]
+
+
 @lru_cache(maxsize=128)
 def _cached_run(
     parquet_dir: str,
+    meta_dir: str,
     trade_date: str,
     preset_id: str,
     params: tuple[int | float | str, ...],
@@ -468,7 +527,7 @@ def _cached_run(
     if preset_id == VOLUME:
         return _run_volume(store, trade_date, float(params[0]))
     if preset_id == VALUE:
-        return _run_value(store, trade_date, int(params[0]))
+        return _run_value(store, meta_dir, trade_date, int(params[0]), str(params[1]))
     if preset_id == MA_TOUCH:
         return _run_ma_touch(store, trade_date, int(params[0]), str(params[1]))
     raise UnknownPreset(f"未知筛选方案：{preset_id}")
@@ -885,11 +944,20 @@ def _run_volume(store: ParquetStore, trade_date: str, k: float) -> dict:
     )
 
 
-def _run_value(store: ParquetStore, trade_date: str, pct: int) -> dict:
+def _run_value(store: ParquetStore, meta_dir: str, trade_date: str, pct: int, scope: str) -> dict:
+    """低估值。两态共用一次窗口读取与一套硬过滤，只换「怎么算便宜」与排序。
+
+    - `market`：E/P 降序取前 pct%，先剔最小 30% 市值压住小盘股对全市场分位的干扰；
+    - `industry`：按一级行业算 PE 百分位，取百分位 ≤ pct 的股票；亏损股没有 PE 百分位，
+      改用 PB 百分位判定（账面价值仍在），并恒排末尾。行业内**不剔市值尾部**——
+      银行全是大盘、机械中小盘多，再剔三成等于系统性删掉半个行业。
+    """
     window = _load_window(store, trade_date, MIN_BARS)
+    view = industry.snapshot(meta_dir)
+    valuations = industry_valuation.rank(_day_valuations(window, trade_date), view)
     universe_count = 0
     all_caps: list[float] = []
-    candidates: list[tuple[float, float, str, int, int, float, float | None]] = []
+    candidates: list[dict] = []
 
     for start, end in zip(window.starts, window.ends):
         if end - start < MIN_BARS:
@@ -899,6 +967,7 @@ def _run_value(store: ParquetStore, trade_date: str, pct: int) -> dict:
             continue
         universe_count += 1
 
+        code = str(window.codes[start])
         # 市值门槛按“共享硬过滤后的全市场”算，不能只看估值有效的子集。
         turn = window.turn[last]
         market_cap: float | None = None
@@ -908,41 +977,142 @@ def _run_value(store: ParquetStore, trade_date: str, pct: int) -> dict:
                 market_cap = float(window.close[last] * shares)
                 all_caps.append(market_cap)
 
-        pe = window.pe_ttm[last]
-        pb = window.pb_mrq[last]
-        pcf = window.pcf_ncf_ttm[last]
-        if not all(np.isfinite(value) for value in (pe, pb, pcf)):
-            continue
-        if pe <= 0 or pb <= 0 or pcf <= 0 or pe < VALUE_MIN_PE:
-            continue
+        pe = _number(window.pe_ttm[last])
+        if scope == SCOPE_INDUSTRY:
+            if not _industry_hit(valuations.get(code), pct):
+                continue
+            ep = None
+        else:
+            pb = window.pb_mrq[last]
+            pcf = window.pcf_ncf_ttm[last]
+            if not all(np.isfinite(value) for value in (pe, pb, pcf)):
+                continue
+            if pe is None or pe <= 0 or pb <= 0 or pcf <= 0 or pe < VALUE_MIN_PE:
+                continue
+            ep = 1 / pe
 
         candidates.append(
-            (
-                1 / pe,
-                -float(window.amount[last]),
-                str(window.codes[start]),
-                start,
-                last,
-                float(pe),
-                market_cap,
-            )
+            {
+                "code": code,
+                "start": start,
+                "last": last,
+                "ep": ep,
+                "amount": float(window.amount[last]),
+                "market_cap": market_cap,
+                "valuation": valuations.get(code),
+            }
+        )
+
+    if scope == SCOPE_INDUSTRY:
+        candidates.sort(key=_industry_order)
+        top = [
+            _value_item(row, window, scope=scope, pct=pct, cap_cutoff=None)
+            for row in candidates[:MAX_ITEMS]
+        ]
+        return _result(
+            trade_date=trade_date,
+            preset=VALUE,
+            params={"pct": pct, "scope": scope},
+            ranking={"metric": "pePercentile", "direction": "asc", "label": "行业 PE 百分位"},
+            universe_count=universe_count,
+            items=top,
+            total=len(candidates),
         )
 
     cap_cutoff = float(np.quantile(all_caps, VALUE_SHELL_QUANTILE)) if all_caps else None
     filtered = [
         row
         for row in candidates
-        if cap_cutoff is None or row[6] is None or row[6] >= cap_cutoff
+        if cap_cutoff is None or row["market_cap"] is None or row["market_cap"] >= cap_cutoff
     ]
-    filtered.sort(key=lambda row: (-row[0], row[1], row[2]))
+    filtered.sort(key=lambda row: (-row["ep"], -row["amount"], row["code"]))
 
     total = max(1, math.ceil(len(filtered) * pct / 100)) if filtered else 0
-    top: list[dict] = []
-    for ep, _, code, start, last, pe, market_cap in filtered[: min(total, MAX_ITEMS)]:
-        latest = window.frame.iloc[last].to_dict()
-        pb = _number(latest.get("pbMRQ"))
-        pcf = _number(latest.get("pcfNcfTTM"))
-        cap_passed = cap_cutoff is None or market_cap is None or market_cap >= cap_cutoff
+    top = [
+        _value_item(row, window, scope=scope, pct=pct, cap_cutoff=cap_cutoff)
+        for row in filtered[: min(total, MAX_ITEMS)]
+    ]
+    return _result(
+        trade_date=trade_date,
+        preset=VALUE,
+        params={"pct": pct, "scope": scope},
+        ranking={"metric": "ep", "direction": "desc", "label": "E/P"},
+        universe_count=universe_count,
+        items=top,
+        total=total,
+    )
+
+
+def _day_valuations(window: _Window, trade_date: str):
+    """当日交易中每只票的 `(code, peTTM, pbMRQ)`——估值样本的入口。
+
+    与 `_in_universe` 无关：这里只要求「当日有交易」，不剔 ST、不看成交额、不看 K 线长度。
+    """
+    for start, end in zip(window.starts, window.ends):
+        last = end - 1
+        if window.dates[last] != trade_date:
+            continue
+        yield str(window.codes[start]), window.pe_ttm[last], window.pb_mrq[last]
+
+
+def _industry_hit(valuation: industry_valuation.Valuation | None, pct: int) -> bool:
+    """行业内模式是否命中：盈利股看 PE 百分位，亏损股改用 PB 百分位。
+
+    亏损股没有 PE 百分位，若按 `pePercentile <= pct` 判定就永远进不来；决策票 05 要求
+    它「PE 百分位留空、PB 照常、恒排末位」，所以这里给它一条 PB 通道，而不是放它进
+    「最便宜」那一端。缺 PE 数据（不是亏损，是没数）不参与，避免拿缺失当便宜。
+    """
+    if valuation is None or valuation.industry_code is None:
+        return False
+    if valuation.pe is None:
+        return False
+    if valuation.pe > 0:
+        return valuation.pe_percentile is not None and valuation.pe_percentile <= pct
+    return valuation.pb_percentile is not None and valuation.pb_percentile <= pct
+
+
+def _industry_order(row: dict) -> tuple:
+    """行业 PE 百分位升序；没有百分位的（亏损股）恒排末尾，同百分位按成交额降序、再按代码。
+
+    「恒排末尾」写进排序键而不是事后挪位置：将来若允许降序，亏损股也不会被翻到最前面。
+    """
+    valuation = row["valuation"]
+    percentile = None if valuation is None else valuation.pe_percentile
+    return (percentile is None, percentile or 0, -row["amount"], row["code"])
+
+
+def _value_item(
+    row: dict,
+    window: _Window,
+    *,
+    scope: str,
+    pct: int,
+    cap_cutoff: float | None,
+) -> dict:
+    """一条结果。两态的「为什么」按各自真正判过的条件组织，不把没参与的条件也打勾。"""
+    latest = window.frame.iloc[row["last"]].to_dict()
+    valuation = row["valuation"]
+    # 展示用的 PE / PB 取当日行情原值（亏损股要给「亏损」看的是负数），
+    # 百分位取估值样本的读数——两者同一行、同一交易日，不各取一处
+    pe = _number(latest.get("peTTM"))
+    pb = _number(latest.get("pbMRQ"))
+    pcf = _number(latest.get("pcfNcfTTM"))
+
+    if scope == SCOPE_INDUSTRY:
+        why_items = [
+            why.item(
+                "PE(TTM)",
+                "亏损" if (pe is not None and pe <= 0) else why.ratio(pe),
+                "> 0 或按 PB 判定",
+                None,
+            ),
+            *_percentile_rows(valuation, pct, scope),
+        ]
+        evidence = _industry_evidence(valuation)
+    else:
+        cap_passed = (
+            cap_cutoff is None or row["market_cap"] is None or row["market_cap"] >= cap_cutoff
+        )
         cap_expected = (
             f"≥ {why.amount(cap_cutoff)}（剔除最小 {VALUE_SHELL_QUANTILE * 100:.0f}%）"
             if cap_cutoff is not None
@@ -953,27 +1123,78 @@ def _run_value(store: ParquetStore, trade_date: str, pct: int) -> dict:
                 "PE(TTM)",
                 why.ratio(pe),
                 f"> 0 且 ≥ {VALUE_MIN_PE:g}",
-                pe > 0 and pe >= VALUE_MIN_PE,
+                pe is not None and pe > 0 and pe >= VALUE_MIN_PE,
             ),
             why.item("PB(MRQ)", why.ratio(pb), "> 0", pb is not None and pb > 0),
             why.item("PCF(TTM)", why.ratio(pcf), "> 0", pcf is not None and pcf > 0),
-            why.item("E/P", why.percent(ep * 100), f"降序取前 {pct}%", True),
-            why.item("总市值（估算）", why.amount(market_cap), cap_expected, cap_passed),
+            why.item("E/P", why.percent(row["ep"] * 100), f"降序取前 {pct}%", True),
+            why.item("总市值（估算）", why.amount(row["market_cap"]), cap_expected, cap_passed),
+            *_percentile_rows(valuation, pct, scope),
         ]
-        why_items += _filter_why(
-            code=code, latest=latest, ex_rights=_ex_rights(window, start, last)
-        )
-        top.append(_item(code, latest, f"E/P {ep * 100:.1f}%，PE {pe:.1f}", why_items))
+        evidence = f"E/P {row['ep'] * 100:.1f}%，PE {pe:.1f}"
 
-    return _result(
-        trade_date=trade_date,
-        preset=VALUE,
-        params={"pct": pct},
-        ranking={"metric": "ep", "direction": "desc", "label": "E/P"},
-        universe_count=universe_count,
-        items=top,
-        total=total,
+    why_items += _filter_why(
+        code=row["code"], latest=latest, ex_rights=_ex_rights(window, row["start"], row["last"])
     )
+    item = _item(row["code"], latest, evidence, why_items)
+    item.update(
+        {
+            "industry": None
+            if valuation is None or valuation.industry_code is None
+            else {"code": valuation.industry_code, "name": valuation.industry_name},
+            "pe": pe,
+            "pb": pb,
+            "pePercentile": None if valuation is None else valuation.pe_percentile,
+            "pbPercentile": None if valuation is None else valuation.pb_percentile,
+        }
+    )
+    return item
+
+
+def _percentile_rows(
+    valuation: industry_valuation.Valuation | None, pct: int, scope: str
+) -> list[dict]:
+    """「为什么」里的两行百分位：与结果里的 `pePercentile` / `pbPercentile` 同源。
+
+    全市场模式下百分位只是参考（不参与判定），`passed` 留空；行业内模式下 PE 百分位
+    就是判定条件，亏损股那一行改写「亏损时改用 PB 百分位」——给它打红叉会让人以为
+    这只票被拒了。
+    """
+    if valuation is None or valuation.industry_code is None:
+        return [why.item("行业 PE 百分位", "无行业归属", "—", None)]
+
+    loss = valuation.pe is not None and valuation.pe <= 0
+    if loss:
+        pe_actual, pe_expected, pe_passed = "亏损，不参与排名", "亏损时改用 PB 百分位", None
+    elif valuation.pe_percentile is None:
+        pe_actual = f"样本不足（{valuation.sample_size} 只）"
+        pe_expected = f"≤ {pct}" if scope == SCOPE_INDUSTRY else "参考"
+        pe_passed = False if scope == SCOPE_INDUSTRY else None
+    else:
+        pe_actual = str(valuation.pe_percentile)
+        pe_expected = f"≤ {pct}" if scope == SCOPE_INDUSTRY else "参考"
+        pe_passed = (
+            valuation.pe_percentile <= pct if scope == SCOPE_INDUSTRY else None
+        )
+
+    pb_actual = (
+        why.MISSING if valuation.pb_percentile is None else str(valuation.pb_percentile)
+    )
+    return [
+        why.item("行业 PE 百分位", pe_actual, pe_expected, pe_passed),
+        why.item("行业 PB 百分位", pb_actual, "参考", None),
+    ]
+
+
+def _industry_evidence(valuation: industry_valuation.Valuation | None) -> str:
+    if valuation is None or valuation.industry_code is None:
+        return "无行业归属"
+    if valuation.pe is not None and valuation.pe <= 0:
+        percentile = valuation.pb_percentile
+        return "亏损，PB 百分位 —" if percentile is None else f"亏损，PB 百分位 {percentile}"
+    if valuation.pe_percentile is None:
+        return f"行业样本不足（{valuation.sample_size} 只）"
+    return f"行业 PE 百分位 {valuation.pe_percentile}，PE {valuation.pe:.1f}"
 
 
 def _run_ma_touch(store: ParquetStore, trade_date: str, window_size: int, side: str) -> dict:

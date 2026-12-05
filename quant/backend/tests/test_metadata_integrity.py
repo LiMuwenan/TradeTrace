@@ -89,8 +89,24 @@ def _text_leaves(value: object, path: str) -> list[tuple[str, str]]:
     return []
 
 
+def preset_explain_variants(preset: dict) -> list[tuple[str, dict]]:
+    """一套方案的说明可能按参数分叉（低估值的「比较范围」全市场 / 行业内两套文案）。
+
+    返回 `(路径后缀, 说明对象)`：默认说明路径为空串，分叉说明带上 `explainByScope.<值>`，
+    报错时能直接指出是哪一套文案。
+    """
+    variants = [("", preset.get("explain") or {})]
+    for scope, explain in (preset.get("explainByScope") or {}).items():
+        variants.append((f".explainByScope.{scope}", explain or {}))
+    return variants
+
+
 def preset_explain_text(preset: dict) -> str:
-    return "\n".join(text for _, text in _text_leaves(preset["explain"], preset["id"]))
+    return "\n".join(
+        text
+        for suffix, explain in preset_explain_variants(preset)
+        for _, text in _text_leaves(explain, preset["id"] + suffix)
+    )
 
 
 def fail(issues: list[str], headline: str) -> None:
@@ -131,33 +147,30 @@ def test_screening_explanations_are_complete(client):
 
     for preset in items:
         preset_id = preset.get("id", "?")
-        explain = preset.get("explain") or {}
-        conditions = explain.get("conditions") or []
-        filters = explain.get("filters") or []
-        caveats = explain.get("caveats") or []
+        for suffix, explain in preset_explain_variants(preset):
+            path = f"screenings[{preset_id}]{suffix}.explain"
+            conditions = explain.get("conditions") or []
+            filters = explain.get("filters") or []
+            caveats = explain.get("caveats") or []
 
-        if not 2 <= len(conditions) <= 5:
-            issues.append(
-                f"screenings[{preset_id}].explain.conditions 应为 2–5 条，实际 {len(conditions)}"
-            )
-        if len(filters) < 1:
-            issues.append(f"screenings[{preset_id}].explain.filters 至少 1 条，实际 {len(filters)}")
-        if not str(explain.get("notFor", "")).strip():
-            issues.append(f"screenings[{preset_id}].explain.notFor 缺失或为空")
-        if not 1 <= len(caveats) <= 3:
-            issues.append(
-                f"screenings[{preset_id}].explain.caveats 应为 1–3 条，实际 {len(caveats)}"
-            )
-        for section, texts in (
-            ("conditions", conditions),
-            ("filters", filters),
-            ("caveats", caveats),
-        ):
-            issues.extend(
-                f"screenings[{preset_id}].explain.{section}[{index}] 为空"
-                for index, text in enumerate(texts)
-                if not str(text).strip()
-            )
+            if not 2 <= len(conditions) <= 5:
+                issues.append(f"{path}.conditions 应为 2–5 条，实际 {len(conditions)}")
+            if len(filters) < 1:
+                issues.append(f"{path}.filters 至少 1 条，实际 {len(filters)}")
+            if not str(explain.get("notFor", "")).strip():
+                issues.append(f"{path}.notFor 缺失或为空")
+            if not 1 <= len(caveats) <= 3:
+                issues.append(f"{path}.caveats 应为 1–3 条，实际 {len(caveats)}")
+            for section, texts in (
+                ("conditions", conditions),
+                ("filters", filters),
+                ("caveats", caveats),
+            ):
+                issues.extend(
+                    f"{path}.{section}[{index}] 为空"
+                    for index, text in enumerate(texts)
+                    if not str(text).strip()
+                )
 
     fail(issues, "筛选方案说明不完整：")
 
@@ -182,12 +195,13 @@ def test_explanation_lengths_are_within_limits(client):
                 )
 
     for preset in presets(client):
-        for index, caveat in enumerate((preset.get("explain") or {}).get("caveats") or []):
-            if len(caveat) > MAX_CAVEAT:
-                issues.append(
-                    f"screenings[{preset['id']}].explain.caveats[{index}] "
-                    f"{len(caveat)} 字 > {MAX_CAVEAT}"
-                )
+        for suffix, explain in preset_explain_variants(preset):
+            for index, caveat in enumerate(explain.get("caveats") or []):
+                if len(caveat) > MAX_CAVEAT:
+                    issues.append(
+                        f"screenings[{preset['id']}]{suffix}.explain.caveats[{index}] "
+                        f"{len(caveat)} 字 > {MAX_CAVEAT}"
+                    )
 
     for item in glossary_items(client):
         definition = item.get("definition", "")
@@ -231,28 +245,29 @@ def test_hard_filter_numbers_match_constants(client):
     issues: list[str] = []
     for preset in presets(client):
         preset_id = preset["id"]
-        text = preset_explain_text(preset)
-        for label, expected, source in (
-            ("最少 K 线", bars, "screening.MIN_BARS"),
-            ("成交额门槛", amount, "screening.MIN_AMOUNT"),
-            ("最低收盘价", close, "screening.MIN_CLOSE"),
-            ("截断条数", max_items, "screening.MAX_ITEMS"),
-        ):
-            if expected not in text:
-                issues.append(
-                    f"screenings[{preset_id}] 的说明缺少 {label}「{expected}」"
-                    f"（常量来源：{source}）"
+        for suffix, explain in preset_explain_variants(preset):
+            text = "\n".join(text for _, text in _text_leaves(explain, preset_id + suffix))
+            for label, expected, source in (
+                ("最少 K 线", bars, "screening.MIN_BARS"),
+                ("成交额门槛", amount, "screening.MIN_AMOUNT"),
+                ("最低收盘价", close, "screening.MIN_CLOSE"),
+                ("截断条数", max_items, "screening.MAX_ITEMS"),
+            ):
+                if expected not in text:
+                    issues.append(
+                        f"screenings[{preset_id}]{suffix} 的说明缺少 {label}「{expected}」"
+                        f"（常量来源：{source}）"
+                    )
+            # 量比的均量窗口：文案里的数字必须与 `VOLUME_AVG_WINDOW` 一致
+            if preset_id in ("trend", "volume"):
+                issues.extend(
+                    _avg_window_issues(
+                        f"screenings[{preset_id}]{suffix}",
+                        text,
+                        expected=screening.VOLUME_AVG_WINDOW,
+                        source="screening.VOLUME_AVG_WINDOW",
+                    )
                 )
-        # 量比的均量窗口：文案里的数字必须与 `VOLUME_AVG_WINDOW` 一致
-        if preset_id in ("trend", "volume"):
-            issues.extend(
-                _avg_window_issues(
-                    f"screenings[{preset_id}]",
-                    text,
-                    expected=screening.VOLUME_AVG_WINDOW,
-                    source="screening.VOLUME_AVG_WINDOW",
-                )
-            )
 
     hard_filter = next(
         (item for item in glossary_items(client) if item.get("term") == "硬过滤"), None
