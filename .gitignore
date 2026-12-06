@@ -14,6 +14,10 @@ android/keystores/
 # 选股性能 benchmark 与截图，本地验证用，不合并
 .scratch/stock-screening/prototype/
 
+# 截图导入审计的跑批产物与 Python 环境，本地生成，不入库
+.scratch/trade-import/audit/out/
+.scratch/trade-import/audit/.venv/
+
 # Python 字节码缓存，本地生成，不入库
 __pycache__/
 *.py[cod]
