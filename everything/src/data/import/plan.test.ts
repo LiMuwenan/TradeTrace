@@ -9,6 +9,7 @@ import {
   applyPlanEdit,
   buildImportPlan,
   createPlanDraft,
+  planGroupLedger,
   selectedBatchTrades,
   switchDraftAccount,
 } from './plan'
@@ -503,6 +504,53 @@ describe('导入计划：默认勾选', () => {
 
     expect(unchecked.plan.groups[0].selectedCount).toBe(1)
     expect(unchecked.plan.selectedCount).toBe(1)
+  })
+})
+
+describe('导入计划：组头账目', () => {
+  it('识别 N 行 = 采用 M 行 + 丢弃 K 行，只有一种原因时只写原因', () => {
+    const { state, accountId } = account()
+    const draft = createPlanDraft(accountId, [
+      {
+        imageHash: 'hash-1',
+        rows: [parsed(), parsed({ rowIndex: 2 })],
+        skipped: [
+          { rowIndex: 8, kind: '无法识别', raw: '股息红利税补缴 06-30', reason: '缺少可识别的日期' },
+          { rowIndex: 9, kind: '无法识别', raw: '股息红利税补缴 06-30', reason: '缺少可识别的日期' },
+        ],
+      },
+    ])
+
+    const group = buildImportPlan(state, draft).groups[0]
+
+    expect(group.droppedCount).toBe(2)
+    expect(group.drops).toEqual([{ label: '缺少可识别的日期', count: 2 }])
+    expect(planGroupLedger(group)).toBe('识别 4 行 · 采用 2 行 · 丢弃 2 行（缺少可识别的日期）')
+  })
+
+  it('多种原因各带行数；银证转账与申购配号单列，不混进「没能识别」', () => {
+    const { state, accountId } = account()
+    const draft = createPlanDraft(accountId, [
+      {
+        imageHash: 'hash-1',
+        rows: [],
+        skipped: [
+          { rowIndex: 1, kind: '无法识别', raw: '某行', reason: '价格或数量缺失' },
+          { rowIndex: 2, kind: '未归属行', raw: '股息红利税补-工商银行', reason: '含日期或金额，但没被任何一笔用掉' },
+          { rowIndex: 3, kind: '银证转账', raw: '银行转存', reason: '银证转账不计入交易' },
+          { rowIndex: 4, kind: '申购配号', raw: '申购配号', reason: '新股申购不计入交易' },
+          { rowIndex: 5, kind: '页脚', raw: '更多数据请调整时间范围', reason: '非交易行' },
+        ],
+      },
+    ])
+
+    const group = buildImportPlan(state, draft).groups[0]
+
+    // 页脚不是流水行，不进分母：N = 0 + 4
+    expect(group.droppedCount).toBe(4)
+    expect(planGroupLedger(group)).toBe(
+      '识别 4 行 · 采用 0 行 · 丢弃 4 行（价格或数量缺失 1 行、未归属行 1 行、银证转账 1 行、申购配号 1 行）',
+    )
   })
 })
 

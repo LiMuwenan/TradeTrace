@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { buyFixture, dividendFixture, missingOperationHeaderFixture, transferFixture, truncatedFixture } from './fixtures/ths'
 import type { PreparedImage, SourceImage } from './image-prep'
-import { recognizeBatch, skippedSummary, totalRows, imageNote } from './pipeline'
+import { recognizeBatch, skippedSummary, totalRows, imageNote, imageIssues } from './pipeline'
 import type { OcrEngine } from './types'
 import type { OcrLine } from './types'
 
@@ -329,6 +329,34 @@ describe('识别流水线：跳过行汇总', () => {
       { rowIndex: 2, kind: '无法识别', raw: '', reason: '价格或数量缺失' },
     ])
     expect(summary).toBe('已跳过非交易行：银证转账 1 笔；1 笔没能识别：价格或数量缺失')
+  })
+
+  it('未归属行单列一句，不混进「没能识别」', () => {
+    const summary = skippedSummary([
+      { rowIndex: 1, kind: '未归属行', raw: '', reason: '含日期或金额，但没被任何一笔用掉' },
+      { rowIndex: 2, kind: '无法识别', raw: '', reason: '缺少可识别的日期' },
+    ])
+    expect(summary).toBe(
+      '未归属行 1 行：含日期或金额，但没被任何一笔用掉；1 笔没能识别：缺少可识别的日期',
+    )
+  })
+
+  it('图注只留图级提醒：跳过明细已进组头账目，不在组头重复一遍', () => {
+    const base = {
+      index: 0,
+      uri: 'a',
+      width: 1,
+      height: 1,
+      imageHash: '',
+      templateId: '',
+      accountHint: '',
+      columnsTrusted: true,
+      rows: [],
+      skipped: [{ rowIndex: 1, kind: '未归属行' as const, raw: '', reason: '含日期或金额，但没被任何一笔用掉' }],
+      warnings: ['列位不可信，请核对字段'],
+    }
+    expect(imageIssues(base)).toBe('列位不可信，请核对字段')
+    expect(imageIssues({ ...base, error: '引擎异常' })).toBe('识别失败：引擎异常')
   })
 
   it('一张图的图注说清是哪一种空；有笔又没事可说时留白', () => {

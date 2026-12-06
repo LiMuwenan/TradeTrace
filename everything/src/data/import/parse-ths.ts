@@ -33,11 +33,27 @@ function clean(text: string): string {
  */
 const OPERATION_HEAD = 16
 
+const MONTH_ROW = /^[V^A-Za-z⌃\s]*(\d{4})-(\d{2})$/
+
+/** 页脚两种：真正没有数据，或列表被截断提示调整时间范围 */
+const FOOTER_ROW = /无符合条件的流水数据|更多数据请调整时间范围/
+const EMPTY_ROW = /无符合条件的流水数据/
+
 const OPERATION_NAME = /银行转[存取]|申购配号|股息红利税补缴|红利税补缴|股息入账|卖出|买入/
+
+/**
+ * OCR 会把一个字拆成两个部件读出来（真机上「缴」读成「纟敫」）。
+ * 只修这一个已知拆法：把「税补」之类半截词加进关键词表会把非交易行误判成交易。
+ */
+const SPLIT_GLYPHS: [string, string][] = [['纟敫', '缴']]
+
+function repairSplitGlyphs(text: string): string {
+  return SPLIT_GLYPHS.reduce((out, [broken, whole]) => out.replaceAll(broken, whole), text)
+}
 
 /** 从操作列文本判定业务类型；未匹配返回 null（表头/页脚/月份行等） */
 export function matchOperation(text: string): OperationMatch | null {
-  const t = clean(text)
+  const t = clean(repairSplitGlyphs(text))
   const head = t.match(OPERATION_NAME)
   if (!head || (head.index ?? 0) > OPERATION_HEAD) return null
   if (/银行转[存取]/.test(t)) return { type: '银证转账', name: '', tax: false }
@@ -88,14 +104,50 @@ function averageConfidence(bands: RowBand[]): number {
   return values.reduce((sum, v) => sum + v, 0) / values.length
 }
 
+/**
+ * 找裸 `MM-DD`：四位年份的后两位（`2026-10` 里的 `26-10`）不能当成日期，
+ * 所以匹配位置的前后紧邻字符不能是数字。不用 lookbehind，Hermes 上更稳。
+ */
+function findMonthDay(text: string): [string, string] | null {
+  const pattern = /(\d{2})-(\d{2})/g
+  let found = pattern.exec(text)
+  while (found) {
+    const before = text[found.index - 1] ?? ''
+    const after = text[found.index + found[0].length] ?? ''
+    if (!/\d/.test(before) && !/\d/.test(after)) return [found[1], found[2]]
+    found = pattern.exec(text)
+  }
+  return null
+}
+
+function buildDate(
+  mm: string,
+  dd: string,
+  time: string,
+  year: number,
+  today: string,
+): { date: string; time: string } | null {
+  const month = Number(mm)
+  const day = Number(dd)
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  const date = `${year}-${mm}-${dd}`
+  const parsed = new Date(`${date}T00:00:00Z`)
+  // 日月不存在（02-31 这类）不靠 Date 自动进位，直接判无日期
+  if (Number.isNaN(parsed.getTime()) || parsed.getUTCMonth() + 1 !== month || parsed.getUTCDate() !== day) {
+    return null
+  }
+  if (date > today) return null
+  return { date, time }
+}
+
 function parseDate(text: string, year: number, today: string): { date: string; time: string } | null {
   // OCR 偶尔把方向与日期、日期与时间粘一起：「更11-0210:05」；日期结构本身仍固定
-  const match = text.match(/(\d{2})-(\d{2})\s*(\d{2}):(\d{2})/)
-  if (!match) return null
-  const date = `${year}-${match[1]}-${match[2]}`
-  if (Number.isNaN(Date.parse(date))) return null
-  if (date > today) return null
-  return { date, time: `${match[3]}:${match[4]}` }
+  const withTime = text.match(/(\d{2})-(\d{2})\s*(\d{2}):(\d{2})/)
+  if (withTime) return buildDate(withTime[1], withTime[2], `${withTime[3]}:${withTime[4]}`, year, today)
+
+  // 红利税补缴这类行只有日期没有时间：时间记空串，仍算一条流水
+  const dayOnly = findMonthDay(text)
+  return dayOnly ? buildDate(dayOnly[0], dayOnly[1], '', year, today) : null
 }
 
 /**
@@ -105,10 +157,7 @@ function parseDate(text: string, year: number, today: string): { date: string; t
 function isChromeBand(band: RowBand): boolean {
   return band.lines.some((line) => {
     const text = clean(line.text)
-    return (
-      /^[A-Za-z^⌃Vv\s]*\d{4}-\d{2}$/.test(text) ||
-      /无符合条件的流水数据|更多数据请调整时间范围/.test(text)
-    )
+    return MONTH_ROW.test(text) || FOOTER_ROW.test(text)
   })
 }
 
@@ -123,6 +172,31 @@ function isRowBand(band: RowBand): boolean {
     (line) =>
       matchOperation(clean(line.text)) !== null || /\d{2}-\d{2}\s*\d{2}:\d{2}/.test(line.text),
   )
+}
+
+/** 行带的整段原文：未归属行留痕、跳过记录都用它 */
+function bandText(band: RowBand): string {
+  return clean(band.lines.map((line) => line.text).join(' '))
+}
+
+/** 判「未归属行」只认日期或金额：状态栏那种只有时间/网速的行带、说明性横幅都不算流水 */
+function hasAmount(columns: Record<string, string>): boolean {
+  return /-?\d[\d,]*\.\d{2}/.test(`${columns.price} ${columns.amount}`)
+}
+
+function hasDate(columns: Record<string, string>): boolean {
+  return /\d{2}-\d{2}/.test(`${columns.op} ${columns.price} ${columns.amount}`)
+}
+
+/**
+ * 这一带是不是一笔新流水的开头，而不是上一笔的日期 / 数字行。
+ *
+ * 操作列有文字、却不是日期或时间——包括「缴」没读出来的税补缴、
+ * 任何认不出操作名的行。它们必须是行首：被上一笔的行块吞掉就是无声消失。
+ */
+function startsRow(opText: string): boolean {
+  if (opText === '') return false
+  return !/\d{2}-\d{2}/.test(opText) && !/\d{1,2}:\d{2}/.test(opText)
 }
 
 /**
@@ -165,36 +239,86 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
   const skipped: SkippedRow[] = []
   let year = Number(options.today.slice(0, 4))
 
+  /** 进入表体之后才计「未归属行」：表头之前的状态栏、筛选横幅不是流水 */
+  let inTable = false
+  /** 含日期或金额、却还没被任何一笔用掉的行带 */
+  let pending: RowBand[] = []
+  let pendingIndex = -1
+
+  /** 把攒着的行带记成一条未归属行；丢行必须有痕迹，不能无声消失 */
+  function flushOrphans() {
+    if (pending.length === 0) return
+    const index = pendingIndex
+    const raw = pending.map(bandText).join(' | ')
+    pending = []
+    pendingIndex = -1
+    // 纯文字的界面行（「已显示全部」这类）不是流水：含日期或金额才记账
+    if (!/\d{2}-\d{2}/.test(raw) && !/\d[\d,]*\.\d{2}/.test(raw)) return
+    skipped.push({
+      rowIndex: index,
+      kind: '未归属行',
+      raw,
+      reason: '含日期或金额，但没被任何一笔用掉',
+    })
+  }
+
+  function keepOrphan(band: RowBand, bandIndex: number) {
+    if (!inTable) return
+    const columns = columnsOf([band], bounds)
+    if (pending.length === 0) {
+      // 新的一段丢行从行首或带金额的行带起头：行首就算没读到金额也要留痕
+      if (!startsRow(columns.op) && !hasAmount(columns)) return
+      pendingIndex = bandIndex
+    } else if (!startsRow(columns.op) && !hasAmount(columns) && !hasDate(columns)) {
+      return
+    }
+    pending.push(band)
+  }
+
+  /** 行块的终止条件：下一条行带是一笔新流水的开头，或已到页脚/空状态 */
+  function startsBlock(band: RowBand): boolean {
+    if (isChromeBand(band)) return true
+    const opText = columnsOf([band], bounds).op
+    return matchOperation(opText) !== null || MONTH_ROW.test(opText) || startsRow(opText)
+  }
+
   let index = startIndex
   while (index < bands.length) {
     const band = bands[index]
     const opText = columnsOf([band], bounds).op
 
     // 月份分组行：更新年份，继续
-    const month = opText.match(/^[V^A-Za-z\s]*(\d{4})-(\d{2})$/)
+    const month = opText.match(MONTH_ROW)
     if (month) {
+      flushOrphans()
+      inTable = true
       year = Number(month[1])
       index += 1
       continue
     }
-    if (/无符合条件的流水数据/.test(opText) || /更多数据请调整时间范围/.test(opText)) {
-      skipped.push({ rowIndex: index, kind: /无符合/.test(opText) ? '空状态' : '页脚', raw: opText, reason: '非交易行' })
+    if (FOOTER_ROW.test(opText)) {
+      flushOrphans()
+      inTable = true
+      skipped.push({ rowIndex: index, kind: EMPTY_ROW.test(opText) ? '空状态' : '页脚', raw: opText, reason: '非交易行' })
       index += 1
       continue
     }
 
     const operation = matchOperation(opText)
     if (!operation) {
+      // 认不出的行首另起一条未归属行：相邻的两笔丢行不能并成一条，否则丢行数会少报
+      if (startsRow(opText)) flushOrphans()
+      keepOrphan(band, index)
       index += 1
       continue
     }
+    flushOrphans()
+    inTable = true
 
-    // 行块 = 当前行带 + 后续未出现新操作的行带（通常 1 个）
+    // 行块 = 当前行带 + 后续直到下一个行首的行带（一笔行通常两三带，不设硬上限）
     const blockBands: RowBand[] = [band]
     let cursor = index + 1
-    while (cursor < bands.length && blockBands.length < 3) {
-      const nextOp = columnsOf([bands[cursor]], bounds).op
-      if (matchOperation(nextOp) || /^[V^A-Za-z\s]*\d{4}-\d{2}$/.test(nextOp)) break
+    while (cursor < bands.length && !startsBlock(bands[cursor])) {
       blockBands.push(bands[cursor])
       cursor += 1
     }
@@ -221,6 +345,7 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
     }
     index = cursor
   }
+  flushOrphans()
 
   return { templateId, accountHint, candidates, skipped, warnings, columnsTrusted }
 }

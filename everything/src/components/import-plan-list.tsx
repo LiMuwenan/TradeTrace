@@ -5,6 +5,7 @@ import { ImportRowEditor } from '@/components/import-row-editor'
 import { typeTone } from '@/components/trade-options'
 import { Card, Pill } from '@/components/ui'
 import type { ImportPlan, PlanEdit, PlanGroup, PlanRow } from '@/data/import/plan'
+import { planGroupLedger } from '@/data/import/plan'
 import type { Stock } from '@/data/types'
 import { colors, radius, spacing, typography } from '@/theme/tokens'
 import { formatNumber, formatPrice, formatShares, shortDate } from '@/utils/format'
@@ -91,30 +92,22 @@ function RowBody({ row }: { row: PlanRow }) {
 }
 
 function GroupHeader({ group, note }: { group: PlanGroup; note?: string }) {
-  // 三种空法要分清：真的没解析出候选笔 / 整张都与前面的截图重复 / 正常有行
-  const hasRows = group.rows.length > 0
-  const meta = hasRows
-    ? [
-        `识别 ${group.recognizedCount} 笔`,
-        `${group.reviewCount} 笔待核对`,
-        `已勾 ${group.selectedCount} 笔`,
-        group.mergedCount > 0 ? `已合并 ${group.mergedCount} 笔` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : group.recognizedCount === 0
-      ? '未解析出候选笔'
-      : `${group.recognizedCount} 笔全部与前面的截图重复，已合并`
+  // 一笔都没读到又没有图级提醒时要说清，不能让组头只剩「识别 0 行」三个零
+  const empty = group.recognizedCount + group.droppedCount === 0
   return (
     <View style={styles.groupHeader}>
       <Text style={styles.groupTitle}>第 {group.imageIndex + 1} 张</Text>
-      <Text style={styles.groupMeta}>{meta}</Text>
+      <Text style={styles.groupMeta}>{planGroupLedger(group)}</Text>
       {group.notes.map((line) => (
         <Text key={line} style={styles.groupNote}>
           {line}
         </Text>
       ))}
-      {note ? <Text style={styles.groupNote}>{note}</Text> : null}
+      {note ? (
+        <Text style={styles.groupNote}>{note}</Text>
+      ) : empty ? (
+        <Text style={styles.groupEmpty}>没读到这张图的流水行，可能不是对账单截图</Text>
+      ) : null}
     </View>
   )
 }
@@ -127,7 +120,7 @@ export function ImportPlanList({
   onEdit,
 }: {
   plan: ImportPlan
-  /** 与组一一对应：每张图跳过的非交易行汇总 */
+  /** 与组一一对应：识别失败与「列位不可信」这类图级提醒（丢弃明细已在组头账目里） */
   imageNotes?: string[]
   /** 本账户内未删除的股票：逐笔编辑里手工指定用 */
   stocks: Stock[]
@@ -200,6 +193,7 @@ const styles = StyleSheet.create({
   groupTitle: { ...typography.body, fontWeight: '600', color: colors.ink },
   groupMeta: { ...typography.caption, color: colors.inkSecondary },
   groupNote: { ...typography.caption, color: colors.warning },
+  groupEmpty: { ...typography.caption, color: colors.inkTertiary },
   row: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
   rowDivided: { borderTopWidth: 1, borderTopColor: colors.line },
   /** 有疑问的行整行染色 + 左侧竖条：扫一眼就知道哪些要人工看 */

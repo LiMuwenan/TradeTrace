@@ -9,14 +9,46 @@ import { isValidDateString, todayString } from '../../utils/format'
 import { amountMismatchIssue } from './amount-check'
 import { resolveStockId } from './normalize'
 import type { BatchTradeDraft, Stock, TradeState, TransactionKind } from '../types'
-import type { ParsedRow } from './types'
+import type { ParsedRow, SkippedRow } from './types'
 
 /** 一张截图与它上面解析出的待确认笔 */
 export interface ImportImage {
   imageHash: string
   rows: ParsedRow[]
+  /** 这张图被丢掉的行：组头「识别 N 行 · 采用 M 行 · 丢弃 K 行」里的 K */
+  skipped?: SkippedRow[]
   /** 这张图的列位是否可信；false 时其下所有行默认不勾（仍可手动勾选） */
   columnsTrusted?: boolean
+}
+
+/** 一张图丢弃的行按原因聚合后的一条 */
+export interface PlanDrop {
+  label: string
+  count: number
+}
+
+/**
+ * 页脚、空状态、月份分组行不是流水行：它们不进「识别 N 行」的分母，
+ * 否则表头与筛选横幅都会算进去，出现「识别 73 行、采用 7 行」这种吓人的数字。
+ */
+const NON_STATEMENT_KINDS: SkippedRow['kind'][] = ['月份分组', '空状态', '页脚']
+
+/** 「没能识别」按具体原因聚合；银证转账、申购配号、未归属行按类别单列 */
+function dropLabel(row: SkippedRow): string {
+  return row.kind === '无法识别' ? row.reason : row.kind
+}
+
+/** 流水行类跳过按原因聚合，保持首次出现的顺序 */
+export function droppedRows(skipped: SkippedRow[] = []): PlanDrop[] {
+  const byLabel = new Map<string, PlanDrop>()
+  for (const row of skipped) {
+    if (NON_STATEMENT_KINDS.includes(row.kind)) continue
+    const label = dropLabel(row)
+    const found = byLabel.get(label)
+    if (found) found.count += 1
+    else byLabel.set(label, { label, count: 1 })
+  }
+  return [...byLabel.values()]
 }
 
 /**
@@ -60,8 +92,8 @@ export interface PlanDraftRow {
 
 export interface PlanDraft {
   accountId: string
-  /** 只留组头要用的信息：图序号由数组下标决定，哈希用来对回原图，列位标记决定默认勾选 */
-  images: { imageHash: string; columnsTrusted?: boolean }[]
+  /** 只留组头要用的信息：图序号由数组下标决定，哈希用来对回原图，列位标记决定默认勾选，drops 填账目 */
+  images: { imageHash: string; columnsTrusted?: boolean; drops: PlanDrop[] }[]
   rows: PlanDraftRow[]
 }
 
@@ -106,6 +138,10 @@ export interface PlanGroup {
   createStockCount: number
   /** 组头标注，如「与第 1 张重复，已合并 1 笔」 */
   notes: string[]
+  /** 这张图被丢掉、没进待确认笔的流水行数（含银证转账、申购配号、未归属行） */
+  droppedCount: number
+  /** 丢弃原因按类别聚合，组头账目用 */
+  drops: PlanDrop[]
   rows: PlanRow[]
 }
 
@@ -130,6 +166,7 @@ export function createPlanDraft(accountId: string, images: ImportImage[]): PlanD
     images: images.map((item) => ({
       imageHash: item.imageHash,
       columnsTrusted: item.columnsTrusted,
+      drops: droppedRows(item.skipped ?? []),
     })),
     rows,
   }
@@ -305,6 +342,7 @@ export function buildImportPlan(
           ? `同图内重复，已合并 ${count} 笔`
           : `与第 ${from + 1} 张重复，已合并 ${count} 笔`,
       )
+    const drops = draft.images[imageIndex]?.drops ?? []
     groups.push({
       imageIndex,
       imageHash: draft.images[imageIndex]?.imageHash ?? '',
@@ -317,6 +355,8 @@ export function buildImportPlan(
         rows.filter((row) => row.stock.status === 'needsCreate').map((row) => row.stockName),
       ).size,
       notes,
+      droppedCount: drops.reduce((sum, drop) => sum + drop.count, 0),
+      drops,
       rows,
     })
   }
@@ -331,6 +371,20 @@ export function buildImportPlan(
       allRows.filter((row) => row.stock.status === 'needsCreate').map((row) => row.stockName),
     ).size,
   }
+}
+
+/**
+ * 一张图的组头账目：「识别 N 行 · 采用 M 行 · 丢弃 K 行（原因）」，N = M + K。
+ *
+ * 分母是解析层认出的流水行（采用 + 丢弃），不是 OCR 原始行数；原因按类别聚合，
+ * 只有一种原因时只写原因，多种原因时各带行数——用户要能看出少了几行、少在哪。
+ */
+export function planGroupLedger(group: PlanGroup): string {
+  const reasons = group.drops.map((drop) =>
+    group.drops.length > 1 ? `${drop.label} ${drop.count} 行` : drop.label,
+  )
+  const detail = reasons.length > 0 ? `（${reasons.join('、')}）` : ''
+  return `识别 ${group.recognizedCount + group.droppedCount} 行 · 采用 ${group.recognizedCount} 行 · 丢弃 ${group.droppedCount} 行${detail}`
 }
 
 /**

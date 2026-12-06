@@ -166,7 +166,7 @@ function kindSummary(rows: SkippedRow[]): string {
     .join('、')
 }
 
-/** 「没能识别」的原因计数：只有一个原因时只写原因，多个原因时各带笔数 */
+/** 「没能识别」与「未归属行」的原因计数：只有一个原因时只写原因，多个原因时各带笔数 */
 function reasonSummary(rows: SkippedRow[]): string {
   const counts = countBy(rows, (row) => row.reason)
   return [...counts.entries()]
@@ -176,23 +176,35 @@ function reasonSummary(rows: SkippedRow[]): string {
 }
 
 /**
- * 跳过的行按类型汇总成一句话；没有跳过时返回 ''。
+ * 跳过的行按类别汇总成一句话；没有跳过时返回 ''。
  *
- * 「无法识别」与「银证转账」是两件事：前者说明这张图没读对（要么裁掉了字段，
- * 要么列没对齐），只报「无法识别 6 笔」用户无从下手，所以带上原因。
+ * 「无法识别」「未归属行」「非交易行」是三件事：无法识别说明字段没读对，
+ * 未归属行说明这一带含日期或金额却没归到任何一笔，只报总数用户无从下手，所以带上原因。
  */
 export function skippedSummary(skipped: SkippedRow[]): string {
   if (skipped.length === 0) return ''
-  const others = skipped.filter((row) => row.kind !== '无法识别')
+  const orphans = skipped.filter((row) => row.kind === '未归属行')
   const unread = skipped.filter((row) => row.kind === '无法识别')
+  const others = skipped.filter((row) => row.kind !== '无法识别' && row.kind !== '未归属行')
   const parts: string[] = []
   if (others.length > 0) parts.push(`已跳过非交易行：${kindSummary(others)}`)
+  if (orphans.length > 0) parts.push(`未归属行 ${orphans.length} 行：${reasonSummary(orphans)}`)
   if (unread.length > 0) parts.push(`${unread.length} 笔没能识别：${reasonSummary(unread)}`)
   return parts.join('；')
 }
 
 /**
- * 一张图的图注：识别失败、跳过了哪些行、解析层的图级提醒（如「列位不可信」）。
+ * 一张图的图级提醒：识别失败与解析层的图级提示（如「列位不可信」）。
+ *
+ * 组头账目已经写清丢弃了几行、为什么，这里的图注只说这张图本身的问题，不再重复明细；
+ * 「一笔都没解析出来」时仍用 `imageNote`，那份说明带上跳过行的完整分类。
+ */
+export function imageIssues(image: BatchImage): string {
+  if (image.error) return `识别失败：${image.error}`
+  return image.warnings.join('；')
+}
+
+/** 一张图的图注：识别失败、跳过了哪些行、解析层的图级提醒（如「列位不可信」）。
  *
  * 同一套文案既用于组头，也用于整批 0 笔时的逐张说明——0 笔的图必须说清是哪一种空：
  * 识别失败（有 error）、读到了行但都不是交易（有跳过/有图级提醒）、
@@ -200,8 +212,7 @@ export function skippedSummary(skipped: SkippedRow[]): string {
  * 有笔又没有要说的，返回 ''，组头不占地方。
  */
 export function imageNote(image: BatchImage): string {
-  if (image.error) return `识别失败：${image.error}`
-  const notes = [skippedSummary(image.skipped), ...image.warnings].filter(Boolean)
+  const notes = [skippedSummary(image.skipped), imageIssues(image)].filter(Boolean)
   if (notes.length > 0) return notes.join('；')
   return image.rows.length === 0 ? '没读到对账单的流水行，可能不是对账单截图' : ''
 }

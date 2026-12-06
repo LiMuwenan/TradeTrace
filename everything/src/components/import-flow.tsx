@@ -28,7 +28,7 @@ import {
   switchDraftAccount,
 } from '@/data/import/plan'
 import type { ImportImage, PlanDraft, PlanEdit, PlanRow } from '@/data/import/plan'
-import { imageNote, recognizeBatch, totalRows } from '@/data/import/pipeline'
+import { imageIssues, imageNote, recognizeBatch, totalRows } from '@/data/import/pipeline'
 import type { BatchImage } from '@/data/import/pipeline'
 import { encodeOutcomeCounts, summarizeImport } from '@/data/import/result'
 import { accountRows } from '@/data/stats'
@@ -57,6 +57,7 @@ function toImportImages(images: BatchImage[]): ImportImage[] {
   return images.map((image) => ({
     imageHash: image.imageHash,
     rows: image.rows,
+    skipped: image.skipped,
     columnsTrusted: image.columnsTrusted,
   }))
 }
@@ -117,8 +118,8 @@ export function ImportFlow({ initialAccountId = '' }: { initialAccountId?: strin
     if (!account) return []
     return hints.filter((hint) => accountHintStatus(account.name, hint) === 'mismatch')
   }, [images, account])
-  /** 与组一一对应：识别失败、跳过行、图级提醒（含「列位不可信」）都走同一套图注口径 */
-  const imageNotes = useMemo(() => images.map(imageNote), [images])
+  /** 与组一一对应：组头账目已写清丢弃明细，这里的图注只留识别失败与「列位不可信」这类图级提醒 */
+  const imageNotes = useMemo(() => images.map(imageIssues), [images])
 
   /** 已经有识别结果（可能 0 笔）：换完账户应当直接回核对，而不是重新选图 */
   const hasBatch = images.length > 0

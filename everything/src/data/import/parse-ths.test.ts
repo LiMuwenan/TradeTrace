@@ -2,16 +2,22 @@ import { describe, expect, it } from 'vitest'
 
 import { parseThsStatement } from './parse-ths'
 import {
+  badDateFixture,
   baseHeader,
   buyFixture,
+  cappedTaxRowsFixture,
   crossYearFixture,
+  dateRangeBannerFixture,
   dividendFixture,
   ipoFixture,
+  lostTaxPairFixture,
   misreadAmountSamples,
   misreadAmountsFixture,
   missingOperationHeaderFixture,
   sellFixture,
+  splitGlyphTaxFixture,
   taxFixture,
+  taxWithoutTimeFixture,
   transferFixture,
   truncatedFixture,
 } from './fixtures/ths'
@@ -55,6 +61,82 @@ describe('parseThsStatement', () => {
     const row = parseThsStatement(taxFixture(), { imageWidth: 400, today: '2026-10-25' }).candidates[0]
     expect(row).toMatchObject({ type: '股息', dividend: -16.89, shares: 0, price: 0 })
     expect(row.note).toContain('红利税补缴')
+  })
+
+  it('「缴」被读成「纟敫」时仍识别为税补缴', () => {
+    const row = parseThsStatement(splitGlyphTaxFixture(), {
+      imageWidth: 400,
+      today: '2026-12-06',
+    }).candidates[0]
+    expect(row).toMatchObject({ type: '股息', dividend: -11.82, shares: 0, price: 0 })
+    expect(row.note).toContain('股息红利税补缴')
+  })
+
+  it('只有日期没有时间的红利税补缴行：时间空、股息为负、价格与股数为 0', () => {
+    const result = parseThsStatement(taxWithoutTimeFixture(), { imageWidth: 400, today: '2026-12-06' })
+
+    expect(result.candidates).toHaveLength(1)
+    expect(result.candidates[0]).toMatchObject({
+      type: '股息',
+      dividend: -4.24,
+      date: '2026-06-30',
+      time: '',
+      price: 0,
+      shares: 0,
+    })
+    expect(result.candidates[0].note).toContain('股息红利税补缴')
+  })
+
+  it('连着的三行税补缴：带时间的与只有日期的都进来，认不出的那行留「未归属行」', () => {
+    const result = parseThsStatement(cappedTaxRowsFixture(), {
+      imageWidth: 400,
+      today: '2026-12-06',
+    })
+
+    expect(result.candidates.map((row) => [row.type, row.dividend, row.time])).toEqual([
+      ['买入', undefined, '10:31'],
+      ['股息', -1, '16:00'],
+      ['股息', -11.82, ''],
+    ])
+
+    // 第三行的「缴」没读出来：不当交易认，但也不能无声消失
+    const orphans = result.skipped.filter((row) => row.kind === '未归属行')
+    expect(orphans).toHaveLength(1)
+    expect(orphans[0].raw).toContain('股息红利税补-工商银行')
+    expect(orphans[0].raw).toContain('-5.07')
+
+    // 识别行数 = 采用 + 丢弃：三行税补缴一行都没丢在账外
+    expect(result.candidates.length + result.skipped.length).toBe(4)
+  })
+
+  it('相邻两行都认不出：各留一条未归属行，不并成一条', () => {
+    const result = parseThsStatement(lostTaxPairFixture(), {
+      imageWidth: 400,
+      today: '2026-12-06',
+    })
+
+    const orphans = result.skipped.filter((row) => row.kind === '未归属行')
+    expect(orphans).toHaveLength(2)
+    expect(orphans[0].raw).toContain('-30.22')
+    expect(orphans[1].raw).toContain('-1.51')
+  })
+
+  it('带日期但没有金额的说明横幅不是流水行，不记未归属行', () => {
+    const result = parseThsStatement(dateRangeBannerFixture(), {
+      imageWidth: 400,
+      today: '2026-12-06',
+    })
+
+    expect(result.candidates).toHaveLength(1)
+    expect(result.skipped).toEqual([])
+  })
+
+  it('日期格读成月份格式或非法日月时不猜日期，整行判无法识别', () => {
+    for (const when of ['2026-10', '13-32', '02-31']) {
+      const result = parseThsStatement(badDateFixture(when), { imageWidth: 400, today: '2026-12-06' })
+      expect(result.candidates).toEqual([])
+      expect(result.skipped.map((row) => row.reason)).toEqual(['缺少可识别的日期'])
+    }
   })
 
   it('银证转账与申购配号被跳过并标注类型', () => {
