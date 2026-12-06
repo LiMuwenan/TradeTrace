@@ -323,12 +323,15 @@ describe('识别流水线：跳过行汇总', () => {
     expect(summary).toBe('3 笔没能识别：价格或数量缺失 2 笔、缺少可识别的日期 1 笔')
   })
 
-  it('非交易行与没法识别的行分两句说', () => {
+  it('非交易行与没法识别的行分两句说；逆回购算非交易行', () => {
     const summary = skippedSummary([
       { rowIndex: 1, kind: '银证转账', raw: '', reason: '银证转账不计入交易' },
       { rowIndex: 2, kind: '无法识别', raw: '', reason: '价格或数量缺失' },
+      { rowIndex: 3, kind: '逆回购', raw: '', reason: '逆回购不计入交易' },
     ])
-    expect(summary).toBe('已跳过非交易行：银证转账 1 笔；1 笔没能识别：价格或数量缺失')
+    expect(summary).toBe(
+      '已跳过非交易行：银证转账 1 笔、逆回购 1 笔；1 笔没能识别：价格或数量缺失',
+    )
   })
 
   it('未归属行单列一句，不混进「没能识别」', () => {

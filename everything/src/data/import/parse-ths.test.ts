@@ -14,6 +14,7 @@ import {
   misreadAmountSamples,
   misreadAmountsFixture,
   missingOperationHeaderFixture,
+  reverseRepoFixture,
   sellFixture,
   splitGlyphTaxFixture,
   taxFixture,
@@ -139,6 +140,30 @@ describe('parseThsStatement', () => {
     }
   })
 
+  it('逆回购丢弃并单列：GC001 / R-001 / 204xxx / 1318xx 不进候选笔，也不算没能识别', () => {
+    const result = parseThsStatement(reverseRepoFixture(), {
+      imageWidth: 400,
+      today: '2026-12-06',
+    })
+
+    // 普通卖出照常解析，逆回购一个都不留
+    expect(result.candidates.map((row) => [row.type, row.name])).toEqual([['卖出', '工商银行']])
+
+    const repo = result.skipped.filter((row) => row.kind === '逆回购')
+    expect(repo).toHaveLength(4)
+    expect(repo[0].raw).toContain('GC001')
+    expect(repo[0].raw).toContain('336.00')
+    expect(repo[0].raw).toContain('1.200')
+    expect(repo.map((row) => row.raw.split(' | ').join(' '))).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('204001'),
+        expect.stringContaining('131880'),
+        expect.stringContaining('R-001'),
+      ]),
+    )
+    expect(result.skipped.some((row) => row.kind === '无法识别')).toBe(false)
+  })
+
   it('银证转账与申购配号被跳过并标注类型', () => {
     const transfer = parseThsStatement(transferFixture(), { imageWidth: 400, today: '2026-10-25' })
     expect(transfer.candidates).toHaveLength(0)
@@ -189,10 +214,9 @@ describe('parseThsStatement', () => {
     expect(row.time).toBe('09:49')
   })
 
-  it('万联版式：价格与数量同处合并列，七笔全部解析', () => {
+  it('万联版式：价格与数量同处合并列，逆回购单列，其余六笔全部解析', () => {
     const result = parseThsStatement(wanlianFixture(), { imageWidth: 1260, today: '2026-12-04' })
     expect(result.candidates.map((row) => [row.type, row.name, row.price, row.shares])).toEqual([
-      ['卖出', 'GC001', 1.2, -280],
       ['买入', '比亚迪', 72.94, 100],
       ['卖出', '工商银行', 9.06, -2500],
       ['买入', '工商银行', 9.02, 2500],
@@ -200,13 +224,12 @@ describe('parseThsStatement', () => {
       ['卖出', '工商银行', 9.17, -1400],
       ['卖出', '工商银行', 9.07, -1500],
     ])
-    expect(result.skipped).toHaveLength(0)
+    expect(result.skipped.map((row) => row.kind)).toEqual(['逆回购'])
   })
 
   it('表头整行漏读时按流水行的列位置对齐，结果与读到表头时一致', () => {
     const result = parseThsStatement(wanlianNoHeaderFixture(), { imageWidth: 1260, today: '2026-12-04' })
     expect(result.candidates.map((row) => [row.type, row.name, row.price, row.shares])).toEqual([
-      ['卖出', 'GC001', 1.2, -280],
       ['买入', '比亚迪', 72.94, 100],
       ['卖出', '工商银行', 9.06, -2500],
       ['买入', '工商银行', 9.02, 2500],
@@ -214,7 +237,7 @@ describe('parseThsStatement', () => {
       ['卖出', '工商银行', 9.17, -1400],
       ['卖出', '工商银行', 9.07, -1500],
     ])
-    expect(result.skipped).toHaveLength(0)
+    expect(result.skipped.map((row) => row.kind)).toEqual(['逆回购'])
   })
 
   it('筛选横幅里的「买入」「卖出」字样不算一笔交易', () => {

@@ -18,7 +18,15 @@ export interface OcrEngine {
   recognize(imageUri: string): Promise<OcrLine[]>
 }
 
-export type SkipKind = '银证转账' | '申购配号' | '月份分组' | '空状态' | '页脚' | '无法识别' | '未归属行'
+export type SkipKind =
+  | '银证转账'
+  | '申购配号'
+  | '逆回购'
+  | '月份分组'
+  | '空状态'
+  | '页脚'
+  | '无法识别'
+  | '未归属行'
 
 /** 一条候选交易：字段缺失时置空并给出 warnings，不猜测 */
 export interface ParsedRow {

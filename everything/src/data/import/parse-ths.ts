@@ -1,5 +1,4 @@
-import type { ParseResult, ParsedRow, SkippedRow } from './types'
-import type { OcrLine } from './types'
+import type { OcrLine, ParseResult, ParsedRow, SkipKind, SkippedRow } from './types'
 import { normalizeAmountCell, splitMergedAmountFee } from './amount-text'
 import { assignColumn, findHeaderAnchors, groupIntoBands, resolveColumns } from './layout'
 import type { ColumnBounds, RowBand } from './layout'
@@ -49,6 +48,32 @@ const SPLIT_GLYPHS: [string, string][] = [['纟敫', '缴']]
 
 function repairSplitGlyphs(text: string): string {
   return SPLIT_GLYPHS.reduce((out, [broken, whole]) => out.replaceAll(broken, whole), text)
+}
+
+/**
+ * 国债逆回购：名称形如 `GC001`、`R-001`、`R001`，或名称位置直接被读成代码
+ * （沪市 204xxx、深市 1318xx）。它按「手」计、金额是出借本金的规模，
+ * 混进股票流水会让持仓与成本全错，所以丢弃而不是记一笔。
+ */
+const REVERSE_REPO_NAME = /^(?:GC|R)-?\d{3}$/
+
+function isReverseRepo(name: string): boolean {
+  const compact = name.replace(/\s+/g, '').toUpperCase()
+  return REVERSE_REPO_NAME.test(compact) || /^(?:204\d{3}|1318\d{2})$/.test(compact)
+}
+
+/** 不计入交易、但确实是一笔流水的行：跳过记录里各占一类 */
+type NonTradeKind = Extract<SkipKind, '银证转账' | '申购配号' | '逆回购'>
+
+const NON_TRADE_REASON: Record<NonTradeKind, string> = {
+  银证转账: '银证转账不计入交易',
+  申购配号: '新股申购不计入交易',
+  逆回购: '逆回购不计入交易',
+}
+
+function nonTradeKind(type: OperationMatch['type'], reverseRepo: boolean): NonTradeKind | null {
+  if (type === '银证转账' || type === '申购配号') return type
+  return reverseRepo ? '逆回购' : null
 }
 
 /** 从操作列文本判定业务类型；未匹配返回 null（表头/页脚/月份行等） */
@@ -326,12 +351,16 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
     const columns = columnsOf(blockBands, bounds)
     const rowIndex = index
 
-    if (operation.type === '银证转账' || operation.type === '申购配号') {
+    // 逆回购只有买卖方向，按名称单独归一类：与银证转账同级，不算「没能识别」
+    const reverseRepo =
+      (operation.type === '买入' || operation.type === '卖出') && isReverseRepo(operation.name)
+    const nonTrade = nonTradeKind(operation.type, reverseRepo)
+    if (nonTrade) {
       skipped.push({
         rowIndex,
-        kind: operation.type,
+        kind: nonTrade,
         raw: Object.values(columns).join(' | '),
-        reason: operation.type === '银证转账' ? '银证转账不计入交易' : '新股申购不计入交易',
+        reason: NON_TRADE_REASON[nonTrade],
       })
       index = cursor
       continue

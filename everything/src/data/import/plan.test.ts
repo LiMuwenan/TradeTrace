@@ -552,6 +552,28 @@ describe('导入计划：组头账目', () => {
       '识别 4 行 · 采用 0 行 · 丢弃 4 行（价格或数量缺失 1 行、未归属行 1 行、银证转账 1 行、申购配号 1 行）',
     )
   })
+  it('逆回购与银证转账同级：计入丢弃，不混进「没能识别」', () => {
+    const { state, accountId } = account()
+    const draft = createPlanDraft(accountId, [
+      {
+        imageHash: 'hash-1',
+        rows: [parsed()],
+        skipped: [
+          { rowIndex: 1, kind: '逆回购', raw: '卖出-GC001', reason: '逆回购不计入交易' },
+          { rowIndex: 2, kind: '逆回购', raw: '卖出-GC001', reason: '逆回购不计入交易' },
+          { rowIndex: 3, kind: '申购配号', raw: '申购配号', reason: '新股申购不计入交易' },
+        ],
+      },
+    ])
+
+    const group = buildImportPlan(state, draft).groups[0]
+
+    expect(group.drops).toEqual([
+      { label: '逆回购', count: 2 },
+      { label: '申购配号', count: 1 },
+    ])
+    expect(planGroupLedger(group)).toBe('识别 4 行 · 采用 1 行 · 丢弃 3 行（逆回购 2 行、申购配号 1 行）')
+  })
 })
 
 describe('导入计划：日期与股票名的校验', () => {

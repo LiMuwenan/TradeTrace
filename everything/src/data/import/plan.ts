@@ -33,7 +33,7 @@ export interface PlanDrop {
  */
 const NON_STATEMENT_KINDS: SkippedRow['kind'][] = ['月份分组', '空状态', '页脚']
 
-/** 「没能识别」按具体原因聚合；银证转账、申购配号、未归属行按类别单列 */
+/** 「没能识别」按具体原因聚合；银证转账、申购配号、逆回购、未归属行按类别单列 */
 function dropLabel(row: SkippedRow): string {
   return row.kind === '无法识别' ? row.reason : row.kind
 }
@@ -138,7 +138,7 @@ export interface PlanGroup {
   createStockCount: number
   /** 组头标注，如「与第 1 张重复，已合并 1 笔」 */
   notes: string[]
-  /** 这张图被丢掉、没进待确认笔的流水行数（含银证转账、申购配号、未归属行） */
+  /** 这张图被丢掉、没进待确认笔的流水行数（含银证转账、申购配号、逆回购、未归属行） */
   droppedCount: number
   /** 丢弃原因按类别聚合，组头账目用 */
   drops: PlanDrop[]
