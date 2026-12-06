@@ -60,6 +60,11 @@ export interface ParseResult {
   candidates: ParsedRow[]
   skipped: SkippedRow[]
   warnings: string[]
+  /**
+   * 列分界是否通过自检。false 表示这张图的列位不可信（列宽来自兜底），
+   * 其下待确认笔默认不勾，由人核对后再决定。
+   */
+  columnsTrusted: boolean
 }
 
 /** 候选 → 交易输入所需的溯源信息由导入服务补齐 */

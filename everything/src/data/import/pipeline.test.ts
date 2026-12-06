@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { buyFixture, dividendFixture, transferFixture, truncatedFixture } from './fixtures/ths'
+import { buyFixture, dividendFixture, missingOperationHeaderFixture, transferFixture, truncatedFixture } from './fixtures/ths'
 import type { PreparedImage, SourceImage } from './image-prep'
-import { recognizeBatch, skippedSummary, totalRows, emptyImageNote } from './pipeline'
+import { recognizeBatch, skippedSummary, totalRows, imageNote } from './pipeline'
 import type { OcrEngine } from './types'
 import type { OcrLine } from './types'
 
@@ -92,6 +92,7 @@ describe('识别流水线：串行与进度', () => {
     expect(image.rows).toHaveLength(1)
     expect(image.rows[0].name).toBe('工商银行')
     expect(image.rows[0].type).toBe('买入')
+    expect(image.columnsTrusted).toBe(true)
     expect(image.error).toBeUndefined()
   })
 
@@ -241,6 +242,19 @@ describe('识别流水线：单张失败与取消', () => {
     expect(log).toEqual(['prepare:a', 'recognize:a?compressed', 'dispose:a'])
   })
 
+  it('列位不可信的判断跟着图一起带到结果里，页面才能整图默认不勾', async () => {
+    const log: string[] = []
+    const result = await recognizeBatch([source('a', 400, 900)], {
+      prepare: fakePrepare(log, { width: 400, height: 900 }),
+      engine: fakeEngine({ 'a?compressed': missingOperationHeaderFixture() }, log),
+      today: TODAY,
+    })
+
+    expect(result.images[0].rows).toHaveLength(2)
+    expect(result.images[0].columnsTrusted).toBe(false)
+    expect(result.images[0].warnings).toContain('列位不可信，请核对字段')
+  })
+
   it('整批都是 0 笔：结果照常返回，由页面决定显示空状态', async () => {
     const log: string[] = []
     const result = await recognizeBatch([source('a'), source('b')], {
@@ -317,7 +331,7 @@ describe('识别流水线：跳过行汇总', () => {
     expect(summary).toBe('已跳过非交易行：银证转账 1 笔；1 笔没能识别：价格或数量缺失')
   })
 
-  it('一张图没产出待确认笔时说明是哪一种空', () => {
+  it('一张图的图注说清是哪一种空；有笔又没事可说时留白', () => {
     const base = {
       index: 0,
       uri: 'a',
@@ -326,14 +340,18 @@ describe('识别流水线：跳过行汇总', () => {
       imageHash: '',
       templateId: '',
       accountHint: '',
+      columnsTrusted: true,
       rows: [],
       skipped: [],
       warnings: [],
     }
-    expect(emptyImageNote(base)).toBe('没读到对账单的流水行，可能不是对账单截图')
-    expect(emptyImageNote({ ...base, error: '引擎异常' })).toBe('识别失败：引擎异常')
+    expect(imageNote(base)).toBe('没读到对账单的流水行，可能不是对账单截图')
+    expect(imageNote({ ...base, error: '引擎异常' })).toBe('识别失败：引擎异常')
+    expect(imageNote({ ...base, columnsTrusted: false, warnings: ['列位不可信，请核对字段'] })).toBe(
+      '列位不可信，请核对字段',
+    )
     expect(
-      emptyImageNote({
+      imageNote({
         ...base,
         skipped: [{ rowIndex: 1, kind: '无法识别', raw: '', reason: '价格或数量缺失' }],
       }),

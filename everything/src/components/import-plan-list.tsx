@@ -81,7 +81,7 @@ function RowBody({ row }: { row: PlanRow }) {
 }
 
 function GroupHeader({ group, note }: { group: PlanGroup; note?: string }) {
-  // 三种空法要分清：真的没读到交易 / 读到了但整张都与前面的截图重复 / 正常有行
+  // 三种空法要分清：真的没解析出候选笔 / 整张都与前面的截图重复 / 正常有行
   const hasRows = group.rows.length > 0
   const meta = hasRows
     ? [
@@ -93,7 +93,7 @@ function GroupHeader({ group, note }: { group: PlanGroup; note?: string }) {
         .filter(Boolean)
         .join(' · ')
     : group.recognizedCount === 0
-      ? '未识别到对账单交易，已跳过'
+      ? '未解析出候选笔'
       : `${group.recognizedCount} 笔全部与前面的截图重复，已合并`
   return (
     <View style={styles.groupHeader}>

@@ -142,21 +142,18 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
   const bodyBands = bands
     .slice(startIndex)
     .filter((band) => !isChromeBand(band) && isRowBand(band))
-  const { bounds, source } = resolveColumns(
+  const { bounds, source, columnsTrusted } = resolveColumns(
     bodyBands.flatMap((band) => band.lines),
     header,
     options.imageWidth,
   )
   const templateId = header ? TEMPLATE_ZHESHANG : TEMPLATE_GENERIC
-  if (source === 'body') {
-    warnings.push(
-      header
-        ? '表头与流水行的列位对不上，已按流水行重新对齐，请核对字段'
-        : '没读到标准表头，已按流水行的列位置对齐，请核对字段',
-    )
-  }
-  if (source === 'fallback') {
-    warnings.push('没读到标准表头，也没读到足够的流水行，按兜底列宽解析，请核对字段')
+  if (!columnsTrusted) {
+    // 分界没过自检：照常解析，但不装作可靠——整图的行默认不勾，等人核对
+    warnings.push('列位不可信，请核对字段')
+  } else if (source === 'body') {
+    // body 只会在没有表头时出现：表头读到了但对不上会直接退比例兜底
+    warnings.push('没读到标准表头，已按流水行的列位置对齐，请核对字段')
   }
 
   const candidates: ParsedRow[] = []
@@ -220,7 +217,7 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
     index = cursor
   }
 
-  return { templateId, accountHint, candidates, skipped, warnings }
+  return { templateId, accountHint, candidates, skipped, warnings, columnsTrusted }
 }
 
 function parseTradingRow(

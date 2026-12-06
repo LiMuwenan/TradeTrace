@@ -63,6 +63,42 @@ export function truncatedFixture(): OcrLine[] {
   return [...baseHeader(), ...rowBlock(160, ['证券买入-平安银行', '买 10-17 10:00'], ['10.000', '500'], [null, null])]
 }
 
+/**
+ * 表头缺「操作」列，且股数被切进金额列：审计里那张整图 0 笔的截图。
+ *
+ * 表头只剩「价格/数量」「金额/费用」，`findHeaderAnchors` 拿不到三列锚点；
+ * 按流水行推断时，价格（150）与股数（200）之间那处空白被当成列间空白，
+ * 分界落到 175，股数整列（200）被推进金额列，价格列只剩价格一行。
+ * 每行都凑不齐「价格 + 数量」，于是整张图 0 笔。
+ * 按图宽比例的兜底列宽（36% / 66% → 144 / 264）反而能把价格与股数都接住。
+ */
+export function missingOperationHeaderFixture(): OcrLine[] {
+  const row = (
+    y: number,
+    op: string,
+    when: string,
+    price: string,
+    shares: string,
+    amount: string,
+    fee: string,
+  ): OcrLine[] => [
+    line(op, 10, y, 200),
+    line(price, 150, y),
+    line(amount, 280, y),
+    line(when, 10, y + 20, 200),
+    line(shares, 200, y + 20),
+    line(fee, 280, y + 20),
+  ]
+  return [
+    line('浙商证券 *4768', 10, 60, 160),
+    line('价格/数量', 150, 100, 80),
+    line('金额/费用', 280, 100, 80),
+    line('2026-10', 10, 130, 80),
+    ...row(160, '证券买入-工商银行', '买 10-23 09:49', '8.500', '1000', '-8,505.09', '5.09'),
+    ...row(220, '证券卖出-贵州茅台', '卖 10-22 14:05', '1,500.000', '100', '149,995.00', '5.00'),
+  ]
+}
+
 /** 跨年：月份分组切换后，行内年份必须跟随所属分组 */
 export function crossYearFixture(): OcrLine[] {
   return [

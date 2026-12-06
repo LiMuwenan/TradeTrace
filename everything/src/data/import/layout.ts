@@ -151,39 +151,83 @@ export function inferColumnBounds(lines: OcrLine[], imageWidth: number): ColumnB
 }
 
 /**
- * 表头锚点是否对得上这批数据行。
+ * 股数的形状：不带小数点的整数，且是整百。股数在这些对账单里恒为整百股，
+ * 金额则恒带两位小数（`0.00`、`8,000.00`），所以金额列里出现两条以上这种整数，
+ * 只能解释为股数被切进了金额列。
+ */
+function isShareCountText(text: string): boolean {
+  const compact = text.replace(/[,\s]/g, '')
+  if (!/^\d{3,}$/.test(compact)) return false
+  return Number(compact) % 100 === 0
+}
+
+/**
+ * 列分界自检：两条判据同时成立才算可信。
  *
- * 「价格/数量」列接不住任何一行，说明表头要么漏读了、要么被读成一整块（三列锚点重合），
- * 这样的锚点比没有更糟：按它切列会把价格与数量全推进金额列。
+ * ① 价格列至少接住 15% 的行——三列锚点重合、金额列读进价格列时，价格列会整列为空。
+ * ② 金额列里不得出现两条以上「股数形状」的整数——错误列位下价格列仍有约 1/6 的行被接住，
+ *    单靠比例判据放不出去，必须靠形态判据兜底。
+ */
+export function boundsFitLines(bounds: ColumnBounds, lines: OcrLine[]): boolean {
+  // 没有流水行就没有列位可判断（空图不该被标「不可信」）
+  if (lines.length === 0) return true
+  const inPrice = lines.filter((line) => assignColumn(line, bounds) === 'price').length
+  if (inPrice / lines.length < 0.15) return false
+  const shareShaped = lines.filter(
+    (line) => assignColumn(line, bounds) === 'amount' && isShareCountText(line.text),
+  ).length
+  return shareShaped < 2
+}
+
+/**
+ * 表头锚点是否对得上这批数据行：与分界自检同一套判据，锚点只是先换算成两条分界线。
  */
 export function anchorsFitLines(anchors: ColumnAnchors, lines: OcrLine[]): boolean {
-  // 行太少时无从校验，尊重表头
-  if (lines.length < 6) return true
-  const bounds = boundsFromAnchors(anchors)
-  const inPrice = lines.filter((line) => assignColumn(line, bounds) === 'price').length
-  return inPrice / lines.length >= 0.15
+  return boundsFitLines(boundsFromAnchors(anchors), lines)
 }
 
 export interface ResolvedColumns {
   bounds: ColumnBounds
   /** 分界的来路：表头、流水行推断、按比例兜底 */
   source: 'header' | 'body' | 'fallback'
+  /**
+   * 分界是否通过自检。false 时这张图打「列位不可信」，
+   * 其下待确认笔默认不勾（仍可手动勾选）。
+   */
+  columnsTrusted: boolean
 }
 
 /**
- * 定列边界：表头优先（有表头时版式最确定），对不上就按流水行推断，
- * 推断不出来再退回表头，最后才用比例兜底。
+ * 定列边界：表头优先（有表头时版式最确定）；表头对不上就直接退比例兜底。
+ * 没有表头时才按流水行推断，推断结果也要过自检；都不行同样退比例兜底。
+ * 兜底列宽是「不知道」的兜底，一律标记列位不可信。
  */
 export function resolveColumns(
   bodyLines: OcrLine[],
   header: ColumnAnchors | null,
   imageWidth: number,
 ): ResolvedColumns {
-  if (header && anchorsFitLines(header, bodyLines)) {
-    return { bounds: boundsFromAnchors(header), source: 'header' }
+  const fallbackBounds = boundsFromAnchors(fallbackAnchors(imageWidth))
+
+  // 空图：没有流水行可解析，也就没有列位可信不可信这回事
+  if (bodyLines.length === 0) {
+    return header
+      ? { bounds: boundsFromAnchors(header), source: 'header', columnsTrusted: true }
+      : { bounds: fallbackBounds, source: 'fallback', columnsTrusted: true }
   }
+
+  if (header) {
+    const headerBounds = boundsFromAnchors(header)
+    if (boundsFitLines(headerBounds, bodyLines)) {
+      return { bounds: headerBounds, source: 'header', columnsTrusted: true }
+    }
+    // 表头读到了但对不上：判据既然不过，这个分界就不能用于解析
+    return { bounds: fallbackBounds, source: 'fallback', columnsTrusted: false }
+  }
+
   const inferred = inferColumnBounds(bodyLines, imageWidth)
-  if (inferred) return { bounds: inferred, source: 'body' }
-  if (header) return { bounds: boundsFromAnchors(header), source: 'header' }
-  return { bounds: boundsFromAnchors(fallbackAnchors(imageWidth)), source: 'fallback' }
+  if (inferred && boundsFitLines(inferred, bodyLines)) {
+    return { bounds: inferred, source: 'body', columnsTrusted: true }
+  }
+  return { bounds: fallbackBounds, source: 'fallback', columnsTrusted: false }
 }

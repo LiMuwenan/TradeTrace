@@ -102,12 +102,18 @@ describe('layout', () => {
     expect(inferColumnBounds(crowded, 1260)).toBeNull()
   })
 
-  it('定列优先级：表头对得上用表头，对不上用流水行，都不行才兜底', () => {
+  it('定列优先级：表头对得上用表头；对不上或没有表头才走流水行/兜底', () => {
     const body = [...wanlianRow(200, '卖出-工商银行'), ...wanlianRow(300, '买入-工商银行')]
 
-    expect(resolveColumns(body, { op: 50, price: 570, amount: 570 }, 1260).source).toBe('body')
-    expect(resolveColumns(body, null, 1260).source).toBe('body')
-    expect(resolveColumns([], null, 1260).source).toBe('fallback')
+    // 三列锚点重合的表头不可用：按判据退回比例兜底，并标不可信
+    expect(resolveColumns(body, { op: 50, price: 570, amount: 570 }, 1260)).toMatchObject({
+      source: 'fallback',
+      columnsTrusted: false,
+    })
+    // 没有表头、流水行分界能对上：按流水行对齐
+    expect(resolveColumns(body, null, 1260)).toMatchObject({ source: 'body', columnsTrusted: true })
+    // 没有流水行也没有表头：谈不上列位，兜底且不标不可信
+    expect(resolveColumns([], null, 1260)).toMatchObject({ source: 'fallback', columnsTrusted: true })
 
     const zheshang = [
       line('证券买入-工商银行', 10, 160, 200),
@@ -117,6 +123,40 @@ describe('layout', () => {
       line('1000', 150, 180),
       line('5.09', 280, 180),
     ]
-    expect(resolveColumns(zheshang, { op: 10, price: 150, amount: 280 }, 400).source).toBe('header')
+    expect(resolveColumns(zheshang, { op: 10, price: 150, amount: 280 }, 400)).toMatchObject({
+      source: 'header',
+      columnsTrusted: true,
+    })
+  })
+
+  it('自检两判据都过才算可信：价格列接得住行、金额列没有股数形状的整数', () => {
+    const body = [...wanlianRow(200, '卖出-工商银行'), ...wanlianRow(300, '买入-工商银行')]
+    expect(resolveColumns(body, null, 1260)).toMatchObject({ source: 'body', columnsTrusted: true })
+
+    // 价格列被挤空：比例判据不过
+    expect(anchorsFitLines({ op: 50, price: 570, amount: 570 }, body)).toBe(false)
+  })
+
+  it('金额列里出现两条股数形状的整数 → 推出来的分界不能用，退回比例兜底并标记不可信', () => {
+    const body = [
+      line('证券买入-工商银行', 10, 160, 200),
+      line('8.500', 150, 160),
+      line('-8,505.09', 280, 160),
+      line('买 10-23 09:49', 10, 180, 200),
+      line('1000', 200, 180),
+      line('5.09', 280, 180),
+      line('证券卖出-贵州茅台', 10, 220, 200),
+      line('1,500.000', 150, 220),
+      line('149,995.00', 280, 220),
+      line('卖 10-22 14:05', 10, 240, 200),
+      line('100', 200, 240),
+      line('5.00', 280, 240),
+    ]
+
+    const resolved = resolveColumns(body, null, 400)
+
+    expect(resolved).toMatchObject({ source: 'fallback', columnsTrusted: false })
+    // 兜底列宽把股数放回价格列：候选笔才有机会被解析出来
+    expect(assignColumn(line('1000', 200, 180), resolved.bounds)).toBe('price')
   })
 })

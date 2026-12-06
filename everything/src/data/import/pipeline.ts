@@ -27,6 +27,8 @@ export interface BatchImage extends PixelSize {
   rows: ParsedRow[]
   skipped: SkippedRow[]
   warnings: string[]
+  /** 列分界是否可信；false 时确认页把这张图的行整图默认不勾 */
+  columnsTrusted: boolean
   /** 这张图没识别成功的原文；有值时 rows 必为空 */
   error?: string
 }
@@ -119,6 +121,7 @@ export async function recognizeBatch(
         rows: parsed.candidates,
         skipped: parsed.skipped,
         warnings: parsed.warnings,
+        columnsTrusted: parsed.columnsTrusted,
       })
     } catch (error) {
       // 单张失败不影响整批：这张记成 0 笔并带上原因，其余照常识别。
@@ -134,6 +137,8 @@ export async function recognizeBatch(
         rows: [],
         skipped: [],
         warnings: [],
+        // 没读到图就没有列位这回事；空图不应该因为列位标记再被不勾一次
+        columnsTrusted: true,
         error: ocrErrorMessage(prepareError ?? error),
       })
     } finally {
@@ -187,16 +192,18 @@ export function skippedSummary(skipped: SkippedRow[]): string {
 }
 
 /**
- * 一张图没产出待确认笔时给用户的一句话。
+ * 一张图的图注：识别失败、跳过了哪些行、解析层的图级提醒（如「列位不可信」）。
  *
- * 三种空法要分开：识别失败（有 error）、读到了行但都不是交易（有跳过）、
+ * 同一套文案既用于组头，也用于整批 0 笔时的逐张说明——0 笔的图必须说清是哪一种空：
+ * 识别失败（有 error）、读到了行但都不是交易（有跳过/有图级提醒）、
  * 压根没读到流水（列表为空）——最后一种最可能是选错了图，要说出来。
+ * 有笔又没有要说的，返回 ''，组头不占地方。
  */
-export function emptyImageNote(image: BatchImage): string {
+export function imageNote(image: BatchImage): string {
   if (image.error) return `识别失败：${image.error}`
-  const skipped = skippedSummary(image.skipped)
-  if (skipped) return skipped
-  return '没读到对账单的流水行，可能不是对账单截图'
+  const notes = [skippedSummary(image.skipped), ...image.warnings].filter(Boolean)
+  if (notes.length > 0) return notes.join('；')
+  return image.rows.length === 0 ? '没读到对账单的流水行，可能不是对账单截图' : ''
 }
 
 /** 整批识别到的待核对笔数（不含被合并的） */

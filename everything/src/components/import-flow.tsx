@@ -28,7 +28,7 @@ import {
   switchDraftAccount,
 } from '@/data/import/plan'
 import type { ImportImage, PlanDraft, PlanEdit, PlanRow } from '@/data/import/plan'
-import { emptyImageNote, recognizeBatch, skippedSummary, totalRows } from '@/data/import/pipeline'
+import { imageNote, recognizeBatch, totalRows } from '@/data/import/pipeline'
 import type { BatchImage } from '@/data/import/pipeline'
 import { encodeOutcomeCounts, summarizeImport } from '@/data/import/result'
 import { accountRows } from '@/data/stats'
@@ -54,7 +54,11 @@ type Phase = 'account' | 'pick' | 'recognizing' | 'review'
 
 /** 识别结果 → 计划输入：首次建草稿与换账户重建都走这一份口径 */
 function toImportImages(images: BatchImage[]): ImportImage[] {
-  return images.map((image) => ({ imageHash: image.imageHash, rows: image.rows }))
+  return images.map((image) => ({
+    imageHash: image.imageHash,
+    rows: image.rows,
+    columnsTrusted: image.columnsTrusted,
+  }))
 }
 
 export function ImportFlow({ initialAccountId = '' }: { initialAccountId?: string }) {
@@ -113,18 +117,8 @@ export function ImportFlow({ initialAccountId = '' }: { initialAccountId?: strin
     if (!account) return []
     return hints.filter((hint) => accountHintStatus(account.name, hint) === 'mismatch')
   }, [images, account])
-  /**
-   * 与组一一对应：识别失败的写原因，其余写跳过了哪些非交易行，
-   * 再补上解析层对这张图的提醒（比如没读到表头、列位按流水行推断）。
-   */
-  const imageNotes = useMemo(
-    () =>
-      images.map((image) => {
-        if (image.error) return `识别失败：${image.error}`
-        return [skippedSummary(image.skipped), ...image.warnings].filter(Boolean).join('\n')
-      }),
-    [images],
-  )
+  /** 与组一一对应：识别失败、跳过行、图级提醒（含「列位不可信」）都走同一套图注口径 */
+  const imageNotes = useMemo(() => images.map(imageNote), [images])
 
   /** 已经有识别结果（可能 0 笔）：换完账户应当直接回核对，而不是重新选图 */
   const hasBatch = images.length > 0
@@ -452,7 +446,7 @@ export function ImportFlow({ initialAccountId = '' }: { initialAccountId?: strin
             <View style={styles.imageNotes}>
               {images.map((image) => (
                 <Text key={`${image.index}-${image.uri}`} style={styles.imageNote}>
-                  第 {image.index + 1} 张：{emptyImageNote(image)}
+                  第 {image.index + 1} 张：{imageNote(image)}
                 </Text>
               ))}
             </View>

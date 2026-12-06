@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import { parseThsStatement } from './parse-ths'
 import {
+  baseHeader,
   buyFixture,
   crossYearFixture,
   dividendFixture,
   ipoFixture,
+  missingOperationHeaderFixture,
   sellFixture,
   taxFixture,
   transferFixture,
@@ -31,6 +33,7 @@ describe('parseThsStatement', () => {
       amount: 8505.09,
     })
     expect(row.warnings).toEqual([])
+    expect(result.columnsTrusted).toBe(true)
   })
 
   it('卖出：shares 为负，费用由金额反推一致', () => {
@@ -145,5 +148,39 @@ describe('parseThsStatement', () => {
     const row = parseThsStatement(lines, { imageWidth: 400, today: '2026-10-25' }).candidates[0]
     expect(row.dividend).toBe(-166.21)
     expect(row.warnings.join()).toContain('负股息')
+  })
+
+  it('表头缺「操作」且股数被切进金额列：退回比例列宽照常出笔，但标「列位不可信」', () => {
+    const result = parseThsStatement(missingOperationHeaderFixture(), {
+      imageWidth: 400,
+      today: '2026-10-25',
+    })
+
+    // 不声不响地整图 0 笔才是原来的缺陷：现在候选笔照常出，只是不装作可靠
+    expect(result.candidates.map((row) => [row.type, row.name, row.price, row.shares])).toEqual([
+      ['买入', '工商银行', 8.5, 1000],
+      ['卖出', '贵州茅台', 1500, -100],
+    ])
+    expect(result.columnsTrusted).toBe(false)
+    expect(result.warnings).toContain('列位不可信，请核对字段')
+  })
+
+  it('列位可信的截图不会被误标', () => {
+    const result = parseThsStatement(wanlianNoHeaderFixture(), { imageWidth: 1260, today: '2026-12-04' })
+    expect(result.columnsTrusted).toBe(true)
+    expect(result.warnings.join()).not.toContain('列位不可信')
+  })
+
+  it('空图没有列位可判断，不标「列位不可信」', () => {
+    const empty = parseThsStatement([], { imageWidth: 400, today: '2026-10-25' })
+    expect(empty.candidates).toEqual([])
+    expect(empty.columnsTrusted).toBe(true)
+    expect(empty.warnings).toEqual([])
+
+    // 只有表头、没有流水行（整页空状态）同理
+    const headerOnly = parseThsStatement(baseHeader(), { imageWidth: 400, today: '2026-10-25' })
+    expect(headerOnly.candidates).toEqual([])
+    expect(headerOnly.columnsTrusted).toBe(true)
+    expect(headerOnly.warnings).toEqual([])
   })
 })

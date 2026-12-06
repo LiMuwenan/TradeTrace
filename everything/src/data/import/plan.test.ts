@@ -378,6 +378,34 @@ describe('导入计划：默认勾选', () => {
     expect(row.defaultSelected).toBe(false)
   })
 
+  it('整图的列位不可信 → 所有行默认不勾，但仍可手动勾回', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [
+      { imageHash: 'hash-1', rows: [parsed()], columnsTrusted: false },
+    ])
+
+    const plan = buildImportPlan(seeded, draft)
+    const row = plan.groups[0].rows[0]
+
+    expect(row.selectable).toBe(true)
+    expect(row.defaultSelected).toBe(false)
+    expect(row.selected).toBe(false)
+    // 人核对过之后能勾：只是不默认勾，不是阻断
+    const picked = applyPlanEdit(seeded, draft, row.id, { kind: 'select', selected: true })
+    expect(picked.plan.groups[0].rows[0].selected).toBe(true)
+  })
+
+  it('没标记列位不可信的图仍按默认勾选规则走', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [image([parsed()])])
+
+    const plan = buildImportPlan(seeded, draft)
+
+    expect(plan.groups[0].rows[0].defaultSelected).toBe(true)
+  })
+
   it('整批统计：勾选数与跳过数相加等于待核对笔数', () => {
     const { state, accountId } = account()
     const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)

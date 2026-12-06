@@ -16,6 +16,8 @@ import { AMOUNT_TOLERANCE } from './types'
 export interface ImportImage {
   imageHash: string
   rows: ParsedRow[]
+  /** 这张图的列位是否可信；false 时其下所有行默认不勾（仍可手动勾选） */
+  columnsTrusted?: boolean
 }
 
 /**
@@ -57,8 +59,8 @@ export interface PlanDraftRow {
 
 export interface PlanDraft {
   accountId: string
-  /** 只留组头要用的信息：图序号由数组下标决定，哈希用来对回原图 */
-  images: { imageHash: string }[]
+  /** 只留组头要用的信息：图序号由数组下标决定，哈希用来对回原图，列位标记决定默认勾选 */
+  images: { imageHash: string; columnsTrusted?: boolean }[]
   rows: PlanDraftRow[]
 }
 
@@ -118,7 +120,14 @@ export function createPlanDraft(accountId: string, images: ImportImage[]): PlanD
   const rows = images.flatMap((item, imageIndex) =>
     item.rows.map((row, index) => toDraftRow(row, imageIndex, `${imageIndex}-${index}`)),
   )
-  return { accountId, images: images.map((item) => ({ imageHash: item.imageHash })), rows }
+  return {
+    accountId,
+    images: images.map((item) => ({
+      imageHash: item.imageHash,
+      columnsTrusted: item.columnsTrusted,
+    })),
+    rows,
+  }
 }
 
 /**
@@ -261,10 +270,16 @@ export function buildImportPlan(
     if (duplicate === 'existing') reasons.push('疑似已导入，默认不勾')
     const warnings = [...draftRow.sourceWarnings, ...issues.warnings, ...reasons]
     const selectable = canCreate && issues.blockers.length === 0
+    // 列位不可信的图解析出的字段可能整列错位：可勾，但整图默认不勾，等人核对
+    const columnsTrusted = draft.images[draftRow.imageIndex]?.columnsTrusted ?? true
     // spec 的四条：无警告、字段齐全、方向明确、股票已匹配。确认新建的行虽然可勾，
     // 但「在账户里新建一只股票」有副作用，默认仍不勾，等用户点一下确认
     const defaultSelected =
-      selectable && stock.status === 'matched' && duplicate === 'none' && warnings.length === 0
+      selectable &&
+      columnsTrusted &&
+      stock.status === 'matched' &&
+      duplicate === 'none' &&
+      warnings.length === 0
     const selected = selectable && (draftRow.selectedOverride ?? defaultSelected)
 
     const row: PlanRow = {
