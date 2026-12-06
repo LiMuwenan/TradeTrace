@@ -31,8 +31,9 @@ npm run test       # vitest run
 
 ## 打包与安装
 
-四种方式的完整命令与注意事项见 [`docs/打包与安装说明.md`](docs/打包与安装说明.md)：
+五种方式的完整命令与注意事项见 [`docs/打包与安装说明.md`](docs/打包与安装说明.md)：
 
+- Expo 局域网调试（`npm start` + Expo Go 扫码，改代码热更新）
 - EAS 远程构建下载 APK（`preview` / `production`）
 - 本地模拟器安装调试（`expo run:android`）
 - 本地 JKS 签名的 release APK（本机 Gradle 出包，密钥和构建都在本地）
