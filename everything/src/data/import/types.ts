@@ -42,6 +42,9 @@ export interface ParsedRow {
   /** 成交金额绝对值（股息为带符号金额） */
   amount: number
   confidence: number
+  /** 提示：只说明情况，不影响默认勾选；没有就省略 */
+  hints?: string[]
+  /** 警告：默认不勾，但仍可勾选 */
   warnings: string[]
   note?: string
 }

@@ -1,4 +1,3 @@
-import { netTradeAmount } from '../trade-amounts'
 import {
   accountLiveDedupeKeys,
   computeDedupeKey,
@@ -7,10 +6,10 @@ import {
   tradeFieldIssues,
 } from '../types'
 import { isValidDateString, todayString } from '../../utils/format'
+import { amountMismatchIssue } from './amount-check'
 import { resolveStockId } from './normalize'
 import type { BatchTradeDraft, Stock, TradeState, TransactionKind } from '../types'
 import type { ParsedRow } from './types'
-import { AMOUNT_TOLERANCE } from './types'
 
 /** 一张截图与它上面解析出的待确认笔 */
 export interface ImportImage {
@@ -48,7 +47,9 @@ export interface PlanDraftRow {
   dividend?: number
   /** 截图上的成交金额（股息为带符号金额）；没有参照时为 undefined */
   amount?: number
-  /** 解析层给出的警告，重建时保留 */
+  /** 解析层给出的提示（只说明情况，不影响默认勾选），重建时保留 */
+  sourceHints?: string[]
+  /** 解析层给出的警告（默认不勾但仍可勾），重建时保留 */
   sourceWarnings: string[]
   /** 用户手动勾选/取消；未设置则按建议 */
   selectedOverride?: boolean
@@ -76,10 +77,14 @@ export type DuplicateKind = 'none' | 'existing'
 
 export interface PlanRow extends Omit<PlanDraftRow, 'selectedOverride'> {
   stock: StockMatch
-  /** 解析层警告 + 重建时算出的校验结论 */
+  /** 提示：只说明情况，照常默认勾选 */
+  hints: string[]
+  /** 警告：默认不勾，但仍可勾选 */
   warnings: string[]
+  /** 阻断：勾不上，必须先改 */
+  blockers: string[]
   duplicate: DuplicateKind
-  /** 能否被勾选：非法值或股票未匹配时为 false */
+  /** 能否被勾选：有阻断时为 false */
   selectable: boolean
   /** 建议是否默认勾上（用户可覆盖） */
   defaultSelected: boolean
@@ -165,6 +170,7 @@ function toDraftRow(row: ParsedRow, imageIndex: number, id: string): PlanDraftRo
     commission: row.commission,
     ...(row.dividend !== undefined ? { dividend: row.dividend } : {}),
     amount: row.amount,
+    sourceHints: [...(row.hints ?? [])],
     sourceWarnings: [...row.warnings],
     ...(row.note ? { note: row.note } : {}),
   }
@@ -195,14 +201,13 @@ function sortByTime<T extends { date: string; time: string }>(rows: T[]): T[] {
   })
 }
 
-/** 一行的问题：`blockers` 是非法值（不许勾选），软警告只影响默认勾选 */
-interface RowIssues {
-  warnings: string[]
-  blockers: string[]
-}
-
-function rowIssues(row: PlanDraftRow, today: string): RowIssues {
-  const soft: string[] = []
+/**
+ * 一行不能被勾选的原因：字段不合法、日期晚于今天、截图金额与字段对不上。
+ *
+ * 金额对不上判阻断而不是警告：放行就是让人把错的数写进库，
+ * 所以「金额保留截图值、这一行勾不上、必须人改」。
+ */
+function rowBlockers(row: PlanDraftRow, today: string): string[] {
   const blockers = tradeFieldIssues(row)
 
   // 解析层会挡掉晚于今天的日期，但确认页可以手改，改完还得再挡一次
@@ -210,17 +215,9 @@ function rowIssues(row: PlanDraftRow, today: string): RowIssues {
     blockers.push('交易日期不能晚于今天')
   }
 
-  // 股息没有成交与手续费，只有金额本身；成交金额只对买入/卖出做交叉校验
-  if (row.type !== '股息' && blockers.length === 0 && row.amount !== undefined) {
-    const expected = netTradeAmount(row)
-    if (Math.abs(expected - row.amount) > AMOUNT_TOLERANCE) {
-      soft.push(
-        `成交金额与价格×数量±费用不一致：按字段算 ${expected.toFixed(2)}，截图 ${row.amount.toFixed(2)}`,
-      )
-    }
-  }
-
-  return { warnings: [...soft, ...blockers], blockers }
+  const amountIssue = amountMismatchIssue(row)
+  if (amountIssue) blockers.push(amountIssue)
+  return blockers
 }
 
 /** 幂等键的股票键：已匹配用库里的股票，未匹配用截图上的名称与代码（与入库时的建股票口径一致） */
@@ -246,13 +243,12 @@ export function buildImportPlan(
 
   for (const draftRow of draft.rows) {
     const stock = matchStock(stocks, draftRow)
-    const issues = rowIssues(draftRow, today)
-    const reasons: string[] = []
+    const blockers = rowBlockers(draftRow, today)
     const nameMissing = stock.status === 'needsCreate' && stock.name.trim() === ''
     const canCreate = stock.status === 'matched' || (draftRow.confirmCreate === true && !nameMissing)
     if (stock.status === 'needsCreate') {
-      if (draftRow.confirmCreate !== true) reasons.push('股票未匹配，需先指定或确认新建')
-      else if (nameMissing) reasons.push('股票名称为空，需填写后再新建')
+      if (draftRow.confirmCreate !== true) blockers.push('股票未匹配，需先指定或确认新建')
+      else if (nameMissing) blockers.push('股票名称为空，需填写后再新建')
     }
     const key = computeDedupeKey(stockKeyOf(draftRow, stock), draftRow)
     const survivorImage = firstRowByKey.get(key)
@@ -267,13 +263,13 @@ export function buildImportPlan(
     firstRowByKey.set(key, draftRow.imageIndex)
 
     const duplicate: DuplicateKind = existingKeys.has(key) ? 'existing' : 'none'
-    if (duplicate === 'existing') reasons.push('疑似已导入，默认不勾')
-    const warnings = [...draftRow.sourceWarnings, ...issues.warnings, ...reasons]
-    const selectable = canCreate && issues.blockers.length === 0
+    const warnings = [...draftRow.sourceWarnings]
+    if (duplicate === 'existing') warnings.push('疑似已导入，默认不勾')
+    const selectable = canCreate && blockers.length === 0
     // 列位不可信的图解析出的字段可能整列错位：可勾，但整图默认不勾，等人核对
     const columnsTrusted = draft.images[draftRow.imageIndex]?.columnsTrusted ?? true
-    // spec 的四条：无警告、字段齐全、方向明确、股票已匹配。确认新建的行虽然可勾，
-    // 但「在账户里新建一只股票」有副作用，默认仍不勾，等用户点一下确认
+    // 默认勾选：无警告、无阻断（由 selectable 保证）、股票已匹配、非疑似已导入。
+    // 提示不影响默认勾选；确认新建的行虽然可勾，但新建股票有副作用，默认仍不勾
     const defaultSelected =
       selectable &&
       columnsTrusted &&
@@ -285,7 +281,9 @@ export function buildImportPlan(
     const row: PlanRow = {
       ...stripOverride(draftRow),
       stock,
+      hints: [...(draftRow.sourceHints ?? [])],
       warnings,
+      blockers,
       duplicate,
       selectable,
       defaultSelected,

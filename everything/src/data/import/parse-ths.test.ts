@@ -7,6 +7,8 @@ import {
   crossYearFixture,
   dividendFixture,
   ipoFixture,
+  misreadAmountSamples,
+  misreadAmountsFixture,
   missingOperationHeaderFixture,
   sellFixture,
   taxFixture,
@@ -86,10 +88,14 @@ describe('parseThsStatement', () => {
     expect(result.candidates.map((c) => c.date)).toEqual(['2026-12-31', '2027-01-04'])
   })
 
-  it('金额与价格×数量不一致时给出警告', () => {
+  it('手续费只认截图值：金额与字段对不上时不在解析层判对错', () => {
     const lines = buyFixture().map((l) => (l.text === '-8,505.09' ? { ...l, text: '-8,600.00' } : l))
-    const row = parseThsStatement(lines, { imageWidth: 400, today: '2026-10-25' }).candidates[0]
-    expect(row.warnings.join()).toContain('金额与价格×数量不一致')
+    const result = parseThsStatement(lines, { imageWidth: 400, today: '2026-10-25' })
+    const row = result.candidates[0]
+
+    // 金额保留截图值，费用保留截图上的 5.09；对不上由导入计划的 0.5% 判定阻断
+    expect(row).toMatchObject({ amount: 8600, commission: 5.09 })
+    expect(row.warnings).toEqual([])
   })
 
   it('OCR 把日期与时间粘在一起（11-1913:00）仍能解析', () => {
@@ -182,5 +188,44 @@ describe('parseThsStatement', () => {
     expect(headerOnly.candidates).toEqual([])
     expect(headerOnly.columnsTrusted).toBe(true)
     expect(headerOnly.warnings).toEqual([])
+  })
+
+  it('审计的 10 笔千分位误读全部还原成真实金额', () => {
+    const result = parseThsStatement(misreadAmountsFixture(), {
+      imageWidth: 400,
+      today: '2026-12-06',
+    })
+
+    expect(result.candidates).toHaveLength(misreadAmountSamples.length)
+    expect(result.candidates.map((row) => [row.amount, row.commission])).toEqual(
+      misreadAmountSamples.map((sample) => [sample.expectedAmount, sample.expectedCommission]),
+    )
+  })
+
+  it('金额塌成 16.8、手续费变成 17 的那一笔：还原成 16,795.17 与 5.17', () => {
+    const result = parseThsStatement(misreadAmountsFixture(), {
+      imageWidth: 400,
+      today: '2026-12-06',
+    })
+    const row = result.candidates.find((candidate) => candidate.date === '2026-09-10')
+
+    expect(row).toMatchObject({
+      type: '买入',
+      price: 83.95,
+      shares: 200,
+      amount: 16795.17,
+      commission: 5.17,
+    })
+    expect(row?.warnings).toEqual([])
+  })
+
+  it('金额被逐字断开的单元格仍能读出完整金额', () => {
+    const lines = buyFixture().map((l) =>
+      l.text === '-8,505.09' ? { ...l, text: '- 8 , 5 0 5 . 0 9' } : l,
+    )
+    const row = parseThsStatement(lines, { imageWidth: 400, today: '2026-10-25' }).candidates[0]
+
+    expect(row).toMatchObject({ price: 8.5, shares: 1000, amount: 8505.09, commission: 5.09 })
+    expect(row.warnings).toEqual([])
   })
 })

@@ -1,5 +1,6 @@
 import type { ParseResult, ParsedRow, SkippedRow } from './types'
 import type { OcrLine } from './types'
+import { normalizeAmountCell, splitMergedAmountFee } from './amount-text'
 import { assignColumn, findHeaderAnchors, groupIntoBands, resolveColumns } from './layout'
 import type { ColumnBounds, RowBand } from './layout'
 import { AMOUNT_TOLERANCE } from './types'
@@ -67,7 +68,11 @@ function columnsOf(bands: RowBand[], bounds: ColumnBounds): Record<string, strin
   const out: Record<string, string[]> = { op: [], price: [], amount: [] }
   for (const band of bands) {
     for (const line of band.lines) {
-      out[assignColumn(line, bounds)].push(line.text)
+      const column = assignColumn(line, bounds)
+      // 价格/数量、金额/费用两列先做金额文本归一；操作列的日期与名称不经这一层
+      const text = column === 'op' ? line.text : normalizeAmountCell(line.text)
+      // 金额列里小数点后多出来的位数只能是同格粘上的费用（金额恒两位小数）
+      out[column].push(column === 'amount' ? splitMergedAmountFee(text) : text)
     }
   }
   return {
@@ -264,18 +269,9 @@ function parseTradingRow(
     const gross = round2(price * shares)
     const expectedFee = operation.type === '买入' ? round2(amount - gross) : round2(gross - amount)
 
-    let commission = expectedFee
-    if (feeShown !== null) {
-      if (Math.abs(feeShown - expectedFee) > AMOUNT_TOLERANCE) {
-        warnings.push(
-          `金额与价格×数量不一致：按金额反推费用 ${expectedFee}，费用列 ${feeShown}，请人工确认`,
-        )
-        confidence -= 0.2
-        commission = feeShown
-      } else {
-        commission = feeShown
-      }
-    } else {
+    // 手续费只认截图上的那个数；金额本身对不对由导入计划按 0.5% 判阻断，不在这里另立一套容差
+    let commission = feeShown ?? expectedFee
+    if (feeShown === null) {
       const maxReasonable = round2(gross * 0.003 + 5)
       if (expectedFee > maxReasonable) {
         warnings.push('金额与价格×数量不一致，请人工确认')

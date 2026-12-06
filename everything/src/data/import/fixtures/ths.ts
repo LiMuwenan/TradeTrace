@@ -99,6 +99,59 @@ export function missingOperationHeaderFixture(): OcrLine[] {
   ]
 }
 
+/**
+ * 审计里 10 笔「千分位被读成小数点」的真实样本：金额字符串按 OCR 原文保留，
+ * 期望值按截图上的真实金额写出。其中 `22.550.002` 是金额与费用被粘在一起
+ * （真实金额 22,550.00、费用 2），归一时按同一形状判断还原。
+ */
+export interface MisreadAmountSample {
+  date: string
+  time: string
+  type: '买入' | '卖出'
+  price: string
+  shares: string
+  amount: string
+  fee: string | null
+  expectedAmount: number
+  expectedCommission: number
+}
+
+export const misreadAmountSamples: MisreadAmountSample[] = [
+  { date: '2026-09-10', time: '13:32', type: '买入', price: '83.950', shares: '200', amount: '-16.795.17', fee: '5.17', expectedAmount: 16795.17, expectedCommission: 5.17 },
+  { date: '2026-10-20', time: '10:19', type: '买入', price: '24.690', shares: '300', amount: '-7.412.07', fee: '5.07', expectedAmount: 7412.07, expectedCommission: 5.07 },
+  { date: '2026-10-26', time: '09:51', type: '买入', price: '22.370', shares: '200', amount: '-4.479.04', fee: '5.04', expectedAmount: 4479.04, expectedCommission: 5.04 },
+  { date: '2026-11-19', time: '09:42', type: '买入', price: '79.450', shares: '100', amount: '-7.945.64', fee: '0.64', expectedAmount: 7945.64, expectedCommission: 0.64 },
+  { date: '2026-12-04', time: '09:31', type: '买入', price: '9.020', shares: '2500', amount: '22.550.002', fee: null, expectedAmount: 22550, expectedCommission: 2 },
+  { date: '2026-12-03', time: '09:42', type: '买入', price: '9.100', shares: '2400', amount: '-21.841.75', fee: '1.75', expectedAmount: 21841.75, expectedCommission: 1.75 },
+  { date: '2026-11-27', time: '13:22', type: '卖出', price: '75.050', shares: '100', amount: '7.500.65', fee: '4.35', expectedAmount: 7500.65, expectedCommission: 4.35 },
+  { date: '2026-10-30', time: '09:40', type: '买入', price: '81.440', shares: '200', amount: '-16.293.16', fee: '5.16', expectedAmount: 16293.16, expectedCommission: 5.16 },
+  { date: '2026-12-04', time: '11:09', type: '买入', price: '72.940', shares: '100', amount: '-7.294.58', fee: '0.58', expectedAmount: 7294.58, expectedCommission: 0.58 },
+  // 审计里同一笔在另一张截图上的重复，10 笔样本里占两行
+  { date: '2026-12-03', time: '09:42', type: '买入', price: '9.100', shares: '2400', amount: '-21.841.75', fee: '1.75', expectedAmount: 21841.75, expectedCommission: 1.75 },
+]
+
+export function misreadAmountsFixture(): OcrLine[] {
+  return [
+    ...baseHeader(),
+    ...misreadAmountSamples.flatMap((sample, index) =>
+      rowBlock(
+        160 + index * 70,
+        [`证券${sample.type}-工商银行`, `${sample.type === '买入' ? '买' : '卖'} ${sample.date.slice(5)} ${sample.time}`],
+        [sample.price, sample.shares],
+        [sample.amount, sample.fee],
+      ),
+    ),
+  ]
+}
+
+/** 金额确实对不上：截图 8,600 而「价格 × 股数 + 手续费」只有 8,505.09 */
+export function amountMismatchFixture(): OcrLine[] {
+  return [
+    ...baseHeader(),
+    ...rowBlock(160, ['证券买入-工商银行', '买 10-23 09:49'], ['8.500', '1000'], ['-8,600.00', '5.09']),
+  ]
+}
+
 /** 跨年：月份分组切换后，行内年份必须跟随所属分组 */
 export function crossYearFixture(): OcrLine[] {
   return [

@@ -71,9 +71,19 @@ function RowBody({ row }: { row: PlanRow }) {
         </Text>
       )}
 
+      {row.hints.map((hint) => (
+        <Text key={hint} style={styles.hint}>
+          · {hint}
+        </Text>
+      ))}
       {row.warnings.map((warning) => (
         <Text key={warning} style={styles.warning}>
           · {warning}
+        </Text>
+      ))}
+      {row.blockers.map((blocker) => (
+        <Text key={blocker} style={styles.blocker}>
+          · {blocker}
         </Text>
       ))}
     </>
@@ -139,6 +149,7 @@ export function ImportPlanList({
                 styles.row,
                 index > 0 && styles.rowDivided,
                 row.warnings.length > 0 && styles.rowWarned,
+                row.blockers.length > 0 && styles.rowBlocked,
               ]}
             >
               <View style={styles.rowMain}>
@@ -197,6 +208,12 @@ const styles = StyleSheet.create({
     borderLeftWidth: 3,
     borderLeftColor: colors.warning,
   },
+  /** 阻断比警告更硬：整行换成偏红的底，勾选框本来就是禁用的 */
+  rowBlocked: {
+    backgroundColor: colors.dangerSoft,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.danger,
+  },
   rowMain: { flexDirection: 'row', gap: spacing.md },
   rowText: { flex: 1, gap: 3 },
   checkbox: {
@@ -217,7 +234,9 @@ const styles = StyleSheet.create({
   code: { ...typography.caption, color: colors.inkTertiary, fontWeight: '400' },
   matched: { ...typography.caption, color: colors.inkTertiary },
   meta: { ...typography.caption, color: colors.inkSecondary },
+  hint: { ...typography.caption, color: colors.inkSecondary },
   warning: { ...typography.caption, color: colors.warning },
+  blocker: { ...typography.caption, color: colors.profit },
   editToggle: { alignSelf: 'flex-start', paddingVertical: 2, marginTop: 2 },
   editToggleText: { ...typography.caption, color: colors.accent, fontWeight: '600' },
 })

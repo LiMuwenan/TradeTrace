@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { addAccount, addStock, addTransaction, ingestBatch } from '../state'
 import { createEmptyState } from '../types'
 import type { TradeState } from '../types'
+import { amountMismatchFixture } from './fixtures/ths'
+import { parseThsStatement } from './parse-ths'
 import {
   applyPlanEdit,
   buildImportPlan,
@@ -324,18 +326,55 @@ describe('导入计划：默认勾选', () => {
     expect(row.warnings).toContain('费用列缺失，已按金额反推，请确认')
   })
 
-  it('成交金额与价格×数量±费用不一致 → 默认不勾', () => {
+  it('成交金额与价格×股数±费用相差超过 0.5% → 阻断，勾不上并写明原因', () => {
     const { state, accountId } = account()
     const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
     const draft = createPlanDraft(accountId, [image([parsed({ amount: 1200 })])])
 
     const row = buildImportPlan(seeded, draft).groups[0].rows[0]
 
+    expect(row.warnings).toEqual([])
+    expect(row.blockers.join()).toContain('相差超过 0.5%')
+    expect(row.blockers.join()).toContain('1005.00')
+    expect(row.blockers.join()).toContain('1200.00')
+    expect(row.selectable).toBe(false)
     expect(row.defaultSelected).toBe(false)
-    expect(row.warnings.join()).toContain('不一致')
   })
 
-  it('卖出按「价格×数量 − 费用」校验', () => {
+  it('金额差异在 0.5% 以内不算对不上', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    // 按字段算 1005，截图 1009：差 0.4%
+    const draft = createPlanDraft(accountId, [image([parsed({ amount: 1009 })])])
+
+    const row = buildImportPlan(seeded, draft).groups[0].rows[0]
+
+    expect(row.blockers).toEqual([])
+    expect(row.selectable).toBe(true)
+    expect(row.defaultSelected).toBe(true)
+  })
+
+  it('截图金额与字段对不上：从解析结果建出的计划行勾不上', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '工商银行', code: '601398' }, T0)
+    const parsedResult = parseThsStatement(amountMismatchFixture(), {
+      imageWidth: 400,
+      today: '2026-10-25',
+    })
+    const draft = createPlanDraft(accountId, [
+      { imageHash: 'hash-1', rows: parsedResult.candidates },
+    ])
+
+    const row = buildImportPlan(seeded, draft, '2026-10-25').groups[0].rows[0]
+
+    // 金额保留截图值 8,600，手续费保留截图上的 5.09，但净额对不上 → 阻断
+    expect(row.amount).toBe(8600)
+    expect(row.commission).toBe(5.09)
+    expect(row.blockers.join()).toContain('相差超过 0.5%')
+    expect(row.selectable).toBe(false)
+  })
+
+  it('卖出按「价格×股数 − 费用」校验', () => {
     const { state, accountId } = account()
     const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
     const draft = createPlanDraft(accountId, [
@@ -345,7 +384,34 @@ describe('导入计划：默认勾选', () => {
     const row = buildImportPlan(seeded, draft).groups[0].rows[0]
 
     expect(row.warnings).toEqual([])
+    expect(row.blockers).toEqual([])
     expect(row.defaultSelected).toBe(true)
+  })
+
+  it('提示不影响默认勾选，警告默认不勾，阻断勾不上', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [
+      image([
+        parsed({ date: '2026-01-02', hints: ['列位按流水行推断，已核对'] }),
+        parsed({ date: '2026-01-03', warnings: ['手续费没读到'] }),
+        parsed({ date: '2026-01-04', amount: 1200 }),
+      ]),
+    ])
+
+    const rows = buildImportPlan(seeded, draft).groups[0].rows
+    const [hinted, warned, blocked] = [rows[0], rows[1], rows[2]]
+
+    expect(hinted.hints).toEqual(['列位按流水行推断，已核对'])
+    expect(hinted.warnings).toEqual([])
+    expect(hinted.defaultSelected).toBe(true)
+
+    expect(warned.warnings).toEqual(['手续费没读到'])
+    expect(warned.selectable).toBe(true)
+    expect(warned.defaultSelected).toBe(false)
+
+    expect(blocked.blockers.join()).toContain('相差超过 0.5%')
+    expect(blocked.selectable).toBe(false)
   })
 
   it('字段非法（价格 0、股数 0、日期不合法）→ 不可勾选并写清原因', () => {
@@ -362,9 +428,9 @@ describe('导入计划：默认勾选', () => {
     const rows = buildImportPlan(seeded, draft).groups[0].rows
 
     expect(rows.every((row) => row.selectable === false)).toBe(true)
-    expect(rows[0].warnings.join()).toContain('价格')
-    expect(rows[1].warnings.join()).toContain('股数')
-    expect(rows[2].warnings.join()).toContain('日期')
+    expect(rows[0].blockers.join()).toContain('价格')
+    expect(rows[1].blockers.join()).toContain('股数')
+    expect(rows[2].blockers.join()).toContain('日期')
   })
 
   it('股票未匹配 → 不可勾选，等用户指定股票', () => {
@@ -449,7 +515,7 @@ describe('导入计划：日期与股票名的校验', () => {
     const row = buildImportPlan(seeded, draft, '2026-01-10').groups[0].rows[0]
 
     expect(row.selectable).toBe(false)
-    expect(row.warnings.join()).toContain('晚于今天')
+    expect(row.blockers.join()).toContain('晚于今天')
   })
 
   it('今天当天不算晚于今天', () => {
@@ -473,7 +539,7 @@ describe('导入计划：日期与股票名的校验', () => {
 
     expect(row.stock.status).toBe('needsCreate')
     expect(row.selectable).toBe(false)
-    expect(row.warnings.join()).toContain('股票名称为空')
+    expect(row.blockers.join()).toContain('股票名称为空')
   })
 
   it('新建股票：名称与代码写进计划，代码可空', () => {
@@ -551,7 +617,7 @@ describe('导入计划：编辑', () => {
     expect(row.shares).toBe(0)
     expect(row.commission).toBe(0)
     expect(row.selectable).toBe(false)
-    expect(row.warnings.join()).toContain('股息金额')
+    expect(row.blockers.join()).toContain('股息金额')
   })
 
   it('股息填了金额就可勾；切回买入时股息金额清空、价格与股数归零待填', () => {
@@ -592,7 +658,7 @@ describe('导入计划：编辑', () => {
     expect(rowOf(sold.plan, rowId).shares).toBe(-250)
   })
 
-  it('改价格后重跑交叉校验：不一致亮警告、默认不勾，手续费不被重算', () => {
+  it('改价格后重跑交叉校验：对不上变阻断、勾不上，手续费不被重算', () => {
     const { state, accountId } = account()
     const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
     const draft = createPlanDraft(accountId, [image([parsed()])])
@@ -602,21 +668,21 @@ describe('导入计划：编辑', () => {
     const row = rowOf(edited.plan, rowId)
 
     expect(row.commission).toBe(5)
-    expect(row.warnings.join()).toContain('不一致')
-    expect(row.defaultSelected).toBe(false)
+    expect(row.blockers.join()).toContain('相差超过 0.5%')
+    expect(row.selectable).toBe(false)
   })
 
-  it('改回一致的值后警告消失、重新默认勾上', () => {
+  it('改回一致的值后阻断消失、重新默认勾上', () => {
     const { state, accountId } = account()
     const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
     const draft = createPlanDraft(accountId, [image([parsed({ amount: 1200 })])])
     const rowId = draft.rows[0].id
-    expect(rowOf(buildImportPlan(seeded, draft), rowId).defaultSelected).toBe(false)
+    expect(rowOf(buildImportPlan(seeded, draft), rowId).selectable).toBe(false)
 
     const edited = applyPlanEdit(seeded, draft, rowId, { kind: 'price', value: 11.95 })
     const row = rowOf(edited.plan, rowId)
 
-    expect(row.warnings).toEqual([])
+    expect(row.blockers).toEqual([])
     expect(row.defaultSelected).toBe(true)
   })
 
@@ -711,7 +777,7 @@ describe('导入计划：编辑', () => {
     const priceRow = rowOf(negativePrice.plan, rowId)
     expect(priceRow.price).toBe(-5)
     expect(priceRow.selectable).toBe(false)
-    expect(priceRow.warnings.join()).toContain('价格')
+    expect(priceRow.blockers.join()).toContain('价格')
 
     const negativeFee = applyPlanEdit(seeded, negativePrice.draft, rowId, {
       kind: 'commission',
@@ -719,7 +785,7 @@ describe('导入计划：编辑', () => {
     })
     const feeRow = rowOf(negativeFee.plan, rowId)
     expect(feeRow.commission).toBe(-3)
-    expect(feeRow.warnings.join()).toContain('手续费')
+    expect(feeRow.blockers.join()).toContain('手续费')
   })
 
   it('编辑不存在的行会报错，而不是悄悄无操作', () => {
@@ -877,7 +943,7 @@ describe('导入计划：与批量入库的接缝', () => {
     const unseen = buildImportPlan(withTrade, createPlanDraft(accountId, [image([parsed({ name: '茅台' })])]))
     const existing = buildImportPlan(withTrade, createPlanDraft(accountId, [image([parsed()])]))
 
-    expect(unseen.groups[0].rows[0].warnings.join()).toContain('股票未匹配')
+    expect(unseen.groups[0].rows[0].blockers.join()).toContain('股票未匹配')
     expect(existing.groups[0].rows[0].warnings.join()).toContain('疑似已导入')
   })
 
