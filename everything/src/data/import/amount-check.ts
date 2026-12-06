@@ -27,10 +27,20 @@ export function amountMismatchIssue(input: {
   shares: number
   commission: number
   amount?: number
+  /**
+   * 截图金额里是否含手续费，默认含。
+   *
+   * 费用列缺失（`--` / 空白）说明券商还没结算，那一格金额同样还没扣费；
+   * 此时按「价格 × 股数」比对。否则人一补手续费，就会被自己补出来的费用判成金额对不上。
+   */
+  feeIncluded?: boolean
 }): string | null {
   if (input.type === '股息' || input.amount === undefined) return null
   if (!Number.isFinite(input.price) || !Number.isFinite(input.shares)) return null
-  const expected = netTradeAmount(input)
+  const feeIncluded = input.feeIncluded ?? true
+  // 不含费时把费用置 0 再走同一个净额算法：买入加 0、卖出减 0，都不另写一套舍入
+  const expected = netTradeAmount(feeIncluded ? input : { ...input, commission: 0 })
   if (!amountMismatch(expected, input.amount)) return null
-  return `成交金额与价格×股数±费用相差超过 ${MISMATCH_PERCENT}%：按字段算 ${expected.toFixed(2)}，截图 ${input.amount.toFixed(2)}`
+  const basis = feeIncluded ? '价格×股数±费用' : '价格×股数'
+  return `成交金额与${basis}相差超过 ${MISMATCH_PERCENT}%：按字段算 ${expected.toFixed(2)}，截图 ${input.amount.toFixed(2)}`
 }

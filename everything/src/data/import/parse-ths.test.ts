@@ -22,7 +22,7 @@ import {
   transferFixture,
   truncatedFixture,
 } from './fixtures/ths'
-import { wanlianFixture, wanlianNoHeaderFixture } from './fixtures/wanlian'
+import { wanlianBlankFeeFixture, wanlianFixture, wanlianNoHeaderFixture } from './fixtures/wanlian'
 
 describe('parseThsStatement', () => {
   it('买入：方向、名称、价格、数量、费用、时间与日期', () => {
@@ -45,7 +45,7 @@ describe('parseThsStatement', () => {
     expect(result.columnsTrusted).toBe(true)
   })
 
-  it('卖出：shares 为负，费用由金额反推一致', () => {
+  it('卖出：shares 为负，费用取截图值', () => {
     const row = parseThsStatement(sellFixture(), { imageWidth: 400, today: '2026-10-25' }).candidates[0]
     expect(row).toMatchObject({ type: '卖出', name: '贵州茅台', price: 1500, shares: -100, commission: 5 })
     expect(row.warnings).toEqual([])
@@ -180,6 +180,37 @@ describe('parseThsStatement', () => {
     expect(row.shares).toBe(500)
     expect(row.warnings.join()).toContain('金额缺失')
     expect(row.confidence).toBeLessThan(0.7)
+  })
+
+  it('费用列是 `--`：手续费记 0 并标注「券商尚未更新」，不按金额反推', () => {
+    const result = parseThsStatement(wanlianFixture(), { imageWidth: 1260, today: '2026-12-04' })
+    const row = result.candidates.find((candidate) => candidate.name === '比亚迪')
+
+    expect(row).toMatchObject({
+      price: 72.94,
+      shares: 100,
+      amount: 7294,
+      commission: 0,
+      feeMissing: 'pending',
+    })
+    // 「券商还没结算」是数据没到，不是读得不准：不挂警告，也不扣置信度
+    expect(row?.warnings).toEqual([])
+    expect(row?.confidence).toBeCloseTo(0.95, 5)
+  })
+
+  it('费用列空白：手续费记 0 并标注「没读到」，与 `--` 分开', () => {
+    const row = parseThsStatement(wanlianBlankFeeFixture(), { imageWidth: 1260, today: '2026-12-04' }).candidates.find(
+      (candidate) => candidate.name === '比亚迪',
+    )
+
+    expect(row).toMatchObject({ commission: 0, feeMissing: 'unread' })
+    expect(row?.warnings).toEqual([])
+  })
+
+  it('手续费读到了就只认截图值，不留 feeMissing 标记', () => {
+    const row = parseThsStatement(buyFixture(), { imageWidth: 400, today: '2026-10-25' }).candidates[0]
+    expect(row.commission).toBe(5.09)
+    expect(row.feeMissing).toBeUndefined()
   })
 
   it('跨年：每行使用所属月份分组的年份', () => {

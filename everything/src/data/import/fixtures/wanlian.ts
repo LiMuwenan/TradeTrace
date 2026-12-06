@@ -105,3 +105,11 @@ export function wanlianFixture(): OcrLine[] {
 export function wanlianNoHeaderFixture(): OcrLine[] {
   return [...chrome(), ...monthRow(), ...rows()]
 }
+
+/**
+ * 真机上 `--` 常常整格没读出来：同一批图的费用格是空白。
+ * 与 `wanlianFixture()` 的区别只在「费用缺失的形态」，用来验证两种文案分得开。
+ */
+export function wanlianBlankFeeFixture(): OcrLine[] {
+  return wanlianFixture().filter((line) => line.text !== '--')
+}

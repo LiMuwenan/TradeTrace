@@ -1,4 +1,4 @@
-import type { OcrLine, ParseResult, ParsedRow, SkipKind, SkippedRow } from './types'
+import type { FeeMissing, OcrLine, ParseResult, ParsedRow, SkipKind, SkippedRow } from './types'
 import { normalizeAmountCell, splitMergedAmountFee } from './amount-text'
 import { assignColumn, findHeaderAnchors, groupIntoBands, resolveColumns } from './layout'
 import type { ColumnBounds, RowBand } from './layout'
@@ -96,13 +96,26 @@ export function matchOperation(text: string): OperationMatch | null {
   return null
 }
 
+/** 数值单元格里的数字形状：读数字与判 `--` 占位符共用一处，免得两处各写一遍 */
+const NUMBER_TOKEN = /-?\d[\d,]*\.?\d*/g
+
 function numbers(text: string): number[] {
-  const found = text.match(/-?\d[\d,]*\.?\d*/g) ?? []
+  const found = text.match(NUMBER_TOKEN) ?? []
   return found.map((raw) => Number(raw.replace(/,/g, ''))).filter((n) => Number.isFinite(n))
 }
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100
+}
+
+/**
+ * 费用格没读出数字时，判断缺的是哪一种：`--` 是券商尚未结算，空白是没读到。
+ *
+ * 入参是归一后的金额格文本（全角横线已被折成 `-`）：把数字剔掉，剩下的横线才算占位符，
+ * 免得把「金额为负」那个负号认成占位符。
+ */
+function feeMissingKind(amountText: string): FeeMissing {
+  return /-{2,}|-\s+-/.test(amountText.replace(NUMBER_TOKEN, ' ')) ? 'pending' : 'unread'
 }
 
 function columnsOf(bands: RowBand[], bounds: ColumnBounds): Record<string, string> {
@@ -420,32 +433,22 @@ function parseTradingRow(
 
     const amount = Math.abs(amountNumbers[0])
     const feeShown = amountNumbers.length >= 2 ? amountNumbers[1] : null
-    const gross = round2(price * shares)
-    const expectedFee = operation.type === '买入' ? round2(amount - gross) : round2(gross - amount)
 
-    // 手续费只认截图上的那个数；金额本身对不对由导入计划按 0.5% 判阻断，不在这里另立一套容差
-    let commission = feeShown ?? expectedFee
-    if (feeShown === null) {
-      const maxReasonable = round2(gross * 0.003 + 5)
-      if (expectedFee > maxReasonable) {
-        warnings.push('金额与价格×数量不一致，请人工确认')
-        confidence -= 0.2
-      }
-      warnings.push('费用列缺失，已按金额反推，请确认')
-      confidence -= 0.1
+    // 手续费只认截图上的那个数，缺了就记 0 并留下缺失形态；不按金额反推，也不调账户费率
+    // 补算（ADR 0020）。金额本身对不对由导入计划的 0.5% 判阻断，不在这里另立一套容差
+    if (feeShown !== null && feeShown < 0) {
+      warnings.push('费用列读到负数，已按绝对值记账，请确认')
     }
-    if (commission < 0) {
-      warnings.push('反推费用为负，请人工确认')
-      commission = Math.abs(commission)
-      confidence -= 0.2
-    }
+    const feeMissing = feeShown === null ? feeMissingKind(columns.amount) : undefined
 
     return {
       row: finalizeRow({
         rowIndex, templateId, rawBlock, type: operation.type, name: operation.name,
         date: dateInfo.date, time: dateInfo.time, price,
         shares: operation.type === '卖出' ? -shares : shares,
-        commission: round2(commission), dividend: undefined, amount: round2(amount),
+        commission: feeShown === null ? 0 : round2(Math.abs(feeShown)),
+        dividend: undefined, amount: round2(amount),
+        feeMissing,
         confidence, warnings,
       }),
     }
@@ -492,6 +495,8 @@ interface FinalizeArgs {
   /** 带符号股数：买入正、卖出负、股息 0 */
   shares: number
   commission: number
+  /** 截图没给出手续费时的形态；读到确定值时不传 */
+  feeMissing?: FeeMissing
   dividend: number | undefined
   amount: number
   confidence: number
@@ -512,6 +517,7 @@ function finalizeRow(args: FinalizeArgs): ParsedRow {
     price: args.price,
     shares: args.shares,
     commission: args.commission,
+    ...(args.feeMissing ? { feeMissing: args.feeMissing } : {}),
     dividend: args.dividend,
     amount: args.amount,
     confidence,

@@ -28,6 +28,14 @@ export type SkipKind =
   | '无法识别'
   | '未归属行'
 
+/**
+ * 手续费在截图上的缺失形态：`--` 是券商尚未结算，空白是没读到。
+ *
+ * 两种情况的下一步不同——一个等明天重导，一个要重拍或手填——所以解析层保留这个事实，
+ * 由导入计划翻成警告文案（ADR 0020：导入不推算手续费，只认截图值或人填）。
+ */
+export type FeeMissing = 'pending' | 'unread'
+
 /** 一条候选交易：字段缺失时置空并给出 warnings，不猜测 */
 export interface ParsedRow {
   rowIndex: number
@@ -45,6 +53,11 @@ export interface ParsedRow {
   price: number
   shares: number
   commission: number
+  /**
+   * 截图没给出手续费时的形态（`--` 或空白），此时 `commission` 为 0；
+   * 读到确定值就没有这个字段。导入计划据此挂警告（人填过手续费后警告消失，事实仍保留）。
+   */
+  feeMissing?: FeeMissing
   /** 仅 type=股息：正=入账，负=税补缴 */
   dividend?: number
   /** 成交金额绝对值（股息为带符号金额） */

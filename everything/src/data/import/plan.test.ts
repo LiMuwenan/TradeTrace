@@ -4,6 +4,7 @@ import { addAccount, addStock, addTransaction, ingestBatch } from '../state'
 import { createEmptyState } from '../types'
 import type { TradeState } from '../types'
 import { amountMismatchFixture } from './fixtures/ths'
+import { wanlianBlankFeeFixture, wanlianFixture } from './fixtures/wanlian'
 import { parseThsStatement } from './parse-ths'
 import {
   applyPlanEdit,
@@ -317,14 +318,128 @@ describe('导入计划：默认勾选', () => {
     const { state, accountId } = account()
     const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
     const draft = createPlanDraft(accountId, [
-      image([parsed({ warnings: ['费用列缺失，已按金额反推，请确认'] })]),
+      image([parsed({ warnings: ['费用列读到负数，请确认'] })]),
     ])
 
     const row = buildImportPlan(seeded, draft).groups[0].rows[0]
 
     expect(row.defaultSelected).toBe(false)
     expect(row.selectable).toBe(true)
-    expect(row.warnings).toContain('费用列缺失，已按金额反推，请确认')
+    expect(row.warnings).toContain('费用列读到负数，请确认')
+  })
+
+  it('手续费缺失：`--` 说「券商尚未更新」、空白说「没读到」，默认不勾但仍可勾', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [
+      image([
+        parsed({ date: '2026-01-02', commission: 0, amount: undefined, feeMissing: 'pending' }),
+        parsed({ date: '2026-01-03', commission: 0, amount: undefined, feeMissing: 'unread' }),
+      ]),
+    ])
+
+    const [pending, unread] = buildImportPlan(seeded, draft).groups[0].rows
+
+    expect(pending.commission).toBe(0)
+    expect(pending.warnings).toEqual(['券商尚未更新手续费，暂按 0 记账，请确认或填写'])
+    expect(pending.selectable).toBe(true)
+    expect(pending.defaultSelected).toBe(false)
+
+    expect(unread.warnings).toEqual(['手续费没读到，暂按 0 记账，请确认或填写'])
+    expect(unread.selectable).toBe(true)
+    expect(unread.defaultSelected).toBe(false)
+  })
+
+  it('逐笔改填好手续费后，警告消失、默认勾上', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [
+      image([parsed({ commission: 0, amount: undefined, feeMissing: 'pending' })]),
+    ])
+    const before = buildImportPlan(seeded, draft).groups[0].rows[0]
+    expect(before.warnings).toHaveLength(1)
+    expect(before.defaultSelected).toBe(false)
+
+    const { plan } = applyPlanEdit(seeded, draft, draft.rows[0].id, { kind: 'commission', value: 5 })
+
+    const after = plan.groups[0].rows[0]
+    expect(after.commission).toBe(5)
+    expect(after.warnings).toEqual([])
+    expect(after.defaultSelected).toBe(true)
+  })
+
+  it('填手续费不改「截图表里没费用」这个事实：填 0 不算填过，警告仍在', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [
+      image([parsed({ commission: 0, amount: undefined, feeMissing: 'pending' })]),
+    ])
+
+    const { plan } = applyPlanEdit(seeded, draft, draft.rows[0].id, { kind: 'commission', value: 0 })
+
+    const row = plan.groups[0].rows[0]
+    expect(row.warnings).toEqual(['券商尚未更新手续费，暂按 0 记账，请确认或填写'])
+    expect(row.selectable).toBe(true)
+    expect(row.defaultSelected).toBe(false)
+  })
+
+  it('补上的手续费不会被自己判成金额对不上：截图金额本来就没扣费', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    // 336 元的成交、5 元手续费占 1.5%：按含费比对必然超 0.5%
+    const draft = createPlanDraft(accountId, [
+      image([parsed({ price: 3.36, shares: 100, commission: 0, amount: 336, feeMissing: 'pending' })]),
+    ])
+
+    const { plan } = applyPlanEdit(seeded, draft, draft.rows[0].id, { kind: 'commission', value: 5 })
+
+    const row = plan.groups[0].rows[0]
+    expect(row.blockers).toEqual([])
+    expect(row.warnings).toEqual([])
+    expect(row.defaultSelected).toBe(true)
+  })
+
+  it('审计当日三张截图：手续费 `--` 的成交按 0 记账、警告、默认不勾', () => {
+    const { state, accountId } = account()
+    const withStocks = addStock(
+      addStock(state, { accountId, name: '比亚迪', code: '002594' }, T0),
+      { accountId, name: '工商银行', code: '601398' },
+      T0,
+    )
+    const parsedResult = parseThsStatement(wanlianFixture(), { imageWidth: 1260, today: '2026-12-04' })
+    const draft = createPlanDraft(accountId, [{ imageHash: 'hash-11', rows: parsedResult.candidates }])
+
+    const sameDay = buildImportPlan(withStocks, draft, '2026-12-04').groups[0].rows.filter(
+      (row) => row.date === '2026-12-04',
+    )
+
+    // 三笔当日成交的手续费都不猜：一律 0，且不是「读到了 0」，是「还没到」
+    expect(sameDay.map((row) => [row.stockName, row.commission, row.defaultSelected])).toEqual([
+      ['工商银行', 0, false],
+      ['工商银行', 0, false],
+      ['比亚迪', 0, false],
+    ])
+    expect(sameDay.every((row) => row.warnings.join().includes('券商尚未更新手续费'))).toBe(true)
+    expect(sameDay.every((row) => row.selectable)).toBe(true)
+  })
+
+  it('同一批截图里费用格整列空白：说法换成「手续费没读到」', () => {
+    const { state, accountId } = account()
+    const withStocks = addStock(
+      addStock(state, { accountId, name: '比亚迪', code: '002594' }, T0),
+      { accountId, name: '工商银行', code: '601398' },
+      T0,
+    )
+    const parsedResult = parseThsStatement(wanlianBlankFeeFixture(), { imageWidth: 1260, today: '2026-12-04' })
+    const draft = createPlanDraft(accountId, [{ imageHash: 'hash-12', rows: parsedResult.candidates }])
+
+    const sameDay = buildImportPlan(withStocks, draft, '2026-12-04').groups[0].rows.filter(
+      (row) => row.date === '2026-12-04',
+    )
+
+    expect(sameDay).toHaveLength(3)
+    expect(sameDay.every((row) => row.commission === 0)).toBe(true)
+    expect(sameDay.every((row) => row.warnings.join().includes('手续费没读到'))).toBe(true)
   })
 
   it('成交金额与价格×股数±费用相差超过 0.5% → 阻断，勾不上并写明原因', () => {
@@ -395,7 +510,7 @@ describe('导入计划：默认勾选', () => {
     const draft = createPlanDraft(accountId, [
       image([
         parsed({ date: '2026-01-02', hints: ['列位按流水行推断，已核对'] }),
-        parsed({ date: '2026-01-03', warnings: ['手续费没读到'] }),
+        parsed({ date: '2026-01-03', warnings: ['费用列读到负数，请确认'] }),
         parsed({ date: '2026-01-04', amount: 1200 }),
       ]),
     ])
@@ -407,7 +522,7 @@ describe('导入计划：默认勾选', () => {
     expect(hinted.warnings).toEqual([])
     expect(hinted.defaultSelected).toBe(true)
 
-    expect(warned.warnings).toEqual(['手续费没读到'])
+    expect(warned.warnings).toEqual(['费用列读到负数，请确认'])
     expect(warned.selectable).toBe(true)
     expect(warned.defaultSelected).toBe(false)
 

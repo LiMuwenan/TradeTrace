@@ -34,6 +34,28 @@ describe('amountMismatchIssue', () => {
     expect(amountMismatchIssue({ ...base, price: Number.NaN })).toBeNull()
   })
 
+  it('费用列缺失的行按「不含费」比对：人补的手续费不会被自己判成金额对不上', () => {
+    // 336 元的成交、5 元手续费占 1.5%：含费比对必然阻断，不含费就与截图一致
+    const input = { type: '买入' as const, price: 3.36, shares: 100, commission: 5, amount: 336 }
+
+    expect(amountMismatchIssue(input)).toContain('价格×股数±费用')
+    expect(amountMismatchIssue({ ...input, feeIncluded: false })).toBeNull()
+  })
+
+  it('不含费比对仍会拦住读错的金额，并且文案只说价格×股数', () => {
+    const issue = amountMismatchIssue({
+      type: '买入',
+      price: 3.36,
+      shares: 100,
+      commission: 0,
+      amount: 340,
+      feeIncluded: false,
+    })
+
+    expect(issue).toContain('成交金额与价格×股数相差超过 0.5%')
+    expect(issue).not.toContain('±费用')
+  })
+
   it('期望值为 0 时只看截图金额是否为 0', () => {
     expect(amountMismatch(0, 0)).toBe(false)
     expect(amountMismatch(0, 1)).toBe(true)

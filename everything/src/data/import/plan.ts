@@ -9,7 +9,7 @@ import { isValidDateString, todayString } from '../../utils/format'
 import { amountMismatchIssue } from './amount-check'
 import { resolveStockId } from './normalize'
 import type { BatchTradeDraft, Stock, TradeState, TransactionKind } from '../types'
-import type { ParsedRow, SkippedRow } from './types'
+import type { FeeMissing, ParsedRow, SkippedRow } from './types'
 
 /** 一张截图与它上面解析出的待确认笔 */
 export interface ImportImage {
@@ -52,6 +52,16 @@ export function droppedRows(skipped: SkippedRow[] = []): PlanDrop[] {
 }
 
 /**
+ * 手续费缺失的两种说法：`--` 是券商还没结算（等明天重导），空白是没读到（可能图没拍全）。
+ *
+ * 两种情况都先按 0 记账、默认不勾，但下一步不一样，所以文案必须分开（ADR 0020）。
+ */
+const FEE_MISSING_WARNING: Record<FeeMissing, string> = {
+  pending: '券商尚未更新手续费，暂按 0 记账，请确认或填写',
+  unread: '手续费没读到，暂按 0 记账，请确认或填写',
+}
+
+/**
  * 计划里的可编辑行：确认页改的就是这些字段。
  *
  * `amount` 是**截图上读到的成交金额**，不随改价格/股数变化——它是交叉校验的参照物，
@@ -76,6 +86,11 @@ export interface PlanDraftRow {
   price: number
   shares: number
   commission: number
+  /**
+   * 截图没给出手续费时的形态。这是截图事实，不随人输入清除：
+   * 它既决定警告文案（`commission` 为 0 时才显示），也决定金额校验换基准。
+   */
+  feeMissing?: FeeMissing
   dividend?: number
   /** 截图上的成交金额（股息为带符号金额）；没有参照时为 undefined */
   amount?: number
@@ -205,6 +220,7 @@ function toDraftRow(row: ParsedRow, imageIndex: number, id: string): PlanDraftRo
     price: row.price,
     shares: row.shares,
     commission: row.commission,
+    ...(row.feeMissing ? { feeMissing: row.feeMissing } : {}),
     ...(row.dividend !== undefined ? { dividend: row.dividend } : {}),
     amount: row.amount,
     sourceHints: [...(row.hints ?? [])],
@@ -252,7 +268,8 @@ function rowBlockers(row: PlanDraftRow, today: string): string[] {
     blockers.push('交易日期不能晚于今天')
   }
 
-  const amountIssue = amountMismatchIssue(row)
+  // 手续费缺失的截图，金额也还没扣费：按「价格×股数」比，而不是按含费净额比
+  const amountIssue = amountMismatchIssue({ ...row, feeIncluded: !row.feeMissing })
   if (amountIssue) blockers.push(amountIssue)
   return blockers
 }
@@ -301,6 +318,11 @@ export function buildImportPlan(
 
     const duplicate: DuplicateKind = existingKeys.has(key) ? 'existing' : 'none'
     const warnings = [...draftRow.sourceWarnings]
+    // 手续费缺失是截图事实：人填过后（commission 非 0）警告自然消失，但标记要留着——
+    // 它同时说明截图金额也没扣费，金额交叉校验据此换基准
+    if (draftRow.feeMissing && draftRow.commission === 0 && draftRow.type !== '股息') {
+      warnings.push(FEE_MISSING_WARNING[draftRow.feeMissing])
+    }
     if (duplicate === 'existing') warnings.push('疑似已导入，默认不勾')
     const selectable = canCreate && blockers.length === 0
     // 列位不可信的图解析出的字段可能整列错位：可勾，但整图默认不勾，等人核对
