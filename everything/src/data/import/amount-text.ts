@@ -51,18 +51,56 @@ function restoreThousands(text: string): string {
   })
 }
 
+/** 金额列一个行块读出来的东西：金额、费用、以及金额格自己多出来的位 */
+export interface AmountCell {
+  /** 金额原样数字串（含千分位），没读到为 null */
+  amount: string | null
+  /** 费用行读到的第一个数，没读到为 null */
+  fee: string | null
+  /** 金额行多出两位小数的部分，如 `22,650.002` 的 `2` */
+  surplus: string
+  /** 金额行里多读出来的数字（同一行不该有第二个数），没读到为空串 */
+  noise: string
+}
+
+const CELL_NUMBER = /-?\d[\d,]*\.?\d*/g
+
 /** 金额 / 价格 / 股数单元格的文本归一；op 列不要用它（日期与名称不需要猜） */
 export function normalizeAmountCell(text: string): string {
   return restoreThousands(collapseDigitSpaces(toHalfWidth(text)))
 }
 
 /**
- * 金额与费用被 OCR 粘进同一格：金额恒两位小数，第三位及以后只能是费用。
- * 例：`22.550.002`（金额 22,550.00 + 费用 2）归一后是 `22550.002`，
- * 拆成 `22550.00 2`，后续数字解析就能把费用也读出来。
+ * 读一个行块的金额列：金额与费用各占一行，先读到数字的那行是金额，之后的才是费用。
  *
- * 只用于金额列；价格列的正常三位小数（`85.600`）不能走这一步。
+ * 金额恒两位小数，费用恒在**下一行**：万联那批图里 `22,650.002` 的金额就是 22,650.00
+ * （价格×股数正好对上），费用格另一行写着 `—`（券商尚未更新）。把它当「金额 + 费用 2」
+ * 记账会凭空造出一笔手续费，还让金额校验走错口径，所以第三位及以后只裁掉、不记费用。
+ *
+ * 同一行读到两个数字也不当费用（费用不在这一行），只留痕给调用方报警。
  */
-export function splitMergedAmountFee(text: string): string {
-  return text.replace(/(-?\d[\d,]*\.\d{2})(\d+)$/, '$1 $2')
+export function readAmountCell(lines: string[]): AmountCell {
+  const cell: AmountCell = { amount: null, fee: null, surplus: '', noise: '' }
+  for (const text of lines) {
+    const tokens = text.match(CELL_NUMBER) ?? []
+    if (tokens.length === 0) continue
+
+    if (cell.amount === null) {
+      const first = tokens[0] as string
+      const dot = first.lastIndexOf('.')
+      const decimals = dot < 0 ? 0 : first.length - dot - 1
+      if (decimals > 2) {
+        cell.amount = first.slice(0, dot + 3)
+        cell.surplus = first.slice(dot + 3)
+      } else {
+        cell.amount = first
+      }
+      cell.noise = tokens[1] ?? ''
+      continue
+    }
+
+    // 金额之后的第一条带数字的行才是费用行
+    if (cell.fee === null) cell.fee = tokens[0] as string
+  }
+  return cell
 }

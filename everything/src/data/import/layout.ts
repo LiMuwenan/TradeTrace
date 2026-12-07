@@ -64,19 +64,34 @@ function cleanHeaderText(text: string): string {
   return text.replace(/^[|｜\s]+/, '').replace(/[①②\s]+$/, '')
 }
 
-/** 从表头文字定位三列左边界；缺失任一列返回 null（由调用方降级） */
+/**
+ * 从表头文字定位三列左边界；缺失任一列返回 null（由调用方降级）。
+ *
+ * 三列必须是**三行**：真机上 ML Kit 常把整条表头读成一行
+ * `操作 价格/数量 金额/费用`，那样三个锚点全落在同一个 x 上，分界退化成
+ * 「全部归金额列」，每行都判「价格或数量缺失」。所以含别的列名的一行不认作这一列的表头，
+ * 宁可判「没有表头」，交给流水行的列位置去对齐。
+ */
 export function findHeaderAnchors(lines: OcrLine[]): ColumnAnchors | null {
-  const pick = (...keywords: string[]) =>
+  const OP = ['操作']
+  const PRICE = ['价格']
+  const AMOUNT = ['金额', '金額', '全額', '金颜']
+
+  const pick = (own: string[], others: string[]) =>
     lines.find((item) => {
       const text = cleanHeaderText(item.text)
-      return keywords.some((keyword) => text.includes(keyword))
+      if (others.some((keyword) => text.includes(keyword))) return false
+      return own.some((keyword) => text.includes(keyword))
     })
-  const op = pick('操作')
-  const price = pick('价格')
-  // 真机样本里「金额」被认成「金額/全額/金颜」，列位置不变且这些字形只在表头出现
-  const amount = pick('金额', '金額', '全額', '金颜')
+
+  const op = pick(OP, [...PRICE, ...AMOUNT])
+  const price = pick(PRICE, [...OP, ...AMOUNT])
+  const amount = pick(AMOUNT, [...OP, ...PRICE])
   if (!op || !price || !amount) return null
-  return { op: op.x, price: price.x, amount: amount.x }
+
+  const anchors = { op: op.x, price: price.x, amount: amount.x }
+  // 纵坐标同一带、x 却没自左向右排开，同样不是可用的表头
+  return anchors.op < anchors.price && anchors.price < anchors.amount ? anchors : null
 }
 
 /** 表头缺失时的兜底列边界：按图片宽度比例估算 */
@@ -198,9 +213,8 @@ export interface ResolvedColumns {
 }
 
 /**
- * 定列边界：表头优先（有表头时版式最确定）；表头对不上就直接退比例兜底。
- * 没有表头时才按流水行推断，推断结果也要过自检；都不行同样退比例兜底。
- * 兜底列宽是「不知道」的兜底，一律标记列位不可信。
+ * 定列边界：表头优先（有表头时版式最确定）；表头对不上时先用流水行推断，推断也不成立才退比例兜底。
+ * 没有表头时直接按流水行推断。兜底列宽是「不知道」的兜底，一律标记列位不可信。
  */
 export function resolveColumns(
   bodyLines: OcrLine[],
@@ -221,8 +235,8 @@ export function resolveColumns(
     if (boundsFitLines(headerBounds, bodyLines)) {
       return { bounds: headerBounds, source: 'header', columnsTrusted: true }
     }
-    // 表头读到了但对不上：判据既然不过，这个分界就不能用于解析
-    return { bounds: fallbackBounds, source: 'fallback', columnsTrusted: false }
+    // 表头读到了但对不上（整行读成一行、金额列挤进价格列）：不能拿这个分界去解析，
+    // 但也不该直接跳到比例兜底——流水行自己的列位置往往还是对的
   }
 
   const inferred = inferColumnBounds(bodyLines, imageWidth)

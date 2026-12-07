@@ -51,6 +51,16 @@ describe('layout', () => {
     expect(findHeaderAnchors([line('随便', 1, 1)])).toBeNull()
   })
 
+  it('整条表头被读成一行时不算表头：锚点会全落在同一个 x 上', () => {
+    expect(
+      findHeaderAnchors([line('操作 价格/数量 金额/费用', 36, 100, 600)]),
+    ).toBeNull()
+    // 只并了两列（价格/数量 + 金额/费用）同样不可用
+    expect(
+      findHeaderAnchors([line('操作', 36, 100, 40), line('价格/数量 金额/费用', 400, 100, 400)]),
+    ).toBeNull()
+  })
+
   it('OCR 常见误识别：繁体金額/全額/金颜、价格/教量、前缀竖线，仍能定位', () => {
     for (const amountText of ['金額/费用①', '全額/費用0', '金颜/费用①', '金额/费用']) {
       expect(
@@ -102,13 +112,13 @@ describe('layout', () => {
     expect(inferColumnBounds(crowded, 1260)).toBeNull()
   })
 
-  it('定列优先级：表头对得上用表头；对不上或没有表头才走流水行/兜底', () => {
+  it('定列优先级：表头对得上用表头；对不上先按流水行推断，推断不成才兜底', () => {
     const body = [...wanlianRow(200, '卖出-工商银行'), ...wanlianRow(300, '买入-工商银行')]
 
-    // 三列锚点重合的表头不可用：按判据退回比例兜底，并标不可信
+    // 三列锚点重合的表头不可用：流水行自己的列位置还站得住，用它
     expect(resolveColumns(body, { op: 50, price: 570, amount: 570 }, 1260)).toMatchObject({
-      source: 'fallback',
-      columnsTrusted: false,
+      source: 'body',
+      columnsTrusted: true,
     })
     // 没有表头、流水行分界能对上：按流水行对齐
     expect(resolveColumns(body, null, 1260)).toMatchObject({ source: 'body', columnsTrusted: true })

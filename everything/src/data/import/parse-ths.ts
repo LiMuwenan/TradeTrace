@@ -1,5 +1,5 @@
 import type { FeeMissing, OcrLine, ParseResult, ParsedRow, SkipKind, SkippedRow } from './types'
-import { normalizeAmountCell, splitMergedAmountFee } from './amount-text'
+import { normalizeAmountCell, readAmountCell } from './amount-text'
 import { assignColumn, findHeaderAnchors, groupIntoBands, resolveColumns } from './layout'
 import type { ColumnBounds, RowBand } from './layout'
 import { AMOUNT_TOLERANCE } from './types'
@@ -120,31 +120,52 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100
 }
 
+/** 警告里写金额时统一成千分位 + 两位小数，免得同一句里两种写法并存 */
+function formatAmount(text: string): string {
+  const [integer, decimal] = text.split('.')
+  const sign = integer.startsWith('-') ? '-' : ''
+  const body = sign ? integer.slice(1) : integer
+  const grouped = body.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return `${sign}${grouped}${decimal === undefined ? '' : `.${decimal}`}`
+}
+
 /**
  * 费用格没读出数字时，判断缺的是哪一种：`--` 是券商尚未结算，空白是没读到。
  *
  * 入参是归一后的金额格文本（全角横线已被折成 `-`）：把数字剔掉，剩下的横线才算占位符，
- * 免得把「金额为负」那个负号认成占位符。
+ * 免得把「金额为负」那个负号认成占位符。万联版式的占位符是**一根**破折号（`—`），
+ * 与浙商的 `--` 同义，都算「券商尚未更新」。
  */
 function feeMissingKind(amountText: string): FeeMissing {
-  return /-{2,}|-\s+-/.test(amountText.replace(NUMBER_TOKEN, ' ')) ? 'pending' : 'unread'
+  const rest = amountText.replace(NUMBER_TOKEN, ' ').trim()
+  return /-{2,}|-\s+-|^-$/.test(rest) ? 'pending' : 'unread'
 }
 
-function columnsOf(bands: RowBand[], bounds: ColumnBounds): Record<string, string> {
+interface RowColumns {
+  op: string
+  price: string
+  amount: string
+  /** 金额列的逐行原文：金额与费用各占一行，读金额时不能把行界丢掉 */
+  amountLines: string[]
+}
+
+function columnsOf(bands: RowBand[], bounds: ColumnBounds): RowColumns {
   const out: Record<string, string[]> = { op: [], price: [], amount: [] }
+  const amountLines: string[] = []
   for (const band of bands) {
     for (const line of band.lines) {
       const column = assignColumn(line, bounds)
       // 价格/数量、金额/费用两列先做金额文本归一；操作列的日期与名称不经这一层
       const text = column === 'op' ? line.text : normalizeAmountCell(line.text)
-      // 金额列里小数点后多出来的位数只能是同格粘上的费用（金额恒两位小数）
-      out[column].push(column === 'amount' ? splitMergedAmountFee(text) : text)
+      out[column].push(text)
+      if (column === 'amount') amountLines.push(text)
     }
   }
   return {
     op: clean(out.op.join(' ')),
     price: clean(out.price.join(' ')),
     amount: clean(out.amount.join(' ')),
+    amountLines,
   }
 }
 
@@ -230,12 +251,17 @@ function bandText(band: RowBand): string {
 }
 
 /** 判「未归属行」只认日期或金额：状态栏那种只有时间/网速的行带、说明性横幅都不算流水 */
-function hasAmount(columns: Record<string, string>): boolean {
+function hasAmount(columns: RowColumns): boolean {
   return /-?\d[\d,]*\.\d{2}/.test(`${columns.price} ${columns.amount}`)
 }
 
-function hasDate(columns: Record<string, string>): boolean {
+function hasDate(columns: RowColumns): boolean {
   return /\d{2}-\d{2}/.test(`${columns.op} ${columns.price} ${columns.amount}`)
+}
+
+/** 跳过记录的原文：三列按「操作 | 价格/数量 | 金额/费用」排，和截图一致 */
+function rawCell(columns: RowColumns): string {
+  return `${columns.op} | ${columns.price} | ${columns.amount}`
 }
 
 /**
@@ -281,8 +307,8 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
     // 分界没过自检：照常解析，但不装作可靠——整图的行默认不勾，等人核对
     warnings.push('列位不可信，请核对字段')
   } else if (source === 'body') {
-    // body 只会在没有表头时出现：表头读到了但对不上会直接退比例兜底
-    warnings.push('没读到标准表头，已按流水行的列位置对齐，请核对字段')
+    // body：表头没读到，或读到了但对不上（整条表头被认成一行），只能按流水行的列位置对齐
+    warnings.push('表头没读到或对不上，已按流水行的列位置对齐，请核对字段')
   }
 
   const candidates: ParsedRow[] = []
@@ -384,7 +410,7 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
       skipped.push({
         rowIndex,
         kind: nonTrade,
-        raw: Object.values(columns).join(' | '),
+        raw: rawCell(columns),
         reason: NON_TRADE_REASON[nonTrade],
       })
       index = cursor
@@ -393,7 +419,7 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
 
     const parsed = parseTradingRow(operation, columns, blockBands, rowIndex, templateId, year, options.today)
     if ('skip' in parsed) {
-      skipped.push({ rowIndex, kind: '无法识别', raw: Object.values(columns).join(' | '), reason: parsed.skip })
+      skipped.push({ rowIndex, kind: '无法识别', raw: rawCell(columns), reason: parsed.skip })
     } else {
       candidates.push(parsed.row)
     }
@@ -406,7 +432,7 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
 
 function parseTradingRow(
   operation: OperationMatch,
-  columns: Record<string, string>,
+  columns: RowColumns,
   blockBands: RowBand[],
   rowIndex: number,
   templateId: string,
@@ -418,7 +444,9 @@ function parseTradingRow(
   if (!dateInfo) return { skip: '缺少可识别的日期' }
 
   const priceNumbers = numbers(columns.price)
-  const amountNumbers = numbers(columns.amount)
+  const cell = readAmountCell(columns.amountLines)
+  const amountValue = cell.amount === null ? null : Number(cell.amount.replace(/,/g, ''))
+  const feeValue = cell.fee === null ? null : Number(cell.fee.replace(/,/g, ''))
 
   const rawBlock = blockBands.map((band) => clean(band.lines.map((line) => line.text).join(' ')))
   let confidence = averageConfidence(blockBands)
@@ -429,7 +457,7 @@ function parseTradingRow(
     const shares = Math.abs(priceNumbers[1])
     if (price <= 0 || shares <= 0) return { skip: '价格或数量非法' }
 
-    if (amountNumbers.length === 0) {
+    if (amountValue === null) {
       warnings.push('金额缺失，费用无法交叉校验')
       confidence -= 0.25
       return {
@@ -443,8 +471,17 @@ function parseTradingRow(
       }
     }
 
-    const amount = Math.abs(amountNumbers[0])
-    const feeShown = amountNumbers.length >= 2 ? amountNumbers[1] : null
+    if (cell.surplus) {
+      warnings.push(
+        `金额格小数位多于两位，已按 ${formatAmount(cell.amount ?? '')} 记账，多出的 ${cell.surplus} 未计入费用`,
+      )
+    }
+    if (cell.noise) {
+      warnings.push(`金额格里读到第二个数 ${cell.noise}，未计入费用`)
+    }
+
+    const amount = Math.abs(amountValue)
+    const feeShown = feeValue
 
     // 手续费只认截图上的那个数，缺了就记 0 并留下缺失形态；不按金额反推，也不调账户费率
     // 补算（ADR 0020）。金额本身对不对由导入计划的 0.5% 判阻断，不在这里另立一套容差
@@ -467,10 +504,10 @@ function parseTradingRow(
   }
 
   // 股息与税补缴：价格列是分红参数，不是成交价
-  if (amountNumbers.length === 0) return { skip: '股息金额缺失' }
-  const dividend = round2(amountNumbers[0])
+  if (amountValue === null) return { skip: '股息金额缺失' }
+  const dividend = round2(amountValue)
   const priceRaw = priceNumbers.length > 0 ? priceNumbers[0] : null
-  const feeShown = amountNumbers.length >= 2 ? amountNumbers[1] : null
+  const feeShown = feeValue
 
   if (operation.type === '股息' && dividend < 0) warnings.push('负股息：将按红利税补缴口径入库，请确认')
   if (operation.type === '税补缴' && dividend > 0) warnings.push('税补缴金额为正，请确认符号')

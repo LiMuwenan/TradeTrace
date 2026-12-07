@@ -231,10 +231,48 @@ describe('parseThsStatement', () => {
     expect(row?.warnings).toEqual([])
   })
 
+  it('万联的占位是一根破折号（`—`）：同样算「券商尚未更新」', () => {
+    const lines = wanlianFixture().map((line) => (line.text === '--' ? { ...line, text: '—' } : line))
+    const row = parseThsStatement(lines, { imageWidth: 1260, today: '2026-12-04' }).candidates.find(
+      (candidate) => candidate.name === '比亚迪',
+    )
+
+    expect(row).toMatchObject({ commission: 0, feeMissing: 'pending' })
+  })
+
   it('手续费读到了就只认截图值，不留 feeMissing 标记', () => {
     const row = parseThsStatement(buyFixture(), { imageWidth: 400, today: '2026-10-25' }).candidates[0]
     expect(row.commission).toBe(5.09)
     expect(row.feeMissing).toBeUndefined()
+  })
+
+  it('金额格多出第三位小数：按两位小数记账，不把多出的位当费用', () => {
+    // 万联那批图里 `22,650.002` 的实际金额就是 22,650.00（9.060×2500），费用格写着 `—`
+    const lines = wanlianFixture().map((line) =>
+      line.text === '22,650.00' ? { ...line, text: '22,650.002' } : line,
+    )
+    const row = parseThsStatement(lines, { imageWidth: 1260, today: '2026-12-04' }).candidates.find(
+      (candidate) => candidate.price === 9.06,
+    )
+
+    expect(row).toMatchObject({ amount: 22650, commission: 0 })
+    expect(row?.feeMissing).toBeDefined()
+    expect(row?.warnings.join()).toContain('小数位多于两位')
+  })
+
+  it('表头被整行读成一行时不当表头：按流水行对齐，不标「列位不可信」', () => {
+    // 真机 ML Kit 把「操作 价格/数量 金额/费用」读成一行：三个锚点会落在同一个 x 上
+    const lines = wanlianFixture().filter(
+      (line) => !['操作', '价格/数量', '金额/费用'].includes(line.text),
+    )
+    lines.push({ text: '操作 价格/数量 金额/费用', x: 50, y: 1190, width: 1100, height: 38, confidence: 1 })
+
+    const result = parseThsStatement(lines, { imageWidth: 1260, today: '2026-12-04' })
+
+    expect(result.candidates).toHaveLength(6)
+    expect(result.columnsTrusted).toBe(true)
+    expect(result.warnings.join()).toContain('表头没读到或对不上')
+    expect(result.warnings.join()).not.toContain('列位不可信')
   })
 
   it('跨年：每行使用所属月份分组的年份', () => {

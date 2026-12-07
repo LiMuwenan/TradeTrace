@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { normalizeAmountCell, splitMergedAmountFee } from './amount-text'
+import { normalizeAmountCell, readAmountCell } from './amount-text'
 
 describe('normalizeAmountCell', () => {
   it('千分位被读成小数点时还原成真实金额', () => {
@@ -32,15 +32,38 @@ describe('normalizeAmountCell', () => {
   })
 })
 
-describe('splitMergedAmountFee', () => {
-  it('金额与费用粘在一起时按「金额两位小数 + 余下费用」拆开', () => {
-    expect(splitMergedAmountFee('22550.002')).toBe('22550.00 2')
-    expect(splitMergedAmountFee('22,650.002')).toBe('22,650.00 2')
-    expect(splitMergedAmountFee('-21,841.751')).toBe('-21,841.75 1')
+describe('readAmountCell', () => {
+  it('金额与费用各占一行：第一行是金额，第二行才是费用', () => {
+    expect(readAmountCell(['22,650.00', '2.00'])).toEqual({
+      amount: '22,650.00',
+      fee: '2.00',
+      surplus: '',
+      noise: '',
+    })
+    expect(readAmountCell(['-21,841.75', '1.75'])).toEqual({
+      amount: '-21,841.75',
+      fee: '1.75',
+      surplus: '',
+      noise: '',
+    })
   })
 
-  it('正常两位小数不拆', () => {
-    expect(splitMergedAmountFee('8,505.09')).toBe('8,505.09')
-    expect(splitMergedAmountFee('--')).toBe('--')
+  it('金额格多出第三位小数：只裁掉、不当费用，交回 surplus 让调用方报警', () => {
+    expect(readAmountCell(['22,650.002', '--'])).toEqual({
+      amount: '22,650.00',
+      fee: null,
+      surplus: '2',
+      noise: '',
+    })
+    expect(readAmountCell(['22,550.002'])).toMatchObject({ amount: '22,550.00', fee: null, surplus: '2' })
+  })
+
+  it('金额行里读到第二个数也不当费用：费用不在这行', () => {
+    expect(readAmountCell(['22,650.00 2'])).toMatchObject({ amount: '22,650.00', fee: null, noise: '2' })
+  })
+
+  it('只有占位符时金额与费用都算没读到', () => {
+    expect(readAmountCell(['--'])).toMatchObject({ amount: null, fee: null })
+    expect(readAmountCell([])).toMatchObject({ amount: null, fee: null })
   })
 })

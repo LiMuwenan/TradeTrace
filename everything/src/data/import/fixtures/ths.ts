@@ -121,7 +121,8 @@ export const misreadAmountSamples: MisreadAmountSample[] = [
   { date: '2026-10-20', time: '10:19', type: '买入', price: '24.690', shares: '300', amount: '-7.412.07', fee: '5.07', expectedAmount: 7412.07, expectedCommission: 5.07 },
   { date: '2026-10-26', time: '09:51', type: '买入', price: '22.370', shares: '200', amount: '-4.479.04', fee: '5.04', expectedAmount: 4479.04, expectedCommission: 5.04 },
   { date: '2026-11-19', time: '09:42', type: '买入', price: '79.450', shares: '100', amount: '-7.945.64', fee: '0.64', expectedAmount: 7945.64, expectedCommission: 0.64 },
-  { date: '2026-12-04', time: '09:31', type: '买入', price: '9.020', shares: '2500', amount: '22.550.002', fee: null, expectedAmount: 22550, expectedCommission: 2 },
+  // 金额格多出第三位小数（万联那批图）：金额仍是 22,550.00，多出的 2 不是费用——费用格是 `—`
+  { date: '2026-12-04', time: '09:31', type: '买入', price: '9.020', shares: '2500', amount: '22.550.002', fee: null, expectedAmount: 22550, expectedCommission: 0 },
   { date: '2026-12-03', time: '09:42', type: '买入', price: '9.100', shares: '2400', amount: '-21.841.75', fee: '1.75', expectedAmount: 21841.75, expectedCommission: 1.75 },
   { date: '2026-11-27', time: '13:22', type: '卖出', price: '75.050', shares: '100', amount: '7.500.65', fee: '4.35', expectedAmount: 7500.65, expectedCommission: 4.35 },
   { date: '2026-10-30', time: '09:40', type: '买入', price: '81.440', shares: '200', amount: '-16.293.16', fee: '5.16', expectedAmount: 16293.16, expectedCommission: 5.16 },
