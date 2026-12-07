@@ -48,4 +48,38 @@ describe('ML Kit 结果映射', () => {
     })
     expect(line.text).toBe('100 5.00')
   })
+
+  it('逐词坐标只给诊断屏：两个以上词才带上，一行的位置仍是整行的框', () => {
+    const [merged, single] = toOcrLines({
+      blocks: [
+        {
+          lines: [
+            {
+              text: '卖出-工商银行 9.060 22,650.002',
+              frame: { top: 100, left: 44, width: 800, height: 46 },
+              elements: [
+                { text: '卖出-工商银行', frame: { top: 100, left: 44, width: 300, height: 46 } },
+                { text: '9.060', frame: { top: 100, left: 478, width: 99, height: 46 } },
+                { text: '22,650.002', frame: { top: 100, left: 671, width: 187, height: 46 } },
+              ],
+            },
+            {
+              text: '2500',
+              frame: { top: 140, left: 489, width: 87, height: 40 },
+              elements: [{ text: '2500', frame: { top: 140, left: 489, width: 87, height: 40 } }],
+            },
+          ],
+        },
+      ],
+    })
+
+    expect(merged.x).toBe(44)
+    expect(merged.parts?.map((part) => [part.text, part.x])).toEqual([
+      ['卖出-工商银行', 44],
+      ['9.060', 478],
+      ['22,650.002', 671],
+    ])
+    // 只有一个词的行不必重复一份坐标
+    expect(single.parts).toBeUndefined()
+  })
 })

@@ -6,6 +6,7 @@ import { Button, Card, Screen, TopBar } from '@/components/ui'
 import { TextRecognitionScript, createMlKitEngine } from '@/data/import/engine/mlkit'
 import { prepareImage } from '@/data/import/image-prep'
 import type { PreparedImage } from '@/data/import/image-prep'
+import type { OcrLine } from '@/data/import/types'
 import { colors, spacing, typography } from '@/theme/tokens'
 import { goBack } from '@/utils/navigation'
 
@@ -48,6 +49,26 @@ function describe(error: unknown): string {
   return stack ? `${message}\n${stack}` : message
 }
 
+/** 诊断屏只摊前这么多行：一屏够看清版面，再多也复制不动 */
+const MAX_DUMP_LINES = 120
+
+/**
+ * 把识别行连同坐标摊平。
+ *
+ * 只报「多少行」看不出问题出在哪：整行被并成一条、表头没读到、列位置偏了，
+ * 都要看原文与坐标才能分辨。逐词坐标（`parts`）只在引擎给了的时候附在行下。
+ */
+function describeLines(lines: OcrLine[]): string {
+  const body = lines.slice(0, MAX_DUMP_LINES).map((line) => {
+    const head = `y=${Math.round(line.y)} x=${Math.round(line.x)} w=${Math.round(line.width)} h=${Math.round(line.height)} | ${line.text}`
+    if (!line.parts) return head
+    const parts = line.parts.map((part) => `[${part.text}]x=${Math.round(part.x)}`).join(' ')
+    return `${head}\n    └ ${parts}`
+  })
+  const more = lines.length > MAX_DUMP_LINES ? `\n…只列前 ${MAX_DUMP_LINES} 行，共 ${lines.length} 行` : ''
+  return `${lines.length} 行\n${body.join('\n')}${more}`
+}
+
 /** 三步走：压缩 → 识别压缩图 → 识别原图（只在第二步失败时才试原图） */
 async function diagnose(
   asset: ImagePicker.ImagePickerAsset,
@@ -70,12 +91,12 @@ async function diagnose(
 
   try {
     const lines = await engine.recognize(prepared?.uri ?? asset.uri)
-    push({ label: '识别（压缩图）', ok: true, detail: `${lines.length} 行` })
+    push({ label: '识别（压缩图）', ok: true, detail: describeLines(lines) })
   } catch (error) {
     push({ label: '识别（压缩图）', ok: false, detail: describe(error) })
     try {
       const lines = await engine.recognize(asset.uri)
-      push({ label: '识别（原图）', ok: true, detail: `${lines.length} 行` })
+      push({ label: '识别（原图）', ok: true, detail: describeLines(lines) })
     } catch (fallbackError) {
       push({ label: '识别（原图）', ok: false, detail: describe(fallbackError) })
     }
@@ -86,7 +107,7 @@ async function diagnose(
       push({
         label: '识别（拉丁对照）',
         ok: true,
-        detail: `${lines.length} 行 —— 拉丁能跑，说明是中文模型没加载起来`,
+        detail: `拉丁能跑，说明是中文模型没加载起来\n${describeLines(lines)}`,
       })
     } catch (latinError) {
       push({

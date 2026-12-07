@@ -3,6 +3,15 @@ import type { SourceRef, TransactionKind } from '../types'
 /** 成交金额的交叉校验容差（元）：OCR 读到的金额与「价格×数量±费用」允许差这么多 */
 export const AMOUNT_TOLERANCE = 0.02
 
+/** 一个词/片段在原图上的位置，坐标口径与 OcrLine 相同 */
+export interface OcrSpan {
+  text: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 /** OCR 引擎输出的一个文本块（坐标单位为原图像素，左上角为原点） */
 export interface OcrLine {
   text: string
@@ -11,6 +20,13 @@ export interface OcrLine {
   width: number
   height: number
   confidence: number
+  /**
+   * 引擎给出的逐词位置，**只给内部诊断屏用**，解析层不读。
+   *
+   * 真机上 ML Kit 会把整行（甚至整个表格行）并成一条，列位置随之丢失；
+   * 有逐词坐标才能判断「是引擎并了行，还是解析层分错了列」。
+   */
+  parts?: OcrSpan[]
 }
 
 /** 引擎适配层：Android / Web 各自实现，解析层只依赖本接口 */
