@@ -62,7 +62,7 @@ npm run test       # vitest run
 | 删除 | 数组物理移除 | 写 `deletedAt` 墓碑，读取与统计统一过滤 |
 | 同步 | 整包覆盖本机 | 整库替换，比对 `revision` 后由用户裁决 |
 | 审计 | 无 | `createdAt` / `updatedAt` / `revision` / `deviceId` |
-| 去重 | 无 | `dedupeKey`（股票键+日期+类型+数量+价格+手续费）；股票键代码优先，无代码时用归一股票名兜底 |
+| 去重 | 无 | `dedupeKey`（股票键+日期+类型+数量+价格；手续费不参与，见 ADR 0019）；股票键代码优先，无代码时用归一股票名兜底 |
 | OCR 溯源 | 无 | `source`（manual/ocr/import）+ `sourceRef`（图片哈希、模板、行号、批次标识） |
 
 - 数据存在 SQLite（`tradetrace.db`），每次变更只写变化的行。
