@@ -139,7 +139,6 @@ export function migrateV1ToV2(raw: unknown, deviceId: string, now: string): Trad
         type,
         shares,
         price,
-        commission,
         dividend,
       }),
       ...(dividend !== undefined ? { dividend } : {}),
@@ -236,16 +235,15 @@ function normalizeTransaction(
     commission,
     type,
     source: asSource(item.source),
-    dedupeKey:
-      asString(item.dedupeKey) ||
-      computeDedupeKey(stockKeys.get(item.stockId) ?? '', {
-        date,
-        type,
-        shares,
-        price,
-        commission,
-        dividend,
-      }),
+    // 一律按当前口径重算，不沿用旧 JSON 里的键：旧键含手续费（ADR 0019），
+    // 原样带进新库会让这批历史流水永远判不出重复
+    dedupeKey: computeDedupeKey(stockKeys.get(item.stockId) ?? '', {
+      date,
+      type,
+      shares,
+      price,
+      dividend,
+    }),
     ...(dividend !== undefined ? { dividend } : {}),
     ...(time !== undefined ? { time } : {}),
     ...(note !== undefined ? { note } : {}),

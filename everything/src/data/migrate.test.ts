@@ -152,7 +152,7 @@ describe('migrateV1ToV2', () => {
       expect(trade.deletedAt).toBeUndefined()
     }
     const moutai = migrated.transactions.find((item) => item.legacyId === 1)
-    expect(moutai?.dedupeKey).toBe('600519|2026-01-01|买入|100|10.00|5.00')
+    expect(moutai?.dedupeKey).toBe('600519|2026-01-01|买入|100|10.00')
     const dividend = migrated.transactions.find((item) => item.legacyId === 3)
     expect(dividend?.dedupeKey).toBe('600519|2026-01-20|股息|0|50.00')
   })
@@ -162,7 +162,7 @@ describe('migrateV1ToV2', () => {
     raw.stocks[0].code = ''
     const migratedWithBlankCode = migrateV1ToV2(raw, DEVICE, NOW)
     const buy = migratedWithBlankCode.transactions.find((item) => item.legacyId === 1)
-    expect(buy?.dedupeKey).toBe('贵州茅台|2026-01-01|买入|100|10.00|5.00')
+    expect(buy?.dedupeKey).toBe('贵州茅台|2026-01-01|买入|100|10.00')
   })
 
   it('贵州茅台六项指标与迁移前口径一致', () => {
@@ -205,6 +205,24 @@ describe('normalizeState', () => {
     expect(normalized.schemaVersion).toBe(2)
     expect(normalized.deviceId).toBe(DEVICE)
     expect(normalized.accounts.every((item) => item.id.match(UUID_STABLE))).toBe(true)
+  })
+
+  it('旧 JSON 里带手续费的幂等键会被重算，不原样带进新库', () => {
+    const migrated = migrateV1ToV2(v1State(), DEVICE, NOW)
+    const withOldKeys = {
+      ...migrated,
+      transactions: migrated.transactions.map((trade) =>
+        trade.type === '股息'
+          ? trade
+          : { ...trade, dedupeKey: `${trade.dedupeKey}|${trade.commission.toFixed(2)}` },
+      ),
+    }
+
+    const normalized = normalizeState(withOldKeys, DEVICE, NOW)
+
+    const buy = normalized.transactions.find((item) => item.type === '买入')
+    // 末尾不再有手续费那一段
+    expect(buy?.dedupeKey.split('|')).toHaveLength(5)
   })
 
   it('未知版本不迁移也不报错，交给调用方 fail-closed', () => {

@@ -238,6 +238,45 @@ describe('导入计划：两层去重', () => {
     expect(plan.selectedCount).toBe(0)
   })
 
+  it('手续费不影响身份：同批两行只有手续费不同也算截图重叠，合并到同一行', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const draft = createPlanDraft(accountId, [
+      image([parsed({ commission: 0 })], 'hash-1'),
+      image([parsed({ commission: 5.12, rowIndex: 5 })], 'hash-2'),
+    ])
+
+    const plan = buildImportPlan(seeded, draft)
+
+    expect(plan.groups[0].rows).toHaveLength(1)
+    expect(plan.groups[1].mergedCount).toBe(1)
+    expect(plan.groups[1].notes).toEqual(['与第 1 张重复，已合并 1 笔'])
+  })
+
+  it('库内那笔手续费与截图不同，仍标「疑似已导入」', () => {
+    const { state, accountId } = account()
+    const seeded = addStock(state, { accountId, name: '贵州茅台', code: '600519' }, T0)
+    const withTrade = addTransaction(
+      seeded,
+      {
+        stockId: seeded.stocks[0].id,
+        date: '2026-01-02',
+        price: 10,
+        shares: 100,
+        commission: 5,
+        type: '买入',
+      },
+      T0,
+    )
+    const draft = createPlanDraft(accountId, [image([parsed({ commission: 0 })])])
+
+    const row = buildImportPlan(withTrade, draft).groups[0].rows[0]
+
+    expect(row.duplicate).toBe('existing')
+    expect(row.selectable).toBe(true)
+    expect(row.selected).toBe(false)
+  })
+
   it('判重只在本账户：另一个账户里的同笔不算重复', () => {
     const { state, accountId } = account()
     const withOther = addAccount(state, '另一个账户', T0)

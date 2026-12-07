@@ -74,7 +74,7 @@ describe('新增实体', () => {
   it('交易自动补齐来源、幂等键与审计字段', () => {
     const buy = state.transactions[0]
     expect(buy.source).toBe('manual')
-    expect(buy.dedupeKey).toBe('600519|2026-01-02|买入|100|10.00|5.00')
+    expect(buy.dedupeKey).toBe('600519|2026-01-02|买入|100|10.00')
     expect(buy.createdAt).toBe(T1)
     expect(buy.updatedAt).toBe(T1)
     expect(buy.deletedAt).toBeUndefined()
@@ -95,7 +95,7 @@ describe('新增实体', () => {
       },
       T1,
     )
-    expect(next.transactions[0].dedupeKey).toBe('工商银行|2026-01-02|买入|100|5.00|1.00')
+    expect(next.transactions[0].dedupeKey).toBe('工商银行|2026-01-02|买入|100|5.00')
   })
 
   it('修改交易时按当前股票键重算幂等键，改到无代码股票上也不会留空键', () => {
@@ -107,7 +107,7 @@ describe('新增实体', () => {
       T1,
     )
     const next = updateTransaction(withTrade, { ...withTrade.transactions[0], price: 6 }, T2)
-    expect(next.transactions[0].dedupeKey).toBe('工商银行|2026-01-02|买入|100|6.00|1.00')
+    expect(next.transactions[0].dedupeKey).toBe('工商银行|2026-01-02|买入|100|6.00')
   })
 })
 

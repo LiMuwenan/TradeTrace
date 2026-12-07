@@ -199,26 +199,23 @@ export function normalizeStockName(raw: string): string {
 
 /**
  * 幂等键：把同一笔交易的字段规范化为字符串。
- * 价格与手续费保留两位，避免不同来源的浮点尾差导致重复判定失败。
+ * 价格保留两位，避免不同来源的浮点尾差导致重复判定失败。
  *
  * 第一个参数是**股票键**（见 `stockDedupeKey`），不是裸代码：
  * 无代码时用归一后的股票名兜底，否则两只都没有代码的股票会互相判重。
+ *
+ * **手续费不在键里**（ADR 0019）：它是唯一会「事后才到」的字段——收盘后导入时
+ * 券商还没结算（费用列 `--`），次日才补上。若手续费参与身份，同一天先导后补
+ * 会被当成两笔。代价是同日同价同量的两笔真实成交必然撞键，靠确认页手动勾回绕过。
  */
 export function computeDedupeKey(
   stockKey: string,
-  input: Pick<TransactionTrade, 'date' | 'type' | 'shares' | 'price' | 'commission' | 'dividend'>,
+  input: Pick<TransactionTrade, 'date' | 'type' | 'shares' | 'price' | 'dividend'>,
 ): string {
   if (input.type === '股息') {
     return [stockKey, input.date, input.type, input.shares, (input.dividend ?? 0).toFixed(2)].join('|')
   }
-  return [
-    stockKey,
-    input.date,
-    input.type,
-    input.shares,
-    input.price.toFixed(2),
-    input.commission.toFixed(2),
-  ].join('|')
+  return [stockKey, input.date, input.type, input.shares, input.price.toFixed(2)].join('|')
 }
 
 /**

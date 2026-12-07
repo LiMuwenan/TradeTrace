@@ -1,7 +1,8 @@
 import type { Db } from './types'
+import { rekeyTransactionDedupeKeys } from './rekey'
 
 /** 表结构版本，写入 `PRAGMA user_version`。加表/改列时 +1 并在 `ensureSchema` 里补迁移分支 */
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 /**
  * 建表语句。全部带 `IF NOT EXISTS`，可重复执行。
@@ -125,11 +126,18 @@ async function readSchemaVersion(db: Db): Promise<number> {
  * 已有的高版本库不降级，直接沿用——降级会丢数据。
  *
  * 版本落后时整段 DDL 重跑即可：所有语句都是 `IF NOT EXISTS`，**纯加表**的老库
- * 会在这里补齐新表、原有数据一行不动。只有给已有表加列/改列才需要额外写迁移分支。
+ * 会在这里补齐新表、原有数据一行不动。给已有表加列/改列，或**改写已有数据**
+ * （如版本 4 重算幂等键），才需要额外写迁移分支。
+ *
+ * 顺序固定为「先建表、再数据迁移」：重算要读 `transactions` 与 `stocks`，
+ * 表还没建时读到空集，重算退化为无害的 no-op。
  */
 export async function ensureSchema(db: Db): Promise<void> {
   const current = await readSchemaVersion(db)
   if (current >= SCHEMA_VERSION) return
   await db.execAsync(DDL)
+  // 版本 4：幂等键去掉手续费（ADR 0019），旧行存的六段键全部重算成五段。
+  // 对空库（current = 0）与已是新键的库都是空跑，所以不必再按更细的版本分发。
+  if (current < 4) await rekeyTransactionDedupeKeys(db)
   await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`)
 }

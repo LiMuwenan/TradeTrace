@@ -53,7 +53,7 @@ describe('批量入库：建股票与复用股票', () => {
       lineNo: 3,
       batchId: result.batchId,
     })
-    expect(trade.dedupeKey).toBe('600519|2026-01-02|买入|100|10.00|5.00')
+    expect(trade.dedupeKey).toBe('600519|2026-01-02|买入|100|10.00')
     expect(trade.createdAt).toBe(T1)
     expect(trade.updatedAt).toBe(T1)
     expect(result.batchId).toMatch(UUID_V4)
@@ -230,6 +230,37 @@ describe('批量入库：幂等', () => {
 
     expect(twice.skipped[0].reason).toBe('duplicate')
     expect(twice.skipped[0].detail).toContain('疑似已导入')
+  })
+
+  it('先按手续费 0 导入、次日费用更新（0 → 5.12）再导同一批：不产生第二笔', () => {
+    const { state, accountId } = withAccount()
+    // 收盘后导入：券商还没结算，费用列为 --，手续费只能是 0
+    const settled = ingestBatch(state, { accountId, trades: drafts([{ commission: 0 }]) }, T1)
+    expect(settled.inserted).toHaveLength(1)
+
+    // 次日同一笔截图：价格股数不变，只多出 5.12 的手续费
+    const nextDay = ingestBatch(
+      settled.state,
+      { accountId, trades: drafts([{ commission: 5.12 }]) },
+      '2026-01-03T00:00:00.000Z',
+    )
+
+    expect(nextDay.inserted).toEqual([])
+    expect(nextDay.skipped).toEqual([
+      expect.objectContaining({ index: 0, reason: 'duplicate' }),
+    ])
+    expect(nextDay.state.transactions).toHaveLength(1)
+    // 补导不会回头改已有那笔的手续费（ADR 0020：只认截图值或人填）
+    expect(nextDay.state.transactions[0].commission).toBe(0)
+  })
+
+  it('同一天内先导后补（手续费 0 → 5.12）同样只留一笔', () => {
+    const { state, accountId } = withAccount()
+    const first = ingestBatch(state, { accountId, trades: drafts([{ commission: 0 }]) }, T1)
+    const second = ingestBatch(first.state, { accountId, trades: drafts([{ commission: 5.12 }]) }, T1)
+
+    expect(second.skipped.map((item) => item.reason)).toEqual(['duplicate'])
+    expect(second.state.transactions).toHaveLength(1)
   })
 
   it('判重只看本账户：同一笔在另一个账户里不算重复', () => {

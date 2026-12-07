@@ -279,7 +279,7 @@ export function deleteTTradesBySell(state: TradeState, sellId: string, now: stri
  */
 function dedupeKeyFor(
   stock: Stock | undefined,
-  input: Pick<TransactionTrade, 'date' | 'type' | 'shares' | 'price' | 'commission' | 'dividend'>,
+  input: Pick<TransactionTrade, 'date' | 'type' | 'shares' | 'price' | 'dividend'>,
 ): string {
   return computeDedupeKey(stock ? stockDedupeKey(stock) : '', input)
 }

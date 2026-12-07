@@ -46,7 +46,7 @@ function v2Payload() {
         commission: 0,
         type: '买入',
         source: 'manual',
-        dedupeKey: '600519|2026-01-02|买入|100|10.00|0.00',
+        dedupeKey: '600519|2026-01-02|买入|100|10.00',
         createdAt: at,
         updatedAt: at,
       },

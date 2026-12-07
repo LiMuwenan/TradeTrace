@@ -51,13 +51,19 @@ describe('computeDedupeKey', () => {
     type: '买入' as const,
     shares: 100,
     price: 10,
-    commission: 5,
   }
 
-  it('价格与手续费尾差归一化后键稳定', () => {
+  it('价格尾差归一化后键稳定', () => {
     expect(computeDedupeKey('600519', base)).toBe(
-      computeDedupeKey('600519', { ...base, price: 10.004, commission: 5.001 }),
+      computeDedupeKey('600519', { ...base, price: 10.004 }),
     )
+  })
+
+  it('手续费不是身份的一部分：先导（0）与次日补费（5.12）给出同一个键', () => {
+    const noFee = { ...base, commission: 0 }
+    const withFee = { ...base, commission: 5.12 }
+    expect(computeDedupeKey('600519', noFee)).toBe(computeDedupeKey('600519', withFee))
+    expect(computeDedupeKey('600519', noFee)).toBe('600519|2026-01-02|买入|100|10.00')
   })
 
   it('股票代码、日期、方向不同则键不同', () => {
@@ -68,7 +74,7 @@ describe('computeDedupeKey', () => {
   })
 
   it('股息用金额区分，不混入价格与手续费', () => {
-    const dividend = { date: '2026-02-01', type: '股息' as const, shares: 0, price: 0, commission: 0, dividend: 50 }
+    const dividend = { date: '2026-02-01', type: '股息' as const, shares: 0, price: 0, dividend: 50 }
     expect(computeDedupeKey('600519', dividend)).toBe('600519|2026-02-01|股息|0|50.00')
     expect(computeDedupeKey('600519', { ...dividend, dividend: 60 })).not.toBe(
       computeDedupeKey('600519', dividend),
@@ -99,7 +105,6 @@ describe('stockDedupeKey', () => {
     type: '买入' as const,
     shares: 100,
     price: 10,
-    commission: 5,
   }
 
   it('有代码时用代码', () => {
@@ -116,7 +121,7 @@ describe('stockDedupeKey', () => {
     const a = computeDedupeKey(stockDedupeKey({ name: '工商银行', code: '' }), base)
     const b = computeDedupeKey(stockDedupeKey({ name: '建设银行', code: '' }), base)
     expect(a).not.toBe(b)
-    expect(a).toBe('工商银行|2026-01-02|买入|100|10.00|5.00')
+    expect(a).toBe('工商银行|2026-01-02|买入|100|10.00')
   })
 
   it('有代码与无代码的同一只股票可能给出不同的键（已知取舍）', () => {

@@ -82,12 +82,12 @@ export function stableId(scope) {
   return formatUuid(hex)
 }
 
-/** 与 `src/data/types.ts` 的 `computeDedupeKey` 逐字一致 */
+/** 与 `src/data/types.ts` 的 `computeDedupeKey` 逐字一致（手续费不参与，见 ADR 0019） */
 export function dedupeKey(code, tx) {
   if (tx.type === '股息') {
     return [code, tx.date, tx.type, tx.shares, (tx.dividend ?? 0).toFixed(2)].join('|')
   }
-  return [code, tx.date, tx.type, tx.shares, tx.price.toFixed(2), tx.commission.toFixed(2)].join('|')
+  return [code, tx.date, tx.type, tx.shares, tx.price.toFixed(2)].join('|')
 }
 
 function asNumber(value, fallback = 0) {

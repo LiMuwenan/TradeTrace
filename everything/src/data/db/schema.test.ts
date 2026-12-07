@@ -98,6 +98,27 @@ describe('ensureSchema', () => {
     db.close()
   })
 
+  it('版本 3 的老库打开后重算幂等键：带手续费的旧键被换成新键', async () => {
+    const db = openNodeDatabase()
+    await ensureSchema(db)
+    await importFullState(db, sampleState())
+    // 还原成「幂等键还含手续费的 03 版库」
+    await db.runAsync("UPDATE transactions SET dedupe_key = ? WHERE id = 'tx-1'", [
+      '600519|2026-11-01|买入|100|1688.50|5.05',
+    ])
+    await db.execAsync('PRAGMA user_version = 3')
+
+    await ensureSchema(db)
+
+    expect(await readUserVersion(db)).toBe(SCHEMA_VERSION)
+    const state = await readTradeState(db)
+    expect(state?.transactions.find((item) => item.id === 'tx-1')?.dedupeKey).toBe(
+      '600519|2026-11-01|买入|100|1688.50',
+    )
+    expect(await countRows(db, 'transactions')).toBe(sampleState().transactions.length)
+    db.close()
+  })
+
   it('转账的 direction 只接受 in / out', async () => {
     const db = openNodeDatabase()
     await ensureSchema(db)
