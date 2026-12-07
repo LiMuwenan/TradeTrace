@@ -130,6 +130,8 @@ def test_index_detail_is_point_price_without_adjust_basis(local_settings):
 
     assert data["kind"] == "index"
     assert data["adjust"] == "raw"
+    # 指数没有申万归属：详情响应不该带 industry，页面也就不会画行业行
+    assert "industry" not in data
     assert "指数没有除权" in data["adjustNote"]
     assert len(data["items"]) == 3
     assert data["latest"]["close"] == pytest.approx(102.0)

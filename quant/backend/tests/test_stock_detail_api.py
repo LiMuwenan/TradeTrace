@@ -2,12 +2,16 @@
 """个股详情接口（04）：后复权价、停牌剔除、均线对齐、范围裁剪。"""
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 from app.factory import create_app
+from app.services import industry_import
+from app.services.industry_import import import_industry
 from app.storage.ingest import Ingestor
 from app.storage.sources import HistoricalCsvSource
 from app.storage.stock_names import StockNameCache
@@ -15,6 +19,36 @@ from app.storage.watchlist_store import WatchlistEntry, save_watchlist
 from factories import adj_bars, bar, write_daily, write_yearly_factors
 
 CODE = "sh.600000"
+
+
+def _sheet(book, title: str, header: list[str], rows: list[tuple]) -> None:
+    sheet = book.create_sheet(title)
+    sheet.append(header)
+    for row in rows:
+        sheet.append(list(row))
+
+
+def industry_book(code: str) -> bytes:
+    """最小可用分类工作簿：只挂这一只票，够 lookup 走完三级链条。"""
+    book = Workbook()
+    book.remove(book.active)
+    _sheet(book, "一级行业", ["sw1", "sw1_code", "sw1_index"], [("银行", "480000")])
+    _sheet(book, "二级行业", ["sw1", "sw2", "sw2_code"], [("银行", "股份制银行Ⅱ", "480100")])
+    _sheet(
+        book,
+        "三级行业",
+        ["sw1", "sw2", "sw3", "sw3_code"],
+        [("银行", "股份制银行Ⅱ", "股份制银行Ⅲ", "480301")],
+    )
+    _sheet(
+        book,
+        "个股归属",
+        ["code", "sw1", "sw2", "sw3", "sw3_code"],
+        [(code, "银行", "股份制银行Ⅱ", "股份制银行Ⅲ", "480301")],
+    )
+    buffer = BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
 
 
 class FakeProvider:
@@ -258,6 +292,34 @@ def test_name_comes_from_cache(local_settings, tmp_path):
     ingest_bars(local_settings, tmp_path, rows)
 
     assert detail(make_client(local_settings))["name"] == "浦发银行"
+
+
+def test_industry_comes_from_current_snapshot(local_settings, tmp_path, monkeypatch):
+    """行业归属是元数据：导入一次就跟着详情走，只露一二级。"""
+    monkeypatch.setattr(industry_import, "MIN_STOCK_ROWS", 1)
+    rows = adj_bars([10, 11], code=CODE)
+    ingest_bars(local_settings, tmp_path, rows)
+    local_settings.meta_dir.mkdir(parents=True, exist_ok=True)
+    import_industry(
+        local_settings, "cli", file_bytes=industry_book(CODE), file_name="industry.xlsx"
+    )
+
+    industry = detail(make_client(local_settings))["industry"]
+
+    assert industry == {
+        "sw1": "银行",
+        "sw1Code": "480000",
+        "sw2": "股份制银行Ⅱ",
+        "sw2Code": "480100",
+    }
+
+
+def test_industry_is_none_without_snapshot(local_settings, tmp_path):
+    """没导入分类时字段为 None，不是空对象：页面据此整块隐藏，详情页照常可用。"""
+    rows = adj_bars([10, 11], code=CODE)
+    ingest_bars(local_settings, tmp_path, rows)
+
+    assert detail(make_client(local_settings))["industry"] is None
 
 
 def test_unknown_code_is_404(local_settings):

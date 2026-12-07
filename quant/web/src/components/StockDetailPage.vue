@@ -352,6 +352,22 @@ onBeforeUnmount(() => {
             <Badge v-if="isIndex" variant="secondary">指数</Badge>
             <Badge v-if="data.inWatchlist" variant="secondary">自选</Badge>
           </div>
+          <!-- 行业归属只露一二级；二级没有独立页，两级都落到所属一级的行业温度页（该页把二级列成清单） -->
+          <div v-if="data.industry" class="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+            <span>一级</span>
+            <router-link
+              :to="`/industry/${data.industry.sw1Code}`"
+              class="font-medium text-foreground underline-offset-2 hover:underline"
+              :title="`在行业温度页查看「${data.industry.sw1}」`"
+            >{{ data.industry.sw1 }}</router-link>
+            <span class="px-0.5 opacity-40">·</span>
+            <span>二级</span>
+            <router-link
+              :to="`/industry/${data.industry.sw1Code}`"
+              class="font-medium text-foreground underline-offset-2 hover:underline"
+              :title="`在行业温度页查看「${data.industry.sw1}」下的二级行业`"
+            >{{ data.industry.sw2 }}</router-link>
+          </div>
           <div class="mt-2 flex items-baseline gap-3">
             <span class="font-mono text-2xl font-semibold">{{ price(data.latest.close) }}</span>
             <span class="font-mono text-sm font-medium" :class="changeClass">{{ changeText }}</span>

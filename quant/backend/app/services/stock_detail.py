@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from app.config import Settings
-from app.services import index_quotes, indicators
+from app.services import index_quotes, indicators, industry
 from app.storage.index_catalog import load_catalog
 from app.storage.index_store import IndexStore
 from app.storage.parquet_store import ParquetStore
@@ -103,6 +103,8 @@ def stock_detail(
         "code": code,
         "name": stock_names.names().get(code, ""),
         "kind": "stock",
+        # 行业归属是元数据（ADR 0018），只经 `industry.snapshot` 读；未导入分类或无归属时为 None
+        "industry": _industry(settings, code),
         "inWatchlist": code in {entry.code for entry in load_watchlist(settings.meta_dir)},
         "range": range_key,
         "rangeDays": RANGE_DAYS[range_key],
@@ -189,6 +191,24 @@ def _indicators(
             "dea": macd["dea"][start:],
             "hist": macd["hist"][start:],
         },
+    }
+
+
+def _industry(settings: Settings, code: str) -> dict | None:
+    """一只票的一级 / 二级行业归属。
+
+    只回前端要露的两级：三级（346 类）按 spec 刻意不露出，不塞进响应。
+    分类没导入、或该票不在归属表里都返回 None——页面据此整块隐藏，
+    不编「未分类」占位，也不让详情页因为元数据缺失而报错。
+    """
+    found = industry.lookup(settings.meta_dir, code)
+    if found is None:
+        return None
+    return {
+        "sw1": found.sw1,
+        "sw1Code": found.sw1_code,
+        "sw2": found.sw2,
+        "sw2Code": found.sw2_code,
     }
 
 
