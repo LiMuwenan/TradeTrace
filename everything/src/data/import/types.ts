@@ -34,6 +34,28 @@ export interface OcrEngine {
   recognize(imageUri: string): Promise<OcrLine[]>
 }
 
+/**
+ * 一笔流水在版式层读出来的字段。
+ *
+ * 值是原文（数字去掉千分位），不含任何口径判断：缺了就是缺了，能不能入库由口径层决定。
+ * 同花顺把「价格 + 数量」「金额 + 费用」各挤在一个格子里，拆开是版式层的活；别的版式拆法不同，
+ * 但拆完都落在这同一组字段上。
+ */
+export type FieldName = 'operation' | 'name' | 'date' | 'time' | 'price' | 'shares' | 'amount' | 'fee'
+
+export type FieldBag = Partial<Record<FieldName, string>>
+
+/** 一条流水读出来的原始事实：字段包 + 原文 + 读取阶段的事实说明，尚未经过口径解释 */
+export interface RawRow {
+  fields: FieldBag
+  rawBlock: string[]
+  confidence: number
+  /** 读取阶段看到的事实（金额格多出的位、读到第二个数），成交行原样并入警告 */
+  notes: string[]
+  /** 费用格没有数字时的形态；读到确定值时无此字段 */
+  feeMissing?: FeeMissing
+}
+
 export type SkipKind =
   | '银证转账'
   | '申购配号'

@@ -1,4 +1,4 @@
-import type { FeeMissing, OcrLine, ParseResult, ParsedRow, SkipKind, SkippedRow } from './types'
+import type { FeeMissing, FieldBag, OcrLine, ParseResult, ParsedRow, RawRow, SkipKind, SkippedRow } from './types'
 import { normalizeAmountCell, readAmountCell } from './amount-text'
 import { assignColumn, findHeaderAnchors, groupIntoBands, resolveColumns } from './layout'
 import type { ColumnBounds, RowBand } from './layout'
@@ -176,6 +176,49 @@ function averageConfidence(bands: RowBand[]): number {
 }
 
 /**
+ * 把一段行块读成字段包：操作名与股票名分开、价格与数量分开、金额与费用分开。
+ *
+ * 只做「图上的字 → 字段」，不判断能不能入库——字段缺了照样留空，由口径层决定
+ * 这条是「无法识别」还是可入库的候选笔。别的版式拆法不同，拆完落在同一组字段上。
+ */
+function readThsRow(operation: OperationMatch, cells: RowColumns, blockBands: RowBand[]): RawRow {
+  const fields: FieldBag = { operation: operation.type }
+  if (operation.name) fields.name = operation.name
+
+  const dateParts = extractDate(cells.op)
+  if (dateParts) {
+    fields.date = `${dateParts.mm}-${dateParts.dd}`
+    fields.time = dateParts.time
+  }
+
+  const priceNumbers = numbers(cells.price)
+  if (priceNumbers.length >= 1) fields.price = String(priceNumbers[0])
+  if (priceNumbers.length >= 2) fields.shares = String(priceNumbers[1])
+
+  const cell = readAmountCell(cells.amountLines)
+  const notes: string[] = []
+  if (cell.amount !== null) {
+    fields.amount = cell.amount.replace(/,/g, '')
+    if (cell.surplus) {
+      notes.push(
+        `金额格小数位多于两位，已按 ${formatAmount(cell.amount)} 记账，多出的 ${cell.surplus} 未计入费用`,
+      )
+    }
+    if (cell.noise) notes.push(`金额格里读到第二个数 ${cell.noise}，未计入费用`)
+  }
+  if (cell.fee !== null) fields.fee = cell.fee.replace(/,/g, '')
+
+  return {
+    fields,
+    rawBlock: blockBands.map((band) => clean(band.lines.map((line) => line.text).join(' '))),
+    confidence: averageConfidence(blockBands),
+    notes,
+    // 费用格没读到数字时才谈「缺失」是哪一种：`--` 是券商没结算，空白是没读到
+    ...(cell.fee === null ? { feeMissing: feeMissingKind(cells.amount) } : {}),
+  }
+}
+
+/**
  * 找裸 `MM-DD`：四位年份的后两位（`2026-10` 里的 `26-10`）不能当成日期，
  * 所以匹配位置的前后紧邻字符不能是数字。不用 lookbehind，Hermes 上更稳。
  */
@@ -211,14 +254,18 @@ function buildDate(
   return { date, time }
 }
 
-function parseDate(text: string, year: number, today: string): { date: string; time: string } | null {
-  // OCR 偶尔把方向与日期、日期与时间粘一起：「更11-0210:05」；日期结构本身仍固定
+/**
+ * 从操作格里拆出日期与时间的原文，不做校验——补年份与「不得晚于今天」是口径层的事。
+ *
+ * OCR 偶尔把方向与日期、日期与时间粘一起：「更11-0210:05」；日期结构本身仍固定。
+ * 红利税补缴这类行只有日期没有时间：时间记空串，仍算一条流水。
+ */
+function extractDate(text: string): { mm: string; dd: string; time: string } | null {
   const withTime = text.match(/(\d{2})-(\d{2})\s*(\d{2}):(\d{2})/)
-  if (withTime) return buildDate(withTime[1], withTime[2], `${withTime[3]}:${withTime[4]}`, year, today)
+  if (withTime) return { mm: withTime[1], dd: withTime[2], time: `${withTime[3]}:${withTime[4]}` }
 
-  // 红利税补缴这类行只有日期没有时间：时间记空串，仍算一条流水
   const dayOnly = findMonthDay(text)
-  return dayOnly ? buildDate(dayOnly[0], dayOnly[1], '', year, today) : null
+  return dayOnly ? { mm: dayOnly[0], dd: dayOnly[1], time: '' } : null
 }
 
 /**
@@ -417,7 +464,14 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
       continue
     }
 
-    const parsed = parseTradingRow(operation, columns, blockBands, rowIndex, templateId, year, options.today)
+    const parsed = toParsedRow({
+      operation,
+      row: readThsRow(operation, columns, blockBands),
+      rowIndex,
+      templateId,
+      year,
+      today: options.today,
+    })
     if ('skip' in parsed) {
       skipped.push({ rowIndex, kind: '无法识别', raw: rawCell(columns), reason: parsed.skip })
     } else {
@@ -430,54 +484,54 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
   return { templateId, accountHint, candidates, skipped, warnings, columnsTrusted }
 }
 
-function parseTradingRow(
-  operation: OperationMatch,
-  columns: RowColumns,
-  blockBands: RowBand[],
-  rowIndex: number,
-  templateId: string,
-  year: number,
-  today: string,
-): { row: ParsedRow } | { skip: string } {
+interface InterpretArgs {
+  operation: OperationMatch
+  row: RawRow
+  rowIndex: number
+  templateId: string
+  year: number
+  today: string
+}
+
+/**
+ * 口径层：字段包 → 候选笔。
+ *
+ * 字段缺了、非法了、日期对不上今天，都在这里判；版式层只管读，不替这里猜。
+ */
+function toParsedRow(args: InterpretArgs): { row: ParsedRow } | { skip: string } {
+  const { operation, row, rowIndex, templateId, year, today } = args
   const warnings: string[] = []
-  const dateInfo = parseDate(columns.op, year, today)
+  let confidence = row.confidence
+
+  const parts = row.fields.date ? row.fields.date.split('-') : []
+  const dateInfo =
+    parts.length === 2 ? buildDate(parts[0], parts[1], row.fields.time ?? '', year, today) : null
   if (!dateInfo) return { skip: '缺少可识别的日期' }
 
-  const priceNumbers = numbers(columns.price)
-  const cell = readAmountCell(columns.amountLines)
-  const amountValue = cell.amount === null ? null : Number(cell.amount.replace(/,/g, ''))
-  const feeValue = cell.fee === null ? null : Number(cell.fee.replace(/,/g, ''))
-
-  const rawBlock = blockBands.map((band) => clean(band.lines.map((line) => line.text).join(' ')))
-  let confidence = averageConfidence(blockBands)
+  const price = row.fields.price === undefined ? null : Number(row.fields.price)
+  const shares = row.fields.shares === undefined ? null : Math.abs(Number(row.fields.shares))
+  const amountValue = row.fields.amount === undefined ? null : Number(row.fields.amount)
+  const feeValue = row.fields.fee === undefined ? null : Number(row.fields.fee)
 
   if (operation.type === '买入' || operation.type === '卖出') {
-    if (priceNumbers.length < 2) return { skip: '价格或数量缺失' }
-    const price = priceNumbers[0]
-    const shares = Math.abs(priceNumbers[1])
+    if (price === null || shares === null) return { skip: '价格或数量缺失' }
     if (price <= 0 || shares <= 0) return { skip: '价格或数量非法' }
+
+    // 金额格自己多出来的位与多读到的数，只有成交行才谈得上「未计入费用」
+    warnings.push(...row.notes)
 
     if (amountValue === null) {
       warnings.push('金额缺失，费用无法交叉校验')
       confidence -= 0.25
       return {
         row: finalizeRow({
-          rowIndex, templateId, rawBlock, type: operation.type, name: operation.name,
+          rowIndex, templateId, rawBlock: row.rawBlock, type: operation.type, name: operation.name,
           date: dateInfo.date, time: dateInfo.time, price,
           shares: operation.type === '卖出' ? -shares : shares,
           commission: 0, dividend: undefined, amount: price * shares,
           confidence: Math.max(0.3, confidence - 0.05), warnings,
         }),
       }
-    }
-
-    if (cell.surplus) {
-      warnings.push(
-        `金额格小数位多于两位，已按 ${formatAmount(cell.amount ?? '')} 记账，多出的 ${cell.surplus} 未计入费用`,
-      )
-    }
-    if (cell.noise) {
-      warnings.push(`金额格里读到第二个数 ${cell.noise}，未计入费用`)
     }
 
     const amount = Math.abs(amountValue)
@@ -488,11 +542,11 @@ function parseTradingRow(
     if (feeShown !== null && feeShown < 0) {
       warnings.push('费用列读到负数，已按绝对值记账，请确认')
     }
-    const feeMissing = feeShown === null ? feeMissingKind(columns.amount) : undefined
+    const feeMissing = feeShown === null ? row.feeMissing : undefined
 
     return {
       row: finalizeRow({
-        rowIndex, templateId, rawBlock, type: operation.type, name: operation.name,
+        rowIndex, templateId, rawBlock: row.rawBlock, type: operation.type, name: operation.name,
         date: dateInfo.date, time: dateInfo.time, price,
         shares: operation.type === '卖出' ? -shares : shares,
         commission: feeShown === null ? 0 : round2(Math.abs(feeShown)),
@@ -506,7 +560,7 @@ function parseTradingRow(
   // 股息与税补缴：价格列是分红参数，不是成交价
   if (amountValue === null) return { skip: '股息金额缺失' }
   const dividend = round2(amountValue)
-  const priceRaw = priceNumbers.length > 0 ? priceNumbers[0] : null
+  const priceRaw = price
   const feeShown = feeValue
 
   if (operation.type === '股息' && dividend < 0) warnings.push('负股息：将按红利税补缴口径入库，请确认')
@@ -519,7 +573,7 @@ function parseTradingRow(
   const isTax = operation.type === '税补缴' || (operation.type === '股息' && dividend < 0)
   return {
     row: finalizeRow({
-      rowIndex, templateId, rawBlock, type: '股息', name: operation.name,
+      rowIndex, templateId, rawBlock: row.rawBlock, type: '股息', name: operation.name,
       date: dateInfo.date, time: dateInfo.time, price: 0, shares: 0,
       commission: 0, dividend,
       amount: dividend, confidence,
