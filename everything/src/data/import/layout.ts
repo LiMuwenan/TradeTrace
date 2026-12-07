@@ -147,7 +147,11 @@ function clusterByX(lines: OcrLine[], minGap: number): XCluster[] {
  *
  * 表头是浅灰小字，长边压到 2000 后常被整行漏读，此时按兜底比例切列会把价格列切空，
  * 每行都判「无法识别」。而一条流水行的列位置是稳定的：把行内文字的左侧 x 排序后，
- * 相邻之间最大的两处空白就是三列的分界。
+ * **最大的两处空白**就是三列的分界。
+ *
+ * 两处空白要按「最大」挑，不能取头三簇之间的缝：同一列内部也会裂开——操作名顶格
+ * （x≈42），下面那行的日期缩进（x≈98），这 56px 在 900 宽的图上就够另起一簇，
+ * 于是日期那簇被当成价格列，真正的价格与金额全被推到金额列，价格列一条也接不住。
  *
  * 只出现一次的位置（月份分组行的涨跌、漏读的表头残片）先当噪声剔掉，
  * 否则它们会占掉一处空白，把分界带偏；剔完不够三列就退回原样，宁可不猜。
@@ -159,9 +163,18 @@ export function inferColumnBounds(lines: OcrLine[], imageWidth: number): ColumnB
   const solid = clusters.filter((cluster) => cluster.count >= 2)
   const columns = solid.length >= 3 ? solid : clusters
   if (columns.length < 3) return null
+
+  const gaps = columns.slice(1).map((cluster, index) => ({
+    size: cluster.from - columns[index].to,
+    index,
+  }))
+  const [widest, second] = [...gaps].sort((a, b) => b.size - a.size)
+  if (!widest || !second) return null
+
+  const [left, right] = widest.index < second.index ? [widest.index, second.index] : [second.index, widest.index]
   return {
-    opPrice: (columns[0].to + columns[1].from) / 2,
-    priceAmount: (columns[1].to + columns[2].from) / 2,
+    opPrice: (columns[left].to + columns[left + 1].from) / 2,
+    priceAmount: (columns[right].to + columns[right + 1].from) / 2,
   }
 }
 

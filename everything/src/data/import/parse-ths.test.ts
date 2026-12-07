@@ -7,6 +7,7 @@ import {
   buyFixture,
   cappedTaxRowsFixture,
   crossYearFixture,
+  crowdedColumnsFixture,
   dateRangeBannerFixture,
   dividendFixture,
   ipoFixture,
@@ -22,6 +23,7 @@ import {
   transferFixture,
   truncatedFixture,
   truncatedTaxPairFixture,
+  wanlianDeviceFixture,
 } from './fixtures/ths'
 import { wanlianBlankFeeFixture, wanlianFixture, wanlianNoHeaderFixture } from './fixtures/wanlian'
 
@@ -354,17 +356,41 @@ describe('parseThsStatement', () => {
     expect(row.warnings.join()).toContain('负股息')
   })
 
-  it('表头缺「操作」且股数被切进金额列：退回比例列宽照常出笔，但标「列位不可信」', () => {
+  it('表头缺「操作」时按流水行的列位置对齐：股数回到价格列，两笔都出得来', () => {
     const result = parseThsStatement(missingOperationHeaderFixture(), {
       imageWidth: 400,
       today: '2026-10-25',
     })
 
-    // 不声不响地整图 0 笔才是原来的缺陷：现在候选笔照常出，只是不装作可靠
+    // 不声不响地整图 0 笔才是原来的缺陷：推断分界后候选笔照常出
     expect(result.candidates.map((row) => [row.type, row.name, row.price, row.shares])).toEqual([
       ['买入', '工商银行', 8.5, 1000],
       ['卖出', '贵州茅台', 1500, -100],
     ])
+    expect(result.columnsTrusted).toBe(true)
+    expect(result.warnings).toContain('表头没读到或对不上，已按流水行的列位置对齐，请核对字段')
+  })
+
+  it('真机读出的万联对账单（表头并成一行、日期缩进 56px）：三笔按列位对齐，不再整图 0 笔', () => {
+    const result = parseThsStatement(wanlianDeviceFixture(), { imageWidth: 900, today: '2026-12-04' })
+
+    expect(
+      result.candidates.map((row) => [row.date, row.time, row.type, row.name, row.price, row.shares, row.amount, row.commission]),
+    ).toEqual([
+      ['2026-12-04', '09:31', '买入', '工商银行', 9.02, 2500, 22550, 0],
+      ['2026-12-03', '09:42', '买入', '工商银行', 9.1, 2400, 21841.75, 1.75],
+      ['2026-12-03', '09:35', '卖出', '工商银行', 9.17, -1400, 12830.55, 7.45],
+    ])
+    expect(result.columnsTrusted).toBe(true)
+    // 金额格多印的第三位小数只报警，绝不记成手续费
+    expect(result.candidates[0].warnings.join()).toContain('多出的 2 未计入费用')
+  })
+
+  it('列全挤在一处推不出分界：照常出笔，但标「列位不可信」', () => {
+    const result = parseThsStatement(crowdedColumnsFixture(), { imageWidth: 400, today: '2026-10-25' })
+
+    // 兜底列宽接不住任何一列：一笔也解不出，只能如实报告列位不可信
+    expect(result.candidates).toEqual([])
     expect(result.columnsTrusted).toBe(false)
     expect(result.warnings).toContain('列位不可信，请核对字段')
   })

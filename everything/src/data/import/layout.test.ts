@@ -4,12 +4,14 @@ import type { OcrLine } from './types'
 import {
   anchorsFitLines,
   assignColumn,
+  boundsFitLines,
   boundsFromAnchors,
   findHeaderAnchors,
   groupIntoBands,
   inferColumnBounds,
   resolveColumns,
 } from './layout'
+import { wanlianDeviceFixture } from './fixtures/ths'
 
 function line(text: string, x: number, y: number, width = 60, height = 20): OcrLine {
   return { text, x, y, width, height, confidence: 0.95 }
@@ -147,7 +149,7 @@ describe('layout', () => {
     expect(anchorsFitLines({ op: 50, price: 570, amount: 570 }, body)).toBe(false)
   })
 
-  it('金额列里出现两条股数形状的整数 → 推出来的分界不能用，退回比例兜底并标记不可信', () => {
+  it('股数比金额靠左时，最大的两处空白把股数留在价格列，推断才成立', () => {
     const body = [
       line('证券买入-工商银行', 10, 160, 200),
       line('8.500', 150, 160),
@@ -163,10 +165,41 @@ describe('layout', () => {
       line('5.00', 280, 240),
     ]
 
+    // 价格(150) 挨着股数(200)，比股数到金额(280) 更近：最大的两处空白是 10→150 与 200→280，
+    // 股数因此留在价格列，金额列只剩带两位小数的金额与费用
     const resolved = resolveColumns(body, null, 400)
 
-    expect(resolved).toMatchObject({ source: 'fallback', columnsTrusted: false })
-    // 兜底列宽把股数放回价格列：候选笔才有机会被解析出来
+    expect(resolved).toMatchObject({ source: 'body', columnsTrusted: true })
     expect(assignColumn(line('1000', 200, 180), resolved.bounds)).toBe('price')
+    expect(assignColumn(line('-8,505.09', 280, 160), resolved.bounds)).toBe('amount')
+  })
+
+  it('分界让金额列吃进股数形状的整数时，自检直接否掉这条分界', () => {
+    const body = [
+      line('证券买入-工商银行', 10, 160, 200),
+      line('8.500', 150, 160),
+      line('-8,505.09', 280, 160),
+      line('买 10-23 09:49', 10, 180, 200),
+      line('1000', 200, 180),
+      line('5.09', 280, 180),
+      line('证券卖出-贵州茅台', 10, 220, 200),
+      line('1,500.000', 150, 220),
+      line('149,995.00', 280, 220),
+      line('卖 10-22 14:05', 10, 240, 200),
+      line('100', 200, 240),
+      line('5.00', 280, 240),
+    ]
+    // 分界落在 175：股数(200) 与金额(280) 一起进金额列，两条股数形状的整数暴露了它
+    expect(boundsFitLines({ opPrice: 80, priceAmount: 175 }, body)).toBe(false)
+  })
+
+  it('真机坐标（操作名顶格、日期缩进 56px）：推断取最大两处空白，价格列不被推空', () => {
+    const resolved = resolveColumns(wanlianDeviceFixture(), findHeaderAnchors(wanlianDeviceFixture()), 900)
+
+    expect(resolved).toMatchObject({ source: 'body', columnsTrusted: true })
+    expect(assignColumn(line('9.020', 480, 1462), resolved.bounds)).toBe('price')
+    expect(assignColumn(line('2500', 491, 1521), resolved.bounds)).toBe('price')
+    expect(assignColumn(line('22,550.002', 670, 1464), resolved.bounds)).toBe('amount')
+    expect(assignColumn(line('1.75', 790, 1663), resolved.bounds)).toBe('amount')
   })
 })

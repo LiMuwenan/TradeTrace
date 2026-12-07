@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buyFixture, dividendFixture, missingOperationHeaderFixture, transferFixture, truncatedFixture } from './fixtures/ths'
+import { buyFixture, crowdedColumnsFixture, dividendFixture, transferFixture, truncatedFixture } from './fixtures/ths'
 import type { PreparedImage, SourceImage } from './image-prep'
 import { recognizeBatch, skippedSummary, totalRows, imageNote, imageIssues } from './pipeline'
 import type { OcrEngine } from './types'
@@ -246,11 +246,10 @@ describe('识别流水线：单张失败与取消', () => {
     const log: string[] = []
     const result = await recognizeBatch([source('a', 400, 900)], {
       prepare: fakePrepare(log, { width: 400, height: 900 }),
-      engine: fakeEngine({ 'a?compressed': missingOperationHeaderFixture() }, log),
+      engine: fakeEngine({ 'a?compressed': crowdedColumnsFixture() }, log),
       today: TODAY,
     })
 
-    expect(result.images[0].rows).toHaveLength(2)
     expect(result.images[0].columnsTrusted).toBe(false)
     expect(result.images[0].warnings).toContain('列位不可信，请核对字段')
   })
