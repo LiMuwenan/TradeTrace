@@ -10,7 +10,7 @@ import {
   dateRangeBannerFixture,
   dividendFixture,
   ipoFixture,
-  lostTaxPairFixture,
+  lostRowsPairFixture,
   misreadAmountSamples,
   misreadAmountsFixture,
   missingOperationHeaderFixture,
@@ -21,6 +21,7 @@ import {
   taxWithoutTimeFixture,
   transferFixture,
   truncatedFixture,
+  truncatedTaxPairFixture,
 } from './fixtures/ths'
 import { wanlianBlankFeeFixture, wanlianFixture, wanlianNoHeaderFixture } from './fixtures/wanlian'
 
@@ -88,7 +89,7 @@ describe('parseThsStatement', () => {
     expect(result.candidates[0].note).toContain('股息红利税补缴')
   })
 
-  it('连着的三行税补缴：带时间的与只有日期的都进来，认不出的那行留「未归属行」', () => {
+  it('连着的三行税补缴：包括末字「缴」没读出来的那行，全部进来', () => {
     const result = parseThsStatement(cappedTaxRowsFixture(), {
       imageWidth: 400,
       today: '2026-12-06',
@@ -98,20 +99,14 @@ describe('parseThsStatement', () => {
       ['买入', undefined, '10:31'],
       ['股息', -1, '16:00'],
       ['股息', -11.82, ''],
+      ['股息', -5.07, ''],
     ])
-
-    // 第三行的「缴」没读出来：不当交易认，但也不能无声消失
-    const orphans = result.skipped.filter((row) => row.kind === '未归属行')
-    expect(orphans).toHaveLength(1)
-    expect(orphans[0].raw).toContain('股息红利税补-工商银行')
-    expect(orphans[0].raw).toContain('-5.07')
-
-    // 识别行数 = 采用 + 丢弃：三行税补缴一行都没丢在账外
-    expect(result.candidates.length + result.skipped.length).toBe(4)
+    // 三行税补缴一笔都没丢，也没有任何行掉进未归属
+    expect(result.skipped).toEqual([])
   })
 
   it('相邻两行都认不出：各留一条未归属行，不并成一条', () => {
-    const result = parseThsStatement(lostTaxPairFixture(), {
+    const result = parseThsStatement(lostRowsPairFixture(), {
       imageWidth: 400,
       today: '2026-12-06',
     })
@@ -120,6 +115,21 @@ describe('parseThsStatement', () => {
     expect(orphans).toHaveLength(2)
     expect(orphans[0].raw).toContain('-30.22')
     expect(orphans[1].raw).toContain('-1.51')
+  })
+
+  it('末字漏读的税补缴连成两行：各成一笔，不再当未归属行', () => {
+    const result = parseThsStatement(truncatedTaxPairFixture(), {
+      imageWidth: 400,
+      today: '2026-12-06',
+    })
+
+    expect(result.candidates.map((row) => [row.type, row.dividend, row.date])).toEqual([
+      ['买入', undefined, '2026-06-30'],
+      ['股息', -30.22, '2026-10-30'],
+      ['股息', -1.51, '2026-10-30'],
+    ])
+    expect(result.candidates[1].note).toContain('股息红利税补缴')
+    expect(result.skipped).toEqual([])
   })
 
   it('带日期但没有金额的说明横幅不是流水行，不记未归属行', () => {

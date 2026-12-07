@@ -38,7 +38,18 @@ const MONTH_ROW = /^[V^A-Za-z⌃\s]*(\d{4})-(\d{2})$/
 const FOOTER_ROW = /无符合条件的流水数据|更多数据请调整时间范围/
 const EMPTY_ROW = /无符合条件的流水数据/
 
-const OPERATION_NAME = /银行转[存取]|申购配号|股息红利税补缴|红利税补缴|股息入账|卖出|买入/
+/**
+ * 税补缴的操作名。末字「缴」在 OCR 里会整字漏读（审计样本 `股息红利税补-工商银行`），
+ * 所以「缴」可缺省——但它前面仍带着「股息红利税」这一整段独有前缀，不会把非交易行误判进来。
+ * 刻意**不放宽到「税补」这种半截词**：那才会把普通行当成交易。
+ */
+const TAX_OPERATION = /(?:股息红利税补缴?|红利税补缴?)/
+/** 同一份操作名后面跟股票名：从 `TAX_OPERATION` 派生，避免两处各写一遍又漂移 */
+const TAX_OPERATION_WITH_NAME = new RegExp(`${TAX_OPERATION.source}[-－—]?(.+?)(?=\\s|$)`)
+
+const OPERATION_NAME = new RegExp(
+  `银行转[存取]|申购配号|${TAX_OPERATION.source}|股息入账|卖出|买入`,
+)
 
 /**
  * OCR 会把一个字拆成两个部件读出来（真机上「缴」读成「纟敫」）。
@@ -83,8 +94,8 @@ export function matchOperation(text: string): OperationMatch | null {
   if (!head || (head.index ?? 0) > OPERATION_HEAD) return null
   if (/银行转[存取]/.test(t)) return { type: '银证转账', name: '', tax: false }
   if (/申购配号/.test(t)) return { type: '申购配号', name: '', tax: false }
-  if (/股息红利税补缴|红利税补缴/.test(t)) {
-    const tax = t.match(/(?:股息红利税补缴|红利税补缴)[-－—]?(.+?)(?=\s|$)/)
+  if (TAX_OPERATION.test(t)) {
+    const tax = t.match(TAX_OPERATION_WITH_NAME)
     return { type: '税补缴', name: clean(tax?.[1] ?? ''), tax: true }
   }
   const dividend = t.match(/股息入账[-－—]?(.+?)(?=\s|$)/)
