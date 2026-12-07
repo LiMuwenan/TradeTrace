@@ -5,7 +5,7 @@ import type { ParsedRow } from './types'
 
 const candidate: ParsedRow = {
   rowIndex: 3,
-  templateId: 'ths_zheshang_v1',
+  templateId: 'ths_statement_v1',
   rawBlock: [],
   type: '买入',
   name: '工商银行',
@@ -40,7 +40,7 @@ describe('normalize', () => {
   })
 
   it('候选转换保留来源与备注，卖出股数为负', () => {
-    const input = candidateToInput(candidate, 's1', { imageHash: 'hash', templateId: 'ths_zheshang_v1', lineNo: 3 })
+    const input = candidateToInput(candidate, 's1', { imageHash: 'hash', templateId: 'ths_statement_v1', lineNo: 3 })
     expect(input).toMatchObject({
       stockId: 's1',
       date: '2026-10-23',
@@ -50,7 +50,7 @@ describe('normalize', () => {
       commission: 5.09,
       type: '买入',
       source: 'ocr',
-      sourceRef: { imageHash: 'hash', templateId: 'ths_zheshang_v1', lineNo: 3 },
+      sourceRef: { imageHash: 'hash', templateId: 'ths_statement_v1', lineNo: 3 },
     })
   })
 
@@ -58,7 +58,7 @@ describe('normalize', () => {
     const input = candidateToInput(
       { ...candidate, type: '股息', shares: 0, price: 0, dividend: -16.89, amount: -16.89 },
       's1',
-      { imageHash: 'h2', templateId: 'ths_zheshang_v1' },
+      { imageHash: 'h2', templateId: 'ths_statement_v1' },
     )
     expect(input.dividend).toBe(-16.89)
     expect(input.shares).toBe(0)

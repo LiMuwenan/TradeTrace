@@ -22,7 +22,7 @@ const T0 = '2026-01-01T00:00:00.000Z'
 function parsed(overrides: Partial<ParsedRow> = {}): ParsedRow {
   return {
     rowIndex: 1,
-    templateId: 'ths_zheshang_v1',
+    templateId: 'ths_statement_v1',
     rawBlock: [],
     type: '买入',
     name: '贵州茅台',
@@ -51,12 +51,12 @@ describe('导入计划：分组', () => {
   it('行上保留模板标识与行号，供入库时写进溯源', () => {
     const { state, accountId } = account()
     const draft = createPlanDraft(accountId, [
-      image([parsed({ rowIndex: 7, templateId: 'ths_generic_v1' })]),
+      image([parsed({ rowIndex: 7, templateId: 'ths_statement_v1' })]),
     ])
 
     const row = buildImportPlan(state, draft).groups[0].rows[0]
 
-    expect(row.templateId).toBe('ths_generic_v1')
+    expect(row.templateId).toBe('ths_statement_v1')
     expect(row.rowIndex).toBe(7)
     expect(row.imageIndex).toBe(0)
   })
@@ -1202,7 +1202,7 @@ describe('导入计划：与批量入库的接缝', () => {
       T0,
     )
     const draft = createPlanDraft(accountId, [
-      image([parsed({ rowIndex: 4, templateId: 'ths_generic_v1' })], 'hash-9'),
+      image([parsed({ rowIndex: 4, templateId: 'ths_statement_v1' })], 'hash-9'),
     ])
     const rowId = draft.rows[0].id
     const checked = applyPlanEdit(withTrade, draft, rowId, { kind: 'select', selected: true })
@@ -1212,7 +1212,7 @@ describe('导入计划：与批量入库的接缝', () => {
     expect(trades).toHaveLength(1)
     expect(trades[0].sourceRef).toEqual({
       imageHash: 'hash-9',
-      templateId: 'ths_generic_v1',
+      templateId: 'ths_statement_v1',
       lineNo: 4,
     })
     expect(trades[0].allowDuplicate).toBe(true)

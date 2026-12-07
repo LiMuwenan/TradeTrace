@@ -24,7 +24,7 @@ function buy(overrides: Partial<BatchTradeDraft> = {}): BatchTradeDraft {
     price: 10,
     shares: 100,
     commission: 5,
-    sourceRef: { imageHash: 'hash-1', templateId: 'ths_zheshang_v1', lineNo: 3 },
+    sourceRef: { imageHash: 'hash-1', templateId: 'ths_statement_v1', lineNo: 3 },
     ...overrides,
   }
 }
@@ -49,7 +49,7 @@ describe('批量入库：建股票与复用股票', () => {
     expect(trade.source).toBe('ocr')
     expect(trade.sourceRef).toEqual({
       imageHash: 'hash-1',
-      templateId: 'ths_zheshang_v1',
+      templateId: 'ths_statement_v1',
       lineNo: 3,
       batchId: result.batchId,
     })

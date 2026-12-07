@@ -44,7 +44,7 @@ describe('matchOperation：关键词边界', () => {
 describe('parseThsStatement', () => {
   it('买入：方向、名称、价格、数量、费用、时间与日期', () => {
     const result = parseThsStatement(buyFixture(), { imageWidth: 400, today: '2026-10-25' })
-    expect(result.templateId).toBe('ths_zheshang_v1')
+    expect(result.templateId).toBe('ths_statement_v1')
     expect(result.accountHint).toBe('浙商证券 *4768')
     expect(result.skipped).toHaveLength(0)
     const row = result.candidates[0]

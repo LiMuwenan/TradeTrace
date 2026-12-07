@@ -1,11 +1,9 @@
 import type { FeeMissing, FieldBag, OcrLine, ParseResult, ParsedRow, RawRow, SkipKind, SkippedRow } from './types'
+import { TEMPLATE_THS_STATEMENT } from '../types'
 import { normalizeAmountCell, readAmountCell } from './amount-text'
 import { assignColumn, findHeaderAnchors, groupIntoBands, resolveColumns } from './layout'
 import type { ColumnBounds, RowBand } from './layout'
 import { AMOUNT_TOLERANCE } from './types'
-
-export const TEMPLATE_ZHESHANG = 'ths_zheshang_v1'
-export const TEMPLATE_GENERIC = 'ths_generic_v1'
 
 export interface ParseOptions {
   imageWidth: number
@@ -349,7 +347,8 @@ export function parseThsStatement(lines: OcrLine[], options: ParseOptions): Pars
     header,
     options.imageWidth,
   )
-  const templateId = header ? TEMPLATE_ZHESHANG : TEMPLATE_GENERIC
+  // 标识只认版式（ADR 0021）：表头读没读到是同一种版式的两条解析路径，不改变身份
+  const templateId = TEMPLATE_THS_STATEMENT
   if (!columnsTrusted) {
     // 分界没过自检：照常解析，但不装作可靠——整图的行默认不勾，等人核对
     warnings.push('列位不可信，请核对字段')

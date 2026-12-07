@@ -21,7 +21,7 @@ const TODAY = '2026-01-10'
 function parsed(overrides: Partial<ParsedRow> = {}): ParsedRow {
   return {
     rowIndex: 1,
-    templateId: 'ths_zheshang_v1',
+    templateId: 'ths_statement_v1',
     rawBlock: [],
     type: '买入',
     name: '贵州茅台',
@@ -167,7 +167,7 @@ describe('导入结果：数字口径', () => {
         price: 10,
         shares: 100,
         commission: 5,
-        sourceRef: { imageHash: 'a', templateId: 'ths_zheshang_v1', lineNo: 1 },
+        sourceRef: { imageHash: 'a', templateId: 'ths_statement_v1', lineNo: 1 },
       },
       {
         stockId: seeded.stocks[0].id,
@@ -178,7 +178,7 @@ describe('导入结果：数字口径', () => {
         price: 10,
         shares: 100,
         commission: 5,
-        sourceRef: { imageHash: 'b', templateId: 'ths_zheshang_v1', lineNo: 2 },
+        sourceRef: { imageHash: 'b', templateId: 'ths_statement_v1', lineNo: 2 },
       },
     ]
     const draft = createPlanDraft(accountId, [image([parsed()])])

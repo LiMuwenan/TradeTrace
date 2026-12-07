@@ -16,6 +16,14 @@ export interface SourceRef {
   batchId?: string
 }
 
+/**
+ * 同花顺对账单版式的模板标识：`来源_版式_版本`（ADR 0021）。
+ *
+ * 版式按**来源**划分——同花顺不论哪家券商都是同一种排布，所以只有一个值；
+ * 表头读没读到只影响警告，不再分出第二个标识。
+ */
+export const TEMPLATE_THS_STATEMENT = 'ths_statement_v1'
+
 /** 所有实体的公共审计字段 */
 export interface EntityMeta {
   /** UUID v4，同步与实体级合并的稳定主键 */

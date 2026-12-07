@@ -1,8 +1,9 @@
 import type { Db } from './types'
+import { migrateTemplateIds } from './migrate-template-id'
 import { rekeyTransactionDedupeKeys } from './rekey'
 
 /** 表结构版本，写入 `PRAGMA user_version`。加表/改列/改写已有数据时 +1 并在 `ensureSchema` 里补迁移分支 */
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 /**
  * 建表语句。全部带 `IF NOT EXISTS`，可重复执行。
@@ -139,5 +140,8 @@ export async function ensureSchema(db: Db): Promise<void> {
   // 版本 4：幂等键去掉手续费（ADR 0019），旧行存的六段键全部重算成五段。
   // 对空库（current = 0）与已是新键的库都是空跑，所以不必再按更细的版本分发。
   if (current < 4) await rekeyTransactionDedupeKeys(db)
+  // 版本 5：模板标识按 ADR 0021 归一成 `来源_版式_版本`，
+  // 旧的 ths_zheshang_v1 / ths_generic_v1 一并改写；空库同样是空跑。
+  if (current < 5) await migrateTemplateIds(db)
   await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`)
 }

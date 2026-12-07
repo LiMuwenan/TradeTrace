@@ -85,7 +85,7 @@ describe('识别流水线：串行与进度', () => {
 
     const image = result.images[0]
     expect(image.imageHash).toBe('hash-of-a')
-    expect(image.templateId).toBe('ths_zheshang_v1')
+    expect(image.templateId).toBe('ths_statement_v1')
     expect(image.accountHint).toContain('浙商证券')
     expect(image.width).toBe(900)
     expect(image.uri).toBe('a')
