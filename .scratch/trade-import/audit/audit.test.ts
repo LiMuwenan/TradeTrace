@@ -1,11 +1,21 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { test } from 'vitest'
+import { expect, test } from 'vitest'
 
+import { amountMismatchIssue } from '../../../everything/src/data/import/amount-check'
 import { parseThsStatement } from '../../../everything/src/data/import/parse-ths'
 import { skippedSummary } from '../../../everything/src/data/import/pipeline'
-import type { OcrLine } from '../../../everything/src/data/import/types'
+import {
+  buildImportPlan,
+  createPlanDraft,
+  planGroupLedger,
+} from '../../../everything/src/data/import/plan'
+import type { ImportImage } from '../../../everything/src/data/import/plan'
+import type { OcrLine, ParsedRow } from '../../../everything/src/data/import/types'
+import { addAccount, addStock } from '../../../everything/src/data/state'
+import { createEmptyState, normalizeStockName } from '../../../everything/src/data/types'
+import type { TradeState } from '../../../everything/src/data/types'
 
 /**
  * 审计跑批：把一批真实截图的 OCR 结果喂给 `parseThsStatement`，逐张输出「候选笔 + 跳过行 + 原文」。
@@ -175,4 +185,149 @@ test('审计：22 张同花顺截图走 parse-ths', () => {
   )
 
   console.log(`report -> ${resolve(outDir, OUT)} (${totalRows} rows, ${totalSkipped} skipped)`)
+})
+
+/* ------------------------------------------------------------------ */
+/* 计划层复查：金额是否真被阻断、组头账目是否自洽、手续费缺失是不是警告档 */
+/* ------------------------------------------------------------------ */
+
+const NOW = `${TODAY}T00:00:00.000Z`
+
+/** 按这批截图里出现过的股票预建账户，让 `stock.status` 走到 `matched`——否则每行都先卡在「需指定股票」 */
+function seedState(rows: ParsedRow[]): { state: TradeState; accountId: string } {
+  const base = addAccount(createEmptyState('audit-device', NOW), '审计账户', NOW)
+  const accountId = base.accounts[0].id
+  const byName = new Map<string, { name: string; code: string }>()
+  for (const row of rows) {
+    const name = normalizeStockName(row.name)
+    if (name === '') continue
+    const found = byName.get(name)
+    if (!found) byName.set(name, { name: row.name, code: row.code ?? '' })
+    else if (found.code === '' && (row.code ?? '') !== '') found.code = row.code ?? ''
+  }
+  let state = base
+  for (const stock of byName.values()) {
+    state = addStock(state, { accountId, name: stock.name, code: stock.code }, NOW)
+  }
+  return { state, accountId }
+}
+
+test('审计：22 张同花顺截图走导入计划（金额阻断 / 组头账目 / 手续费警告档）', () => {
+  const parsedAll = raw.map((image) =>
+    parseThsStatement(toLines(image), { imageWidth: image.width, today: TODAY }),
+  )
+  const { state, accountId } = seedState(parsedAll.flatMap((item) => item.candidates))
+
+  const images: ImportImage[] = raw.map((image, index) => ({
+    imageHash: image.file,
+    rows: parsedAll[index].candidates,
+    skipped: parsedAll[index].skipped,
+  }))
+  const plan = buildImportPlan(state, createPlanDraft(accountId, images), TODAY)
+  const groups = plan.groups
+  const rows = groups.flatMap((group) => group.rows)
+
+  // 金额自洽：独立按 amount-check 的口径重算一遍，再与计划层的阻断对账
+  const amountRows = rows.filter(
+    (row) => row.type !== '股息' && row.amount !== undefined && Number.isFinite(row.price),
+  )
+  const mismatches = amountRows.filter((row) =>
+    amountMismatchIssue({ ...row, feeIncluded: !row.feeMissing }),
+  )
+  const mismatchBlocked = mismatches.filter(
+    (row) => !row.selectable && !row.selected && row.blockers.some((item) => item.includes('成交金额')),
+  )
+  const consistentRows = amountRows.filter(
+    (row) => amountMismatchIssue({ ...row, feeIncluded: !row.feeMissing }) === null,
+  )
+  const wronglyBlocked = consistentRows.filter((row) =>
+    row.blockers.some((item) => item.includes('成交金额')),
+  )
+
+  // 手续费缺失：警告档（默认不勾、可勾）
+  const feeMissingRows = rows.filter(
+    (row) => row.feeMissing && row.commission === 0 && row.type !== '股息',
+  )
+  const feeWarned = feeMissingRows.filter(
+    (row) => row.warnings.some((item) => item.includes('手续费')) && !row.defaultSelected,
+  )
+
+  // 组头账目：识别 = 采用 + 丢弃；采用 = 呈现 + 合并
+  const ledgerBroken = groups.filter(
+    (group) =>
+      group.recognizedCount !== group.reviewCount + group.mergedCount ||
+      group.droppedCount !== group.drops.reduce((sum, drop) => sum + drop.count, 0),
+  )
+
+  const statementRows = parsedAll.reduce((sum, item) => sum + item.candidates.length, 0)
+  const droppedRows = groups.reduce((sum, group) => sum + group.droppedCount, 0)
+  // 组头的分母不含月份分组 / 空状态 / 页脚，这三类本就不算流水行（见 plan.ts 的 NON_STATEMENT_KINDS）
+  const statementSkips = parsedAll.reduce(
+    (sum, item) =>
+      sum +
+      item.skipped.filter((row) => !['月份分组', '空状态', '页脚'].includes(row.kind)).length,
+    0,
+  )
+
+  const lines: string[] = []
+  lines.push('# 导入计划审计（计划层）')
+  lines.push('')
+  lines.push(`- 解析基准日 today = ${TODAY}`)
+  lines.push(`- 候选 ${statementRows} 笔 → 计划呈现 ${rows.length} 行（合并掉 ${plan.groups.reduce((s, g) => s + g.mergedCount, 0)} 笔）`)
+  lines.push(
+    `- 金额自洽：有金额参照 ${amountRows.length} 行，其中自洽 ${consistentRows.length} 行、对不上 ${mismatches.length} 行`,
+  )
+  lines.push(`- 对不上的行全部阻断：${mismatchBlocked.length}/${mismatches.length}`)
+  lines.push(`- 自洽却被金额阻断：${wronglyBlocked.length} 行`)
+  lines.push(`- 手续费缺失 ${feeMissingRows.length} 行，警告且默认不勾 ${feeWarned.length} 行`)
+  lines.push(`- 组头账目不自洽的图：${ledgerBroken.length} 张`)
+  lines.push(`- 丢弃行合计 ${droppedRows} 行`)
+  lines.push('')
+  lines.push('## 逐张组头')
+  lines.push('')
+  lines.push('| # | 文件 | 组头账目 | 呈现 | 合并 | 勾选 |')
+  lines.push('|---:|---|---|---:|---:|---:|')
+  groups.forEach((group) => {
+    lines.push(
+      `| ${group.imageIndex + 1} | ${group.imageHash} | ${planGroupLedger(group)} | ${group.reviewCount} | ${group.mergedCount} | ${group.selectedCount} |`,
+    )
+  })
+  lines.push('')
+  lines.push('## 对不上的行（应全部阻断）')
+  lines.push('')
+  if (mismatches.length === 0) lines.push('（无）')
+  else {
+    lines.push('| 图 | 日期 | 类型 | 名称 | 价格 | 股数 | 费用 | 截图金额 | 阻断原因 |')
+    lines.push('|---:|---|---|---|---:|---:|---:|---:|---|')
+    for (const row of mismatches) {
+      lines.push(
+        `| ${row.imageIndex + 1} | ${row.date} | ${row.type} | ${row.stockName} | ${row.price} | ${row.shares} | ${row.commission} | ${row.amount ?? '—'} | ${row.blockers.join('；')} |`,
+      )
+    }
+  }
+  lines.push('')
+  lines.push('## 手续费缺失的行（应为警告档：默认不勾、可勾）')
+  lines.push('')
+  if (feeMissingRows.length === 0) lines.push('（无）')
+  else {
+    lines.push('| 图 | 日期 | 类型 | 名称 | 价格 | 股数 | 缺失形态 | 可勾 | 默认勾 | 警告 |')
+    lines.push('|---:|---|---|---|---:|---:|---|---|---|---|')
+    for (const row of feeMissingRows) {
+      lines.push(
+        `| ${row.imageIndex + 1} | ${row.date} | ${row.type} | ${row.stockName} | ${row.price} | ${row.shares} | ${row.feeMissing} | ${row.selectable} | ${row.defaultSelected} | ${row.warnings.join('；')} |`,
+      )
+    }
+  }
+
+  writeFileSync(resolve(ROOT, 'out', 'plan-audit.md'), lines.join('\n'), 'utf8')
+
+  // 审计自己也是一条断言：这批图的结论必须站得住，否则 ticket 15 的收账就是假的
+  expect(mismatchBlocked).toHaveLength(mismatches.length)
+  expect(wronglyBlocked).toHaveLength(0)
+  expect(feeWarned.length).toBeGreaterThan(0)
+  expect(ledgerBroken).toHaveLength(0)
+  expect(droppedRows).toBe(statementSkips)
+  console.log(
+    `plan-audit -> ${resolve(ROOT, 'out', 'plan-audit.md')} (${rows.length} rows, ${mismatches.length} mismatch, ${feeMissingRows.length} fee-missing)`,
+  )
 })

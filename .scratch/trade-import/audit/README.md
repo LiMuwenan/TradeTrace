@@ -1,6 +1,6 @@
 # 截图导入审计（跑批工具）
 
-把一批真实同花顺截图的 OCR 结果喂给 `parseThsStatement`，逐张产出「候选笔 / 跳过行 / OCR 原文」，再生成一张可对照原图逐笔核对的 HTML。
+把一批真实同花顺截图的 OCR 结果喂给 `parseThsStatement`，逐张产出「候选笔 / 跳过行 / OCR 原文」，再生成一张可对照原图逐笔核对的 HTML；同一批结果还会走一遍导入计划（`buildImportPlan`），产出「金额是否真的被阻断 / 组头账目是否自洽 / 手续费缺失是不是警告档」的对账表。
 
 ## 这不是单测
 
@@ -13,7 +13,7 @@
 | 文件 | 作用 |
 |---|---|
 | `ocr_rapid.py` | 用 RapidOCR（PaddleOCR 系离线模型）识别图片，输出逐行文本 + 原图像素坐标 |
-| `audit.test.ts` | 读 OCR 产物，逐张调用 `parseThsStatement`，写 `out/report.md` 与 `out/report.json` |
+| `audit.test.ts` | 读 OCR 产物，逐张调用 `parseThsStatement`，写 `out/report.md` 与 `out/report.json`；再把同一批候选笔走一遍 `buildImportPlan`，写 `out/plan-audit.md` |
 | `vitest.audit.config.ts` | 让 vitest 用 `everything/` 的依赖跑本目录的用例；路径按文件位置推算 |
 | `build_report.py` | 读 `out/report.json` + 原图，生成内嵌缩略图的 `out/index.html` |
 | `run-audit.ps1` | 上面三步的一键封装（Windows） |
@@ -47,7 +47,7 @@ python -m venv .venv
 
 22 张 1260×2800 的图在普通 CPU 上约 2 分钟。**必须用原图**：坐标是原图像素，`imageWidth` 参与列距阈值，换成压缩图会让列边界偏掉。
 
-**2. 解析：`ocr-rapid.json` → `out/report.md` + `out/report.json`**
+**2. 解析：`ocr-rapid.json` → `out/report.md` + `out/report.json` + `out/plan-audit.md`**
 
 ```bash
 cd ../../../everything
@@ -88,11 +88,13 @@ powershell -ExecutionPolicy Bypass -File run-audit.ps1 -ImageDir D:\shots   # �
 |---|---|
 | `out/report.md` | 逐张的候选笔表格、跳过行、OCR 原文（按纵坐标） |
 | `out/report.json` | 解析结果，`build_report.py` 的输入 |
+| `out/plan-audit.md` | 计划层对账：候选→呈现/合并、金额自洽率与阻断情况、手续费缺失行、逐张组头账目 |
 | `out/index.html` | 截图 + 表格对照页，缩略图以 base64 内嵌（单文件约 3MB） |
 
 ## 已知限制
 
 - **引擎不是真机 ML Kit**。这里用 RapidOCR 只为拿到「行级文字 + 坐标」，真机走 `@react-native-ml-kit/text-recognition`。所以「哪个字读错了」的结论只对本引擎成立；而列定位、日期、手续费口径这些**流水线自身**的问题与引擎无关，真机同样会遇到。
+- **费用格的 `--` 读不出来**。这批图里费用列显式写着 `--` 的行，本引擎一个都没识别成文字，因此「券商尚未更新（`pending`）」这条分支在跑批里观察不到——它只能由 `ths.ts` 的 fixture 覆盖；跑批里出现的都是「没读到（`unread`）」。
 - **只支持同花顺版式**（`parse-ths.ts` 的列结构与操作名表）。
 - **识别结果不做人工校正**。跑批的用途是发现问题，不是生产数据；不要拿 `out/report.json` 直接入库。
 - 早期还试过 Windows 自带 OCR（`Windows.Media.Ocr`，不需要 Python），但它会在汉字之间插空格、把小数点读成 `·`，需要单独一层文本适配才能喂给解析器，已放弃；那份适配代码没有保留。
