@@ -220,9 +220,8 @@ describe('normalizeState', () => {
 
     const normalized = normalizeState(withOldKeys, DEVICE, NOW)
 
-    const buy = normalized.transactions.find((item) => item.type === '买入')
-    // 末尾不再有手续费那一段
-    expect(buy?.dedupeKey.split('|')).toHaveLength(5)
+    const buy = normalized.transactions.find((item) => item.legacyId === 1)
+    expect(buy?.dedupeKey).toBe('600519|2026-01-01|买入|100|10.00')
   })
 
   it('未知版本不迁移也不报错，交给调用方 fail-closed', () => {

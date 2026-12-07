@@ -15,7 +15,11 @@ import type { Db } from './types'
  * 幂等：键只由行内业务字段算出，与上次存的值无关，跑几次结果都一样。
  * 因此不需要记录「从哪个版本升上来」。
  *
- * @returns 实际改动的行数（0 表示库里已经全是新键）
+ * 股票键取的是**当前**的代码/名称（与运行时新增交易同一口径）：无代码的股票
+ * 改名后，历史行必须跟着改名，否则新旧导入会各算一个键。找不到股票的孤儿行
+ * 原样保留（理由见循环里的注释）。
+ *
+ * @returns 实际改动的行数（0 表示库里已经全是新键，或只剩孤儿行）
  */
 export async function rekeyTransactionDedupeKeys(db: Db): Promise<number> {
   const stockRows = await db.getAllAsync<{ id: string; name: string; code: string }>(
@@ -36,7 +40,14 @@ export async function rekeyTransactionDedupeKeys(db: Db): Promise<number> {
 
   const changed: { id: string; key: string }[] = []
   for (const row of tradeRows) {
-    const key = computeDedupeKey(stockKeys.get(row.stock_id) ?? '', {
+    const stockKey = stockKeys.get(row.stock_id)
+    if (stockKey === undefined) {
+      // 悬空外键（同步下来的库可能带孤儿行，见 `persist.countOrphans`）：
+      // 按空股票键重算会把键降级成 `|日期|类型|股数|价格`，不同股票的同类交易
+      // 会因此互相撞上。宁可原样留着这个旧键，也不制造一个更错的键。
+      continue
+    }
+    const key = computeDedupeKey(stockKey, {
       date: row.date,
       type: row.type,
       shares: row.shares,

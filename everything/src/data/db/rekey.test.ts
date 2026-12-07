@@ -4,6 +4,7 @@ import { sampleState } from './fixtures'
 import { readTradeState } from './load'
 import { importFullState } from './persist'
 import { rekeyTransactionDedupeKeys } from './rekey'
+import type { TestDb } from './test-helpers'
 import { freshDb } from './test-helpers'
 
 /**
@@ -12,7 +13,7 @@ import { freshDb } from './test-helpers'
  */
 
 /** 把库里的键改写成「版本 3 的格式」：末尾补上手续费的两位小数 */
-async function downgradeKeysToV3(db: Awaited<ReturnType<typeof freshDb>>): Promise<void> {
+async function downgradeKeysToV3(db: TestDb): Promise<void> {
   const rows = await db.getAllAsync<{ id: string; dedupe_key: string; commission: number }>(
     'SELECT id, dedupe_key, commission FROM transactions',
   )
@@ -25,7 +26,7 @@ async function downgradeKeysToV3(db: Awaited<ReturnType<typeof freshDb>>): Promi
   await db.execAsync('PRAGMA user_version = 3')
 }
 
-async function keysById(db: Awaited<ReturnType<typeof freshDb>>): Promise<Record<string, string>> {
+async function keysById(db: TestDb): Promise<Record<string, string>> {
   const rows = await db.getAllAsync<{ id: string; dedupe_key: string }>(
     'SELECT id, dedupe_key FROM transactions ORDER BY id',
   )
@@ -87,6 +88,40 @@ describe('rekeyTransactionDedupeKeys', () => {
     const keys = await keysById(db)
     expect(keys['tx-1']).toBe('贵州茅台|2026-11-01|买入|100|1688.50')
     expect(keys['tx-3']).toBe('300750|2026-11-03|卖出|-50|210.25')
+    db.close()
+  })
+
+  it('找不到股票的孤儿行原样保留，不降级成「无股票」键', async () => {
+    const db = await freshDb()
+    await importFullState(db, sampleState())
+    // 孤儿行只能绕开外键写入（同步下来的库可能带这种脏数据，见 persist.countOrphans）
+    await db.execAsync('PRAGMA foreign_keys = OFF')
+    await db.runAsync(
+      `INSERT INTO transactions
+         (id, stock_id, date, price, shares, commission, type, source, dedupe_key, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        'tx-orphan',
+        'stk-missing',
+        '2026-11-01',
+        10,
+        100,
+        5,
+        '买入',
+        'manual',
+        '600519|2026-11-01|买入|100|10.00|5.00',
+        '2026-11-01T00:00:00.000Z',
+        '2026-11-01T00:00:00.000Z',
+      ],
+    )
+    await db.execAsync('PRAGMA foreign_keys = ON')
+
+    await rekeyTransactionDedupeKeys(db)
+
+    const keys = await keysById(db)
+    // 股票身份丢了就只剩 `|日期|类型|股数|价格`，不同股票的同类交易会互相撞上
+    expect(keys['tx-orphan']).toBe('600519|2026-11-01|买入|100|10.00|5.00')
+    expect(keys['tx-1']).toBe('600519|2026-11-01|买入|100|1688.50')
     db.close()
   })
 

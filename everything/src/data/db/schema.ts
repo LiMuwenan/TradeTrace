@@ -1,7 +1,7 @@
 import type { Db } from './types'
 import { rekeyTransactionDedupeKeys } from './rekey'
 
-/** 表结构版本，写入 `PRAGMA user_version`。加表/改列时 +1 并在 `ensureSchema` 里补迁移分支 */
+/** 表结构版本，写入 `PRAGMA user_version`。加表/改列/改写已有数据时 +1 并在 `ensureSchema` 里补迁移分支 */
 export const SCHEMA_VERSION = 4
 
 /**
@@ -10,8 +10,8 @@ export const SCHEMA_VERSION = 4
  * 三条刻意的设计约定（理由见 ADR 0015）：
  * - 不启用 WAL：保持默认 rollback journal，保证单个 `.sqlite` 文件即完整真相，
  *   上传备份时不需要 checkpoint 附属文件。
- * - `dedupe_key` 只建普通索引，**不加 UNIQUE**：同日同价同量同费的两笔真实买入
- *   必然撞键，唯一约束会让合法交易写不进去。
+ * - `dedupe_key` 只建普通索引，**不加 UNIQUE**：同日同价同量的两笔真实买入
+ *   必然撞键（手续费自 ADR 0019 起不在键里），唯一约束会让合法交易写不进去。
  * - 外键只用于防脏数据，不写 `ON DELETE` 级联：删除由 `state.ts` 的墓碑负责。
  */
 export const DDL = `
