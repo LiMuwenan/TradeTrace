@@ -40,12 +40,10 @@ const EMPTY_ROW = /无符合条件的流水数据/
 
 /**
  * 税补缴的操作名。末字「缴」在 OCR 里会整字漏读（审计样本 `股息红利税补-工商银行`），
- * 所以「缴」可缺省——但它前面仍带着「股息红利税」这一整段独有前缀，不会把非交易行误判进来。
- * 刻意**不放宽到「税补」这种半截词**：那才会把普通行当成交易。
+ * 所以两种写法都允许末字缺省——前面的「股息红利税」/「红利税」仍在，不会把裸「税补」认成交易。
+ * 刻意**不放宽到只剩「税补」两个字**：那才会把普通行误判进来。
  */
 const TAX_OPERATION = /(?:股息红利税补缴?|红利税补缴?)/
-/** 同一份操作名后面跟股票名：从 `TAX_OPERATION` 派生，避免两处各写一遍又漂移 */
-const TAX_OPERATION_WITH_NAME = new RegExp(`${TAX_OPERATION.source}[-－—]?(.+?)(?=\\s|$)`)
 
 const OPERATION_NAME = new RegExp(
   `银行转[存取]|申购配号|${TAX_OPERATION.source}|股息入账|卖出|买入`,
@@ -95,8 +93,11 @@ export function matchOperation(text: string): OperationMatch | null {
   if (/银行转[存取]/.test(t)) return { type: '银证转账', name: '', tax: false }
   if (/申购配号/.test(t)) return { type: '申购配号', name: '', tax: false }
   if (TAX_OPERATION.test(t)) {
-    const tax = t.match(TAX_OPERATION_WITH_NAME)
-    return { type: '税补缴', name: clean(tax?.[1] ?? ''), tax: true }
+    // 名字取「操作名之后、第一个空白之前」：词表只有 `TAX_OPERATION` 这一份，
+    // 不再另写一条带捕获组的同款正则（两份词表早晚漂移）
+    const taxHead = t.match(TAX_OPERATION)
+    const rest = t.slice((taxHead?.index ?? 0) + (taxHead?.[0].length ?? 0)).replace(/^[-－—]/, '')
+    return { type: '税补缴', name: clean(rest).split(' ')[0] ?? '', tax: true }
   }
   const dividend = t.match(/股息入账[-－—]?(.+?)(?=\s|$)/)
   if (dividend) return { type: '股息', name: clean(dividend[1]), tax: false }

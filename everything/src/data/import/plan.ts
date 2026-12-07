@@ -30,8 +30,10 @@ export interface PlanDrop {
 /**
  * 页脚、空状态、月份分组行不是流水行：它们不进「识别 N 行」的分母，
  * 否则表头与筛选横幅都会算进去，出现「识别 73 行、采用 7 行」这种吓人的数字。
+ *
+ * 导出给审计跑批用：那边要独立按同一口径算「应该丢弃多少行」再与组头对账。
  */
-const NON_STATEMENT_KINDS: SkippedRow['kind'][] = ['月份分组', '空状态', '页脚']
+export const NON_STATEMENT_KINDS: SkippedRow['kind'][] = ['月份分组', '空状态', '页脚']
 
 /** 「没能识别」按具体原因聚合；银证转账、申购配号、逆回购、未归属行按类别单列 */
 function dropLabel(row: SkippedRow): string {

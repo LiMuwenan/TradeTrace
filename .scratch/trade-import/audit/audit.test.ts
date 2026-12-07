@@ -9,6 +9,7 @@ import { skippedSummary } from '../../../everything/src/data/import/pipeline'
 import {
   buildImportPlan,
   createPlanDraft,
+  NON_STATEMENT_KINDS,
   planGroupLedger,
 } from '../../../everything/src/data/import/plan'
 import type { ImportImage } from '../../../everything/src/data/import/plan'
@@ -18,11 +19,13 @@ import { createEmptyState, normalizeStockName } from '../../../everything/src/da
 import type { TradeState } from '../../../everything/src/data/types'
 
 /**
- * 审计跑批：把一批真实截图的 OCR 结果喂给 `parseThsStatement`，逐张输出「候选笔 + 跳过行 + 原文」。
+ * 审计跑批：把一批真实截图的 OCR 结果喂给 `parseThsStatement`，逐张输出「候选笔 + 跳过行 + 原文」；
+ * 再把同一批候选笔走一遍 `buildImportPlan`，核对金额阻断、组头账目与手续费警告档。
  *
  * 这不是单测：它依赖外部 OCR 产物（`ocr-rapid.json`）与真实截图，不在 `npm test` 范围内，
- * 也不会因为源码改坏而变红。它的用途是「换一批截图/换一个引擎后再看一遍全量结果」。
- * 真正的回归防线在 `everything/src/data/import/parse-ths.test.ts`。
+ * 换一批图就该重跑。计划层那一段带了断言——它不保证恒过，样本一变就可能红；
+ * 但**回归防线仍是 `everything/src/data/import/parse-ths.test.ts` 与 `plan.test.ts` 的单测**，
+ * 这里只是「这批真实图跑出来是否站得住」的体检。
  */
 
 interface RawImage {
@@ -222,26 +225,30 @@ test('审计：22 张同花顺截图走导入计划（金额阻断 / 组头账�
     imageHash: image.file,
     rows: parsedAll[index].candidates,
     skipped: parsedAll[index].skipped,
+    // 列位不可信会把整图默认不勾，漏传这个字段会让审计把不可信的图当成可信
+    columnsTrusted: parsedAll[index].columnsTrusted,
   }))
   const plan = buildImportPlan(state, createPlanDraft(accountId, images), TODAY)
   const groups = plan.groups
   const rows = groups.flatMap((group) => group.rows)
 
-  // 金额自洽：独立按 amount-check 的口径重算一遍，再与计划层的阻断对账
+  // 金额自洽：独立按 amount-check 的口径重算，再与计划层的阻断逐字对账
+  const issueOf = (row: (typeof rows)[number]) =>
+    row.type === '股息' || row.amount === undefined || !Number.isFinite(row.price)
+      ? null
+      : amountMismatchIssue({ ...row, feeIncluded: !row.feeMissing })
   const amountRows = rows.filter(
     (row) => row.type !== '股息' && row.amount !== undefined && Number.isFinite(row.price),
   )
-  const mismatches = amountRows.filter((row) =>
-    amountMismatchIssue({ ...row, feeIncluded: !row.feeMissing }),
-  )
+  const mismatches = rows
+    .map((row) => ({ row, issue: issueOf(row) }))
+    .filter((item): item is { row: (typeof rows)[number]; issue: string } => item.issue !== null)
   const mismatchBlocked = mismatches.filter(
-    (row) => !row.selectable && !row.selected && row.blockers.some((item) => item.includes('成交金额')),
+    ({ row, issue }) => !row.selectable && !row.selected && row.blockers.includes(issue),
   )
-  const consistentRows = amountRows.filter(
-    (row) => amountMismatchIssue({ ...row, feeIncluded: !row.feeMissing }) === null,
-  )
-  const wronglyBlocked = consistentRows.filter((row) =>
-    row.blockers.some((item) => item.includes('成交金额')),
+  // 自洽的行不该被金额挡住：这里反过来用「阻断原因以金额开头」判，不依赖 issue 的完整文本
+  const wronglyBlocked = rows.filter(
+    (row) => issueOf(row) === null && row.blockers.some((item) => item.startsWith('成交金额与')),
   )
 
   // 手续费缺失：警告档（默认不勾、可勾）
@@ -252,20 +259,26 @@ test('审计：22 张同花顺截图走导入计划（金额阻断 / 组头账�
     (row) => row.warnings.some((item) => item.includes('手续费')) && !row.defaultSelected,
   )
 
-  // 组头账目：识别 = 采用 + 丢弃；采用 = 呈现 + 合并
-  const ledgerBroken = groups.filter(
-    (group) =>
-      group.recognizedCount !== group.reviewCount + group.mergedCount ||
-      group.droppedCount !== group.drops.reduce((sum, drop) => sum + drop.count, 0),
-  )
+  // 组头账目：与**解析层**对账（不是拿计划层自己的两个字段互证），再验显示用的恒等式
+  const ledgerBroken = groups.filter((group) => {
+    const parsed = parsedAll[group.imageIndex]
+    const expectedDropped = parsed.skipped.filter(
+      (row) => !NON_STATEMENT_KINDS.includes(row.kind),
+    ).length
+    return (
+      group.recognizedCount !== parsed.candidates.length ||
+      group.droppedCount !== expectedDropped ||
+      group.reviewCount + group.mergedCount !== group.recognizedCount ||
+      group.droppedCount !== group.drops.reduce((sum, drop) => sum + drop.count, 0)
+    )
+  })
 
   const statementRows = parsedAll.reduce((sum, item) => sum + item.candidates.length, 0)
   const droppedRows = groups.reduce((sum, group) => sum + group.droppedCount, 0)
-  // 组头的分母不含月份分组 / 空状态 / 页脚，这三类本就不算流水行（见 plan.ts 的 NON_STATEMENT_KINDS）
+  // 组头的分母不含月份分组 / 空状态 / 页脚，这三类本就不算流水行
   const statementSkips = parsedAll.reduce(
     (sum, item) =>
-      sum +
-      item.skipped.filter((row) => !['月份分组', '空状态', '页脚'].includes(row.kind)).length,
+      sum + item.skipped.filter((row) => !NON_STATEMENT_KINDS.includes(row.kind)).length,
     0,
   )
 
@@ -275,7 +288,7 @@ test('审计：22 张同花顺截图走导入计划（金额阻断 / 组头账�
   lines.push(`- 解析基准日 today = ${TODAY}`)
   lines.push(`- 候选 ${statementRows} 笔 → 计划呈现 ${rows.length} 行（合并掉 ${plan.groups.reduce((s, g) => s + g.mergedCount, 0)} 笔）`)
   lines.push(
-    `- 金额自洽：有金额参照 ${amountRows.length} 行，其中自洽 ${consistentRows.length} 行、对不上 ${mismatches.length} 行`,
+    `- 金额自洽：有金额参照 ${amountRows.length} 行，其中自洽 ${amountRows.length - mismatches.length} 行、对不上 ${mismatches.length} 行`,
   )
   lines.push(`- 对不上的行全部阻断：${mismatchBlocked.length}/${mismatches.length}`)
   lines.push(`- 自洽却被金额阻断：${wronglyBlocked.length} 行`)
@@ -299,9 +312,9 @@ test('审计：22 张同花顺截图走导入计划（金额阻断 / 组头账�
   else {
     lines.push('| 图 | 日期 | 类型 | 名称 | 价格 | 股数 | 费用 | 截图金额 | 阻断原因 |')
     lines.push('|---:|---|---|---|---:|---:|---:|---:|---|')
-    for (const row of mismatches) {
+    for (const { row, issue } of mismatches) {
       lines.push(
-        `| ${row.imageIndex + 1} | ${row.date} | ${row.type} | ${row.stockName} | ${row.price} | ${row.shares} | ${row.commission} | ${row.amount ?? '—'} | ${row.blockers.join('；')} |`,
+        `| ${row.imageIndex + 1} | ${row.date} | ${row.type} | ${row.stockName} | ${row.price} | ${row.shares} | ${row.commission} | ${row.amount ?? '—'} | ${issue} |`,
       )
     }
   }
@@ -319,12 +332,15 @@ test('审计：22 张同花顺截图走导入计划（金额阻断 / 组头账�
     }
   }
 
+  mkdirSync(resolve(ROOT, 'out'), { recursive: true })
   writeFileSync(resolve(ROOT, 'out', 'plan-audit.md'), lines.join('\n'), 'utf8')
 
-  // 审计自己也是一条断言：这批图的结论必须站得住，否则 ticket 15 的收账就是假的
+  // 审计自己也是一条断言：这批图的结论必须站得住，否则 ticket 15 的收账就是假的。
+  // 注意 `mismatchBlocked` 在「本批没有对不上的行」时是空断言——阻断规则的真凭据在
+  // `amount-check.test.ts` 与 `plan.test.ts` 的单测里，别拿这条空集当证据。
   expect(mismatchBlocked).toHaveLength(mismatches.length)
   expect(wronglyBlocked).toHaveLength(0)
-  expect(feeWarned.length).toBeGreaterThan(0)
+  expect(feeWarned).toHaveLength(feeMissingRows.length)
   expect(ledgerBroken).toHaveLength(0)
   expect(droppedRows).toBe(statementSkips)
   console.log(

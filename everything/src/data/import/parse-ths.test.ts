@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseThsStatement } from './parse-ths'
+import { matchOperation, parseThsStatement } from './parse-ths'
 import {
   badDateFixture,
   baseHeader,
@@ -24,6 +24,20 @@ import {
   truncatedTaxPairFixture,
 } from './fixtures/ths'
 import { wanlianBlankFeeFixture, wanlianFixture, wanlianNoHeaderFixture } from './fixtures/wanlian'
+
+describe('matchOperation：关键词边界', () => {
+  it('只对税补缴放一个字的余量：末字缺省仍认，裸「税补」不认', () => {
+    expect(matchOperation('股息红利税补缴-工商银行')).toMatchObject({
+      type: '税补缴',
+      name: '工商银行',
+    })
+    expect(matchOperation('股息红利税补-工商银行')).toMatchObject({ type: '税补缴', name: '工商银行' })
+    expect(matchOperation('红利税补-工商银行')).toMatchObject({ type: '税补缴', name: '工商银行' })
+
+    expect(matchOperation('税补-工商银行')).toBeNull()
+    expect(matchOperation('费用税补-工商银行')).toBeNull()
+  })
+})
 
 describe('parseThsStatement', () => {
   it('买入：方向、名称、价格、数量、费用、时间与日期', () => {

@@ -690,7 +690,7 @@ describe('导入计划：组头账目', () => {
         rows: [],
         skipped: [
           { rowIndex: 1, kind: '无法识别', raw: '某行', reason: '价格或数量缺失' },
-          { rowIndex: 2, kind: '未归属行', raw: '股息红利税补-工商银行', reason: '含日期或金额，但没被任何一笔用掉' },
+          { rowIndex: 2, kind: '未归属行', raw: '融资利息-工商银行', reason: '含日期或金额，但没被任何一笔用掉' },
           { rowIndex: 3, kind: '银证转账', raw: '银行转存', reason: '银证转账不计入交易' },
           { rowIndex: 4, kind: '申购配号', raw: '申购配号', reason: '新股申购不计入交易' },
           { rowIndex: 5, kind: '页脚', raw: '更多数据请调整时间范围', reason: '非交易行' },

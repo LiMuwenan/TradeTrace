@@ -5,7 +5,7 @@
 ## 这不是单测
 
 - **不在 `npm test` 范围内**：`everything/vitest.config.ts` 的 root 是 `everything/`，扫不到这里，所以不会污染日常测试。
-- **不会因为源码改坏而变红**：它的输入是外部 OCR 产物与真实截图，不是 fixture。回归防线在 `everything/src/data/import/parse-ths.test.ts`。
+- **不是回归防线**：输入是外部 OCR 产物与真实截图，不是 fixture；计划层那段虽然带断言，但样本一变就可能红，且「没有对不上的行」时相关断言是空集。真正的回归防线在 `everything/src/data/import/parse-ths.test.ts` 与 `plan.test.ts`。
 - **跑不动是常态**：需要 Python 环境与特定截图目录，见下面的前置条件。
 
 ## 目录内容
