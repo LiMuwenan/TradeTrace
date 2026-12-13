@@ -27,6 +27,10 @@ logger = logging.getLogger(__name__)
 NTFY_TIMEOUT = 5.0
 SMTP_TIMEOUT = 10.0
 
+# 出站请求必须显式声明 UA：自建 ntfy 走 Cloudflare 时，
+# 默认的 `Python-urllib/3.x` 会被 WAF 直接拦成 403（error code: 1010）
+NTFY_USER_AGENT = "quant-notifier/1.0"
+
 DISCLAIMER = "本内容仅为数据分析，不构成投资建议"
 
 
@@ -577,6 +581,7 @@ def post_ntfy(config: notify_store.NotificationConfig, payload: dict) -> None:
     topic = urllib.parse.quote(str(config.ntfy_topic or ""), safe="")
     url = f"{config.ntfy_server.rstrip('/')}/{topic}"
     request = urllib.request.Request(url, data=payload["text"].encode("utf-8"), method="POST")
+    request.add_header("User-Agent", NTFY_USER_AGENT)
     if config.ntfy_token:
         request.add_header("Authorization", f"Bearer {config.ntfy_token}")
     # 标题不放进 HTTP 头：头部按 latin-1 编码，中文会乱码；正文本身已自足

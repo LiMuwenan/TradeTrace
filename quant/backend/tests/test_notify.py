@@ -96,6 +96,45 @@ def test_ntfy_success_writes_ok_log(local_settings, alert):
     assert rows[0]["event_id"] == alert["id"]
 
 
+def test_post_ntfy_sends_ua_topic_and_token(monkeypatch, local_settings, alert):
+    """出站请求要自带 UA：自建 ntfy 走 Cloudflare 时默认 Python-urllib UA 会被 403（1010）。
+
+    只替换 `urlopen`，其余仍走真实实现——URL 拼接、鉴权头、降级链都要被覆盖到。
+    """
+    save_config(
+        local_settings,
+        ntfy_server="https://ntfy.example.com",
+        ntfy_topic="lianghua",
+        ntfy_token="tk_test",
+    )
+    captured: dict[str, object] = {}
+
+    class FakeResponse:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(request, timeout=None):
+        captured["request"] = request
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(notify.urllib.request, "urlopen", fake_urlopen)
+
+    outcome = AlertNotifier(local_settings).send(alert)
+
+    assert outcome == PushOutcome(ok=True, channel="ntfy")
+    request = captured["request"]
+    assert request.full_url == "https://ntfy.example.com/lianghua"
+    assert request.get_header("User-agent") == notify.NTFY_USER_AGENT
+    assert request.get_header("Authorization") == "Bearer tk_test"
+    assert captured["timeout"] == notify.NTFY_TIMEOUT
+
+
 def test_ntfy_failure_falls_back_to_email(local_settings, alert):
     save_config(
         local_settings,
