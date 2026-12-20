@@ -3,7 +3,7 @@ id: 04
 title: 持仓与成本同步协议
 status: todo
 type: grilling
-blocked_by: [08]
+blocked_by: []
 ---
 
 ## Question
