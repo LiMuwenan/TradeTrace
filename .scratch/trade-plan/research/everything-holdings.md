@@ -52,7 +52,7 @@
 4. **建仓日期**：`stockCycleSummary` 不返回当前周期的起始日；若离场提醒要用「持有天数」，需要 `everything` 在推送里补一个当前周期首笔交易日（由流水推导），或由 quant 自行忽略该字段。
 5. **新鲜度与触发**：本地 SQLite 只在用户打开 app 操作后变化，没有变更事件；推送给 quant 的时机需要 `everything` 侧触发（启动、导入完成、手工按钮）。协议要带 `syncedAt` / 数据版本（`meta.revision`、`updatedAt`）供 quant 判断新旧。
 6. **软删除与清仓**：清仓后该股 `totalShares = 0`，仍在 `stocks` 表里；推送应只含 `totalShares > 0` 的持仓，或显式带 0 让 quant 收口计划状态，二者语义要在 04 号票定。
-7. **口径矛盾（需确认）**：根 `GLOSSARY.md`「股息」与 `everything/AGENTS.md` 写「全部股息直接计入清仓收益，不参与当前建仓周期的成本摊薄」，但 `stats.ts` 的 `stockCycleSummary` 在 `else` 分支把 `股息` 的 `transactionCost` 计入了 `currentCycleCost`（会降低 `avgCost`、进入「持仓收益」）。`stats.test.ts` 没有覆盖「持仓期间派息」的用例。**代码与文档至少有一边不对**——它会直接影响 quant 同步到的成本是否含股息，需在 04 号票前确认以哪边为准。
+7. **口径已确认（2026-12-20 用户确认，以 `stats.ts` 为准）**：股息计入当期累计费用、参与持仓成本摊薄，与行情软件口径一致；清仓时当期累计归零，全部股息留在清仓收益里。原 `GLOSSARY.md`「股息」与 `everything/AGENTS.md` 里「不参与当前建仓周期的成本摊薄」的表述已按此校正。对 quant 的影响：同步到的 `avgCost` 已经过股息摊薄，quant 直接使用、不再二次扣减。
 8. **数据本身不在本仓库**：`everything` 的 SQLite 在手机与本机（Expo 调试）上；本次调研未读取任何真实持仓数据。
 
 ## 5. 对《持仓与成本同步协议》的输入

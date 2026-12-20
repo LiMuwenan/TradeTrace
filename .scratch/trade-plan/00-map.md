@@ -30,7 +30,7 @@ blocked_by: []
 
 - [网格计划的适用边界与参数指标](03-grid-scope-and-metrics.md)：纳入本 map 做完整交易计划；只做个股；格距按 0.5–1× ATR(14) 动态定；盘后判定次日执行；破网规则作为回测变体选。
 - [波段交易计划的规则模板](02-swing-plan-template.md)：三种买法各配一套（趋势突破 / 均线回踩加 MA60 过滤、理由失效位止损；超跌反弹不加过滤、2× ATR 兜底）；移动止盈三种口径交回测选；时间止损默认 10 日不达 +1R；放量不纳入波段。
-- [everything 持仓与成本口径现状](08-everything-holdings-research.md)：持仓由流水推导；成本 = 周期净现金流 ÷ 股数（含费、卖出拉低）；everything 是纯客户端，只能主动 POST 推给 quant；发现股息是否进当期成本的文档/代码矛盾待确认。见 [调研底稿](research/everything-holdings.md)。
+- [everything 持仓与成本口径现状](08-everything-holdings-research.md)：持仓由流水推导；成本 = 周期净现金流 ÷ 股数（含费、卖出拉低、股息摊薄）；everything 是纯客户端，只能主动 POST 推给 quant；股息口径已确认以代码为准并校正文档。见 [调研底稿](research/everything-holdings.md)。
 
 ## Not yet specified
 
