@@ -3,7 +3,7 @@ id: 05
 title: 从筛选命中到计划激活
 status: todo
 type: grilling
-blocked_by: [02, 03]
+blocked_by: []
 ---
 
 ## Question
