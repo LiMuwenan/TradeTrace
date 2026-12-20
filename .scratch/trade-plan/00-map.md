@@ -1,0 +1,49 @@
+---
+id: 00
+title: 买卖闭环（交易计划 → 回测校准 → 提醒）决策地图
+status: doing
+type: map
+blocked_by: []
+---
+
+# 买卖闭环决策地图
+
+## Destination
+
+一份可评审、可直接交给 `zh-to-spec` 的买卖闭环 spec，外加一份跨项目持仓同步协议：为波段与网格两类交易计划定义入场确认、初始止损、移动止盈/离场、时间止损与网格参数，用现有日线数据回测校准后接入 quant 提醒；持仓与成本经 `docs/protocols/` 协议从 `everything` 同步。实现代码不在本 map 范围。
+
+## Notes
+
+- 领域：`quant/`（只读行情，不接交易）；涉及持仓同步时跨 `everything/`，协议先行，落 `docs/protocols/`。
+- 词汇以根 `GLOSSARY.md` 为准；新术语（交易计划、波段、网格、离场条件等）在对应票定稿后写回 glossary。
+- 用户已确认的前提（后续票不得默默推翻，要推翻先回写本 map）：
+  1. 路线是两步走：先回测校准，再把通过验证的规则接成提醒。
+  2. quant 需要知道真实持仓与成本，来源是 `everything`，走协议同步，不在 quant 另建一套持仓。
+  3. 持有周期看方案而定，不固定。
+  4. 用户偏好波段与网格；两者入场逻辑不同（顺势确认 vs 区间内分批），是否都纳入由 03 号票定。
+  5. 本轮不训练模型；模型增强若以后要做，另开 effort。
+- 本仓库 tracker 是 local markdown：map = 本文件；child ticket = 同目录 `NN-*.md`；`blocked_by` 表达 blocking；`status: doing` 即 claim。
+- 每个 session 最多解决一个 ticket（research 除外）；解决后把答案写进 ticket 的 `## Resolution`，`status` 改成 `done`，并在本 map 的 Decisions so far 加一行。
+- research 产物写到 `.scratch/trade-plan/research/`，由 ticket 链接，不推送 branch。
+
+## Decisions so far
+
+（尚无。）
+
+## Not yet specified
+
+- 网格计划的资金分配与加仓节奏（等额/等量、底仓比例、最大格数、单格资金）。
+- 多张计划同时命中或持有同一只标的时的冲突与优先级。
+- 回测交易成本与滑点参数的默认值及配置位置。
+- 提醒的推送节奏如何与现有每日上限、日报汇总协调。
+- 数据起点与退市股覆盖对回测结论可信度的影响，以及结论不足时怎么标注。
+- 规则版基线跑出稳定正期望后，是否引入模型做候选排序或市场状态过滤（本 map 之外）。
+
+## Out of scope
+
+- 自动下单、券商对接（quant 只读行情，不接交易）。
+- 盘中实时行情、盘中触发。
+- 投资建议与收益承诺；所有输出仍是规则触发与统计分析。
+- 训练机器学习模型（用户本轮明确不做）。
+- `everything/` 的交易记录、做T、收益统计本身；本 map 只在协议里消费其持仓结果。
+- 通用回测研究平台或任意自定义表达式策略。
