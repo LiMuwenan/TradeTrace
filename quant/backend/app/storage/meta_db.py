@@ -204,6 +204,46 @@ CREATE TABLE IF NOT EXISTS holding_row (
     cycle_start_date  TEXT    NOT NULL,
     PRIMARY KEY (account_id, code)
 );
+
+-- 交易计划主表（06 / 07 / 08 / 09 号票按本表演进；独立于 alert_rule / rule_state_event）。
+-- 状态单调：pending → holding → exited，pending → invalidated；exited / invalidated 为终态。
+-- 同一标的同时只允许一张未结束计划，由下方部分唯一索引兜底。
+CREATE TABLE IF NOT EXISTS trade_plan (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    code             TEXT    NOT NULL,
+    template         TEXT    NOT NULL,
+    params           TEXT    NOT NULL,
+    status           TEXT    NOT NULL CHECK (status IN ('pending', 'holding', 'exited', 'invalidated')),
+    status_reason    TEXT,
+    created_date     TEXT    NOT NULL,
+    entry_date       TEXT,
+    entry_source     TEXT    CHECK (entry_source IS NULL OR entry_source IN ('snapshot', 'manual')),
+    entry_edge_state TEXT    NOT NULL DEFAULT 'armed' CHECK (entry_edge_state IN ('armed', 'triggered')),
+    was_held         INTEGER,
+    plan_capital     REAL,
+    grid             TEXT,
+    created_at       TEXT    NOT NULL,
+    updated_at       TEXT    NOT NULL,
+    ended_at         TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_trade_plan_active_code
+    ON trade_plan (code) WHERE status IN ('pending', 'holding');
+
+-- 计划事件：入场/离场提醒（06）、确认/自动收口（04/07）、到期失效/取消、格位修正（09）。
+-- 唯一键保证同一交易日重跑幂等；event_type 不设 CHECK，后续票新增事件类型不必改表。
+CREATE TABLE IF NOT EXISTS plan_event (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id      INTEGER NOT NULL REFERENCES trade_plan(id),
+    trade_date   TEXT    NOT NULL,
+    event_type   TEXT    NOT NULL,
+    payload      TEXT    NOT NULL DEFAULT '{}',
+    pushed_at    TEXT,
+    push_channel TEXT,
+    created_at   TEXT    NOT NULL,
+    UNIQUE (plan_id, trade_date, event_type)
+);
+CREATE INDEX IF NOT EXISTS idx_plan_event_date
+    ON plan_event (trade_date);
 """
 
 
