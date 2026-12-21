@@ -116,6 +116,36 @@ class ParquetStore:
         except (duckdb.Error, OSError) as exc:
             raise MarketDataError("行情数据读取失败") from exc
 
+    def range_frame(self, start_date: str, end_date: str) -> pd.DataFrame:
+        """取 `[start_date, end_date]` 区间内全市场标的的完整日线序列。
+
+        离线回测需要跨多年全量序列与 `preclose` / `adjOpen`；列口径与 `window_frame`
+        一致并补齐这两列，SQL 仍只留在 storage 层。
+        """
+        try:
+            files = self.year_files()
+        except OSError as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        if not files:
+            return pd.DataFrame()
+
+        sql = f"""
+            SELECT b.code, b.date, b.open, b.high, b.low, b.close, b.preclose,
+                   b.volume, b.amount, b.turn, b.pctChg, b.isST, b.tradestatus,
+                   b.back_factor AS backFactor,
+                   b.open * b.back_factor AS adjOpen,
+                   b.high * b.back_factor AS adjHigh,
+                   b.low * b.back_factor AS adjLow,
+                   b.close * b.back_factor AS adjClose
+            FROM {self._read_sql()} b
+            WHERE b.date >= ? AND b.date <= ?
+            ORDER BY b.code, b.date
+        """
+        try:
+            return self._query(sql, [start_date, end_date])
+        except (duckdb.Error, OSError) as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+
     def merge(self, rows: pd.DataFrame) -> MergeResult:
         """把新行并入对应年份文件，按 (标的, 日期) 覆盖旧行。"""
         if rows.empty:
