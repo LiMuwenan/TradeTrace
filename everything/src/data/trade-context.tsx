@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { AppState } from 'react-native'
 
 import { bootstrapStore, commitTradeState } from './db/store'
+import { holdingsSync } from './holdings-sync'
 import * as mutations from './state'
 import { createEmptyState } from './types'
 import type {
@@ -71,8 +73,12 @@ export function TradeProvider({ children }: { children: ReactNode }) {
 
   const replace = useCallback(
     (next: TradeState) => {
+      const previous = stateRef.current
       setLocal(next)
-      void commitTradeState(next)
+      void commitTradeState(next).then(() => {
+        // 落库后约 2 秒防抖合并推送持仓快照；零写入（同一份状态）不触发
+        if (next !== previous) holdingsSync.schedule(() => stateRef.current)
+      })
     },
     [setLocal],
   )
@@ -140,12 +146,33 @@ export function TradeProvider({ children }: { children: ReactNode }) {
       removeTransfer: (transferId) =>
         commit((s, now) => mutations.deleteTransfer(s, transferId, now)),
       // 整体替换不再回写：调用方（同步下载）拿到的状态本来就从新库文件读出来的，回写会把刚下载的内容覆盖掉
-      replaceState: setLocal,
+      replaceState: (next) => {
+        const previous = stateRef.current
+        setLocal(next)
+        if (next !== previous) holdingsSync.schedule(() => stateRef.current)
+      },
     }),
     [commit, replace],
   )
 
   const value = useMemo(() => ({ state, ready, actions }), [state, ready, actions])
+
+  /** 启动/回前台推送：只在本地上次成功推送后有变化（或上次失败待重发）时推 */
+  const startupTriggeredRef = useRef(false)
+  useEffect(() => {
+    if (!ready) return
+    if (!startupTriggeredRef.current) {
+      startupTriggeredRef.current = true
+      void holdingsSync.push(stateRef.current)
+    }
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') void holdingsSync.push(stateRef.current)
+    })
+    return () => {
+      subscription.remove()
+      holdingsSync.cancel()
+    }
+  }, [ready])
 
   return <TradeContext.Provider value={value}>{children}</TradeContext.Provider>
 }

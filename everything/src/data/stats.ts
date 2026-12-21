@@ -16,6 +16,8 @@ export interface CycleSummary {
   avgCost: number
   /** 当前建仓周期收益 */
   cycleCost: number
+  /** 当前建仓周期第一笔买入的交易日；无持仓时为空串 */
+  cycleStartDate: string
   /** 累计持仓成本 */
   totalAvgCost: number
 }
@@ -69,6 +71,11 @@ export function transfersDesc(state: TradeState): Transfer[] {
   return sortTransfersDesc((state.transfers ?? []).filter((item) => !item.deletedAt))
 }
 
+/** 持仓成本口径：|周期累计费用| ÷ 持仓股数；无持仓时为 0 */
+export function cycleAvgCost(cycleCost: number, shares: number): number {
+  return shares > 0 ? Math.abs(cycleCost / shares) : 0
+}
+
 /** 简单汇总：SUM(shares) 与 SUM(-price*shares-commission) */
 export function stockSummary(trades: TransactionTrade[]): StockSummary {
   let totalShares = 0
@@ -93,6 +100,7 @@ export function stockCycleSummary(trades: TransactionTrade[]): CycleSummary {
   let allTimeCost = 0
   let allTimeShares = 0
   let currentCycleCost = 0
+  let currentCycleStartDate = ''
   let inCycle = false
 
   for (const trade of ordered) {
@@ -102,6 +110,7 @@ export function stockCycleSummary(trades: TransactionTrade[]): CycleSummary {
     if (trade.type === '买入') {
       if (!inCycle && trade.shares > 0) {
         currentCycleCost = 0
+        currentCycleStartDate = trade.date
         inCycle = true
       }
       currentCycleCost += transactionCost(trade)
@@ -109,6 +118,7 @@ export function stockCycleSummary(trades: TransactionTrade[]): CycleSummary {
       currentCycleCost += transactionCost(trade)
       if (allTimeShares === 0) {
         currentCycleCost = 0
+        currentCycleStartDate = ''
         inCycle = false
       }
     }
@@ -116,14 +126,16 @@ export function stockCycleSummary(trades: TransactionTrade[]): CycleSummary {
 
   if (allTimeShares === 0) {
     currentCycleCost = 0
+    currentCycleStartDate = ''
     inCycle = false
   }
 
   return {
     totalShares: allTimeShares,
     totalCost: allTimeCost,
-    avgCost: allTimeShares > 0 ? Math.abs(currentCycleCost / allTimeShares) : 0,
+    avgCost: cycleAvgCost(currentCycleCost, allTimeShares),
     cycleCost: currentCycleCost,
+    cycleStartDate: currentCycleStartDate,
     totalAvgCost: allTimeShares !== 0 ? Math.abs(allTimeCost / allTimeShares) : 0,
   }
 }

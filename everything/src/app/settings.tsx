@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 
 import { Button, Card, ConfirmDialog, Field, Loading, Screen, TopBar } from '@/components/ui'
+import { holdingsSync, loadHoldingsSyncStatus } from '@/data/holdings-sync'
+import type { HoldingsSyncStatus } from '@/data/holdings-sync'
 import { loadMarketConfig, saveMarketConfig, validateMarketUrl } from '@/data/market-config'
 import type { MarketConfig } from '@/data/market-config'
 import { loadStockDictionary, testMarketConnection } from '@/data/market-service'
@@ -39,6 +41,20 @@ export default function SettingsScreen() {
   const [marketUrl, setMarketUrl] = useState('')
   const [marketBusy, setMarketBusy] = useState<'test' | 'refresh' | null>(null)
   const [dictInfo, setDictInfo] = useState('')
+  const [holdingsStatus, setHoldingsStatus] = useState<HoldingsSyncStatus | null>(null)
+  const [holdingsBusy, setHoldingsBusy] = useState(false)
+  const [holdingsNotice, setHoldingsNotice] = useState<{ text: string; ok: boolean } | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    loadHoldingsSyncStatus().then((loaded) => {
+      if (!alive) return
+      setHoldingsStatus(loaded)
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -218,6 +234,28 @@ export default function SettingsScreen() {
     showNotice(result.message, result.ok)
   }
 
+  async function syncHoldingsNow() {
+    if (!ready) {
+      setHoldingsNotice({ text: '本机数据仍在加载，请稍候再同步', ok: false })
+      return
+    }
+    setHoldingsBusy(true)
+    try {
+      const result = await holdingsSync.push(state, { force: true })
+      const latest = await loadHoldingsSyncStatus()
+      setHoldingsStatus(latest)
+      setHoldingsNotice({ text: result.message, ok: result.ok })
+    } catch (error) {
+      console.warn('[TradeTrace] 持仓同步异常', error)
+      setHoldingsNotice({
+        text: `持仓同步失败：${error instanceof Error ? error.message : String(error)}`,
+        ok: false,
+      })
+    } finally {
+      setHoldingsBusy(false)
+    }
+  }
+
   async function refreshDictionary() {
     const saved = await persistMarket()
     if (!saved) return
@@ -335,6 +373,48 @@ export default function SettingsScreen() {
       ) : null}
 
       <Card style={styles.card}>
+        <Text style={styles.cardTitle}>持仓同步</Text>
+        <Text style={styles.hint}>
+          把本机持仓快照推送给 quant 服务（用于交易计划与提醒），地址沿用上方「行情服务」。
+        </Text>
+        <View style={styles.syncActions}>
+          <View style={styles.syncButton}>
+            <Button
+              label={holdingsBusy ? '同步中…' : '立即同步持仓'}
+              onPress={syncHoldingsNow}
+              disabled={holdingsBusy || !ready}
+            />
+          </View>
+        </View>
+        <Text style={styles.hint}>
+          {holdingsStatus?.lastSuccessAt
+            ? `最近成功同步：${holdingsStatus.lastSuccessAt.slice(0, 19).replace('T', ' ')}`
+            : '尚未成功同步过'}
+        </Text>
+        {holdingsStatus?.lastAttemptAt ? (
+          <Text style={styles.hint}>
+            最近尝试：{holdingsStatus.lastAttemptAt.slice(0, 19).replace('T', ' ')}
+          </Text>
+        ) : null}
+        {holdingsStatus?.lastError ? (
+          <Text style={[styles.hint, styles.errorText]}>最近错误：{holdingsStatus.lastError}</Text>
+        ) : null}
+        {holdingsStatus?.lastDiagnostic ? (
+          <Text style={styles.hint}>{holdingsStatus.lastDiagnostic}</Text>
+        ) : null}
+        {holdingsNotice ? (
+          <Text
+            style={[
+              styles.notice,
+              { color: holdingsNotice.ok ? colors.inkSecondary : colors.danger },
+            ]}
+          >
+            {holdingsNotice.text}
+          </Text>
+        ) : null}
+      </Card>
+
+      <Card style={styles.card}>
         <Text style={styles.cardTitle}>同步</Text>
         <Text style={styles.hint}>
           {config.lastSyncAt ? `上次同步：${config.lastSyncAt.slice(0, 19).replace('T', ' ')}` : '尚未同步过'}
@@ -407,6 +487,7 @@ const styles = StyleSheet.create({
     letterSpacing: 2,
   },
   hint: { ...typography.caption, color: colors.inkTertiary, marginTop: 4, lineHeight: 18 },
+  errorText: { color: colors.danger },
   syncActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
   syncButton: { flex: 1 },
   notice: { ...typography.caption, marginTop: spacing.md, lineHeight: 18 },

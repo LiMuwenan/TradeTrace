@@ -18,6 +18,9 @@ export class MarketApiError extends Error {
 export interface RequestOptions {
   timeoutMs?: number
   signal?: AbortSignal
+  method?: 'GET' | 'POST'
+  /** 有值时序列化为 JSON 并带上 Content-Type */
+  body?: unknown
 }
 
 const DEFAULT_TIMEOUT_MS = 8000
@@ -44,11 +47,19 @@ export async function requestJson<T>(
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
-    const response = await fetch(`${base}${path}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
+    const headers: Record<string, string> = { Accept: 'application/json' }
+    let payload: string | undefined
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json'
+      payload = JSON.stringify(options.body)
+    }
+    const init: RequestInit = {
+      method: options.method ?? 'GET',
+      headers,
       signal: options.signal ?? controller.signal,
-    })
+    }
+    if (payload !== undefined) init.body = payload
+    const response = await fetch(`${base}${path}`, init)
     const text = await response.text()
     let body: unknown = null
     if (text) {

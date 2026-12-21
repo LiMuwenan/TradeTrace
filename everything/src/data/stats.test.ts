@@ -79,6 +79,7 @@ describe('stockSummary / stockCycleSummary', () => {
     expect(summary.totalCost).toBe(-2900)
     expect(summary.cycleCost).toBe(-3100)
     expect(summary.avgCost).toBeCloseTo(3100 / 300)
+    expect(summary.cycleStartDate).toBe('2026-02-01')
   })
 
   it('全部清仓时持仓成本归零，总收益保留', () => {
@@ -86,7 +87,14 @@ describe('stockSummary / stockCycleSummary', () => {
     expect(summary.totalShares).toBe(0)
     expect(summary.cycleCost).toBe(0)
     expect(summary.avgCost).toBe(0)
+    expect(summary.cycleStartDate).toBe('')
     expect(summary.totalCost).toBe(200)
+  })
+
+  it('同一周期多次买入时周期起始日取第一笔买入日', () => {
+    const summary = stockCycleSummary(trades.slice(2))
+    expect(summary.totalShares).toBe(300)
+    expect(summary.cycleStartDate).toBe('2026-02-01')
   })
 
   it('同一天的多笔交易按旧 ID 顺序计算', () => {
@@ -95,6 +103,7 @@ describe('stockSummary / stockCycleSummary', () => {
       trade({ id: 'a', legacyId: 1, type: '买入', date: '2026-01-01', price: 10, shares: 100 }),
     ])
     expect(summary.cycleCost).toBe(0)
+    expect(summary.cycleStartDate).toBe('')
   })
 })
 
