@@ -176,6 +176,34 @@ CREATE TABLE IF NOT EXISTS pipeline_cursor (
     last_success_date TEXT,
     updated_at        TEXT    NOT NULL
 );
+
+-- 持仓快照（协议 v1）：只保留当前生效的一份，单事务整份替换，不留历史。
+-- skipped / unmapped 存 JSON：前者供幂等与陈旧响应回放，后者只作提示、不存为持仓行。
+CREATE TABLE IF NOT EXISTS holding_snapshot (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    snapshot_id    TEXT    NOT NULL,
+    generated_at   TEXT    NOT NULL,
+    stored_at      TEXT    NOT NULL,
+    data_revision  INTEGER NOT NULL,
+    row_count      INTEGER NOT NULL,
+    code_count     INTEGER NOT NULL,
+    account_count  INTEGER NOT NULL,
+    skipped        TEXT    NOT NULL DEFAULT '[]',
+    unmapped       TEXT    NOT NULL DEFAULT '[]'
+);
+
+-- 持仓明细：按 (accountId, code) 存一行；code 为归一后的 sh./sz./bj. 形式
+CREATE TABLE IF NOT EXISTS holding_row (
+    account_id        TEXT    NOT NULL,
+    code              TEXT    NOT NULL,
+    account_name      TEXT    NOT NULL,
+    name              TEXT    NOT NULL,
+    shares            INTEGER NOT NULL,
+    avg_cost          REAL    NOT NULL,
+    cycle_cost        REAL    NOT NULL,
+    cycle_start_date  TEXT    NOT NULL,
+    PRIMARY KEY (account_id, code)
+);
 """
 
 
