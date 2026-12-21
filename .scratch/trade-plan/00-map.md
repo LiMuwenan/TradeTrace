@@ -1,7 +1,7 @@
 ---
 id: 00
 title: 买卖闭环（交易计划 → 回测校准 → 提醒）决策地图
-status: doing
+status: done
 type: map
 blocked_by: []
 ---
@@ -41,6 +41,11 @@ blocked_by: []
 ## Not yet specified
 
 - 规则版基线跑出稳定正期望后，是否引入模型做候选排序或市场状态过滤（本 map 之外）。
+
+## Deliverable
+
+- [quant 买卖闭环 spec](../../quant/docs/specs/2026-12-21-quant-trade-plan.md)（2026-12-21，`ready-for-agent`）
+- [持仓与成本同步协议](../../docs/protocols/2026-12-20-持仓与成本同步协议.md)（2026-12-20，v1 定稿）
 
 ## Out of scope
 
