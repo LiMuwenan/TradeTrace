@@ -330,6 +330,237 @@ def render_report(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_grid_report(result: dict) -> str:
+    """网格计划离线回测报告（12 号票）：沿用波段报告表头，正文为档位、破网对比与扫描。"""
+    sample = result["sample"]
+    benchmark = result["benchmark"]
+    assumptions = result["assumptions"]
+    stocks = result["stocks"]
+    lines: list[str] = []
+
+    def add(text: str = "") -> None:
+        lines.append(text)
+
+    add(f"# 网格计划离线回测报告（{result['topic']}）")
+    add()
+    add(f"- 生成日期：{result['generatedOn']}")
+    add(f"- 数据截至日：{result['dataAsOf']}")
+    range_note = (
+        f"{sample['start']} ~ {sample['end']}（{sample['tradingDays']} 个交易日；"
+        f"主统计区间 {sample['mainStart']} 起，1990–2009 仅作参照、不进结论；"
+        "网格模拟自建仓日起算"
+    )
+    if sample.get("referenceExcluded"):
+        range_note += "；本次传入开始日早于 2010-01-01，已按主统计区间截断"
+    range_note += "）"
+    add(f"- 样本区间：{range_note}")
+    add(
+        "- 样本外划分：前 80% 调参截至 "
+        f"{sample['inSampleEnd'] or '—'}；后 20% 样本外自 "
+        f"{sample['outOfSampleStart'] or '—'} 起（定稿以样本外为准）"
+    )
+    add(
+        "- 费用口径："
+        f"买入佣金 {COMMISSION_RATE * 100:.4f}%（全佣，无最低佣金、无过户费、无印花税）；"
+        f"卖出佣金 {COMMISSION_RATE * 100:.4f}% + 印花税 {STAMP_DUTY_RATE * 100:.4f}%"
+        f"（全佣，无最低佣金、无过户费；卖出合计 {SELL_FEE_RATE * 100:.4f}%）；"
+        f"滑点默认单边 {assumptions['defaultSlippage'] * 100:g}%"
+    )
+    add(
+        "- 滑点敏感性："
+        + " / ".join(_slippage_label(value) for value in SLIPPAGE_SENSITIVITY)
+    )
+    add(
+        "- 成交口径：T 日收盘按网格规则判定、T+1 开盘成交；涨停买不进放弃信号"
+        "（不顺延、不追高）；跌停卖不出或停牌（tradestatus = 0）顺延到下一个可成交日开盘；"
+        "判定用后复权序列，撮合与费用用后复权开盘价、持仓估值用后复权收盘价；"
+        "除权日不剔除；不模拟盘中；每档按 100 股整手与计划资金等分口径模拟"
+    )
+    add(
+        "- 涨跌停判定：主板 10% / 创业板与科创板 20% / 北交所 30% / ST 5%，"
+        f"留 {assumptions['limitTolerance']:g}pp 容差；无涨跌幅限制的新股交易日不判触板"
+    )
+    add(
+        "- 网格口径：上沿 / 下沿取建仓日近 "
+        f"{assumptions['rangeWindow']} 交易日最高 / 最低价；格距 = "
+        f"{assumptions['atrMultiplier']:g} × ATR(14)，格数限 "
+        f"{assumptions['gridMinLevels']}–{assumptions['gridMaxLevels']} 格；"
+        f"计划资金 {_money(assumptions['planCapital'])} 等分，每档股数向下取整到 "
+        f"{assumptions['lotSize']} 股；ATR% 下限 {assumptions['minAtrPct']:g}%；"
+        "空仓起步、首次触档买入、逐格配对卖出、卖出后档位回待买、满格只留卖出、"
+        "收盘突破上沿清空并结束"
+    )
+    add(
+        "- 破网变体：破下沿只停止加仓（stop_add）/ 停止加仓再跌 "
+        f"{assumptions['breakoutDropPct']:g}% 清仓（stop_and_clear）/ "
+        "破下沿清仓止损（clear_on_break）；三种变体在相同建仓日、相同档位与相同资金下对比"
+    )
+    add(
+        "- 基准：同一 Parquet 硬过滤后股票池等权，按日后复权收益链式累乘（不做沪深 300）；"
+        f"样本区间收益 {_pct(benchmark['sampleReturn'])}，"
+        f"最大回撤 {_pct(benchmark['maxDrawdown'])}，"
+        f"含 ≥{benchmark['threshold'] * 100:g}% 下跌期：{'是' if benchmark['hasDrawdown'] else '否'}"
+    )
+    threshold_parts = []
+    for code, item in stocks.items():
+        threshold = item["threshold"]
+        threshold_parts.append(
+            f"{code} 推荐变体有效交易 {threshold['validTrades']} 笔 → {threshold['label']}"
+        )
+    add(
+        f"- 样本数与门槛判定：有效交易 ≥ {MIN_VALID_TRADES} 笔可下结论；"
+        f"{PRELIMINARY_MIN_TRADES}–{MIN_VALID_TRADES - 1} 笔初步观察；"
+        f"< {PRELIMINARY_MIN_TRADES} 笔不展示胜率（网格单标的变体对比为便于比较仍列出胜率，"
+        "样本判定列仅作门槛标注）。"
+        + ("；".join(threshold_parts) if threshold_parts else "—")
+    )
+    add(
+        "- 数据边界：退市股在库，按「当时库内可交易全体」选股；停牌行不进窗口；"
+        "前向窗口跨退市或停牌不全的样本按持有期缺失剔除，不补数、不前向填充；"
+        f"本机行情库止于 {result['dataAsOf']}"
+    )
+    add("- 边界提示：本报告仅用于规则统计校准，不构成投资建议。")
+    add()
+
+    add("## 一、网格档位与参数")
+    add()
+    for code, item in stocks.items():
+        add(f"### {code}")
+        add()
+        setup = item["setup"]
+        add(f"- 状态：{item['status']}")
+        if item["status"] != "ok":
+            add(f"- 建仓拒绝原因：{item['rejectionReason']}")
+        add(f"- 参数：{_params_text(item['params'])}")
+        if setup.get("upper") is not None:
+            add(
+                f"- 建仓日：{setup['setupDate']}；上沿：{setup['upper']}；下沿：{setup['lower']}；"
+                f"ATR(14)：{setup['atr']}（ATR%/收盘 {setup['atrPct']}%）；"
+                f"格距：{setup['step']}；格数：{setup['levelCount']}；"
+                f"计划资金：{_money(setup['planCapital'])}；每格预算：{_money(setup['perLevelBudget'])}"
+            )
+        else:
+            add(f"- 建仓日：{setup['setupDate']}；计划资金：{_money(setup['planCapital'])}")
+        if setup.get("firstBuyLevel") is not None:
+            add(
+                f"- 首个买入档：第 {setup['firstBuyLevel']} 档 "
+                f"（{setup['firstBuyPrice']}）；空仓起步，首次触档次日开盘买入"
+            )
+        levels = setup.get("levels") or []
+        if levels:
+            add()
+            add("| 档位 | 档位价 | 每档股数 | 配对卖出档价 |")
+            add("|---|---|---|---|")
+            for level in levels:
+                add(
+                    f"| {level['level']} | {level['price']} | {level['shares']} | "
+                    f"{level['targetPrice']} |"
+                )
+        add()
+
+    add("## 二、破网变体对比")
+    add()
+    terminal_labels = {
+        "completed": "上沿清空结束",
+        "breakout": "破网清仓结束",
+        "open": "持有至区间末",
+        "rejected": "建仓条件不满足",
+    }
+    for code, item in stocks.items():
+        add(f"### {code}")
+        add()
+        comparison = item["comparison"]
+        add(
+            "| 破网变体 | 状态 | 总收益 | 年化收益 | 基准年化 | 最大回撤 | 最大回撤持续交易日 | "
+            "胜率 | 交易次数 | 平均资金占用 | 最大资金占用 | 期末权益 | 终态 |"
+        )
+        add("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+        for row in comparison:
+            add(
+                f"| {row['label']}（{row['variant']}） | {row['status']} | "
+                f"{_pct(row['totalReturn'])} | {_pct(row['annualizedReturn'])} | "
+                f"{_pct(row['benchmarkAnnualized'])} | {_pct(row['maxDrawdown'])} | "
+                f"{row['maxDrawdownDays'] if row['maxDrawdownDays'] is not None else '—'} | "
+                f"{_pct(row['winRate'])} | {row['tradeCount']} | "
+                f"{_pct(row['averageCapitalOccupation'])} | "
+                f"{_pct(row['maxCapitalOccupation'])} | {_money(row['finalEquity'])} | "
+                f"{terminal_labels.get(row['terminalReason'], row['terminalReason'])} |"
+            )
+        add()
+        recommended = item.get("recommended")
+        if recommended is None:
+            add("- 推荐默认变体：未给出（建仓条件不满足）")
+        else:
+            add(
+                f"- 推荐默认变体：{recommended['label']}（{recommended['variant']}）"
+            )
+            add(f"- 推荐理由：{recommended['rationale']}")
+        add()
+
+    add("## 三、网格参数扫描")
+    add()
+    scan_rows: list[tuple[str, dict]] = []
+    for code, item in stocks.items():
+        for row in item.get("scan") or []:
+            scan_rows.append((code, row))
+    if not scan_rows:
+        add("本次未配置参数扫描。")
+    else:
+        add(
+            "扫描方式：一次只改一个参数，其余取本次基准参数；"
+            "建仓日与基准一致（自动选择建仓日时按该参数重新选最近可用建仓日）；"
+            "每行使用基准推荐变体统计同口径指标。"
+        )
+        add()
+        add(
+            "| 代码 | 参数 | 取值 | 建仓日 | 格数 | ATR% | 状态 | 总收益 | 年化收益 | "
+            "最大回撤 | 胜率 | 交易次数 | 平均资金占用 | 样本判定 |"
+        )
+        add("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+        for code, row in scan_rows:
+            add(
+                f"| {code} | {row['parameter']} | {row['value']} | {row['setupDate'] or '—'} | "
+                f"{row['levelCount'] if row['levelCount'] is not None else '—'} | "
+                f"{row['atrPct'] if row['atrPct'] is not None else '—'} | {row['status']} | "
+                f"{_pct(row['totalReturn'])} | {_pct(row['annualizedReturn'])} | "
+                f"{_pct(row['maxDrawdown'])} | {_pct(row['winRate'])} | "
+                f"{row['tradeCount']} | {_pct(row['averageCapitalOccupation'])} | "
+                f"{row['sampleLabel']} |"
+            )
+    add()
+
+    add("## 四、滑点敏感性")
+    add()
+    add("按基准推荐变体重跑 0 / 0.05% / 0.1% 单边滑点，其他口径不变。")
+    add()
+    for code, item in stocks.items():
+        add(f"### {code}")
+        add()
+        sensitivity = item.get("slippageSensitivity") or []
+        if not sensitivity:
+            add("建仓条件不满足，无滑点敏感性结果。")
+            add()
+            continue
+        add("| 滑点 | 总收益 | 年化收益 | 最大回撤 | 胜率 | 交易次数 |")
+        add("|---|---|---|---|---|---|")
+        for row in sensitivity:
+            add(
+                f"| {_slippage_label(row['slippage'])} | {_pct(row['totalReturn'])} | "
+                f"{_pct(row['annualizedReturn'])} | {_pct(row['maxDrawdown'])} | "
+                f"{_pct(row['winRate'])} | {row['tradeCount']} |"
+            )
+        add()
+
+    add(
+        "说明：年化按 252 个交易日折算；最大回撤持续交易日为回撤峰值日到权益修复"
+        "（或区间结束）的交易日数；胜率为已平配对交易中盈利笔数占比；"
+        "资金占用为收盘持仓市值 ÷ 计划资金；配对卖出为 L_i 买入后到 L_{i+1} 卖出，"
+        "最后一档与上沿清空持仓。"
+    )
+    add()
+    return "\n".join(lines) + "\n"
+
+
 def write_report(report_dir: str | Path, report_date: str, topic: str, content: str) -> Path:
     """写入新的报告文件；同名已存在时递增后缀，不覆盖旧报告。"""
     directory = Path(report_dir)

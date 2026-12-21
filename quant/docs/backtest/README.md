@@ -3,13 +3,16 @@
 本目录存放**波段交易计划**离线回测的 Markdown 报告与统一口径说明。回测独立于每日收盘
 流水线：只读 Parquet 行情，不访问网络、不落数据库表、不生成 Web 页面，也不进日报。
 
-- 服务入口：`app.services.backtest.run_swing_backtest(settings, ...)`
+- 波段服务入口：`app.services.backtest.run_swing_backtest(settings, ...)`
+- 网格服务入口：`app.services.backtest.run_grid_backtest(settings, code=..., ...)`
 - 命令行：在 `quant/backend` 下执行
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.backtest_swing
 .\.venv\Scripts\python.exe -m app.backtest_swing --start 2010-01-01 --end 2026-12-01
 .\.venv\Scripts\python.exe -m app.backtest_swing --template trend_breakout --no-scan
+.\.venv\Scripts\python.exe -m app.backtest_grid --code sh.600000
+.\.venv\Scripts\python.exe -m app.backtest_grid --code sh.600000 --setup-date 2026-06-01 --no-scan
 ```
 
 运行时数据目录沿用 `config.toml` / 环境变量（`QUANT_PARQUET_DIR` 等）。
@@ -84,7 +87,35 @@
   同一代码已持有时不重复开仓；
 - 输出：年化收益（按 252 交易日折算）、最大回撤与持续交易日、Calmar、月度胜率、
   换手率（年化，总成交额 ÷ 平均权益）、空仓时间占比、同时持仓数分布；
-- 网格计划不做事件研究，另按单标的资金模拟实现，不在本目录当前波段报告范围内。
+- 网格计划不做事件研究，另按单标的资金模拟实现，见下一节。
+
+### 网格计划（单标的资金模拟与破网变体对比）
+
+- **建仓日档位**：按建仓日近 `rangeWindow`（默认 60）交易日最高价 / 最低价定上沿 / 下沿；
+  格距 = k × ATR(14)（k 默认 1.0，参数扫描校准），自下沿等距向上排档，
+  `格数 = floor((上沿 − 下沿) ÷ 格距) + 1`，末档不超过上沿，限定 4–12 格，超出不生成；
+  ATR(14)/收盘价低于 `minAtrPct`（默认 1.5%）不生成。
+- **资金与整手**：计划资金（元，回测默认 100000）等分每格预算；每档股数 =
+  `floor(每格预算 ÷ 档位价 ÷ 100) × 100`（100 股整手向下取整），任一档不足一手即拒绝。
+- **推进规则**：空仓起步，收盘价首次触及待买档触发买入；T 日收盘判定、T+1 开盘成交
+  （涨停买不进放弃、不顺延；跌停 / 停牌卖出顺延）；不模拟盘中。在 L_i 买入的一份到
+  L_{i+1} 卖出，卖出后该档回到待买可再次触发；最后一档到上沿卖出；满格 / 资金用尽
+  只留卖出；收盘突破上沿清空剩余持仓并结束（`completed`）。
+- **破网三变体**（同建仓日、同档位、同资金同口径对比；标识与网格计划模板参数一致）：
+  1. `stop_add`：收盘跌破下沿只停止加仓，持仓等反弹按配对价卖出；
+  2. `stop_and_clear`：停止加仓，且收盘 ≤ 下沿 ×（1 − `breakoutDropPct`%）时清仓
+     （`breakoutDropPct` 默认 5.0，参数扫描校准）；
+  3. `clear_on_break`：收盘跌破下沿即清仓止损。
+- **指标**：总收益、年化收益、最大回撤与持续交易日、胜率、交易次数、平均 / 最大资金占用
+  （收盘持仓市值 ÷ 计划资金）、期末权益、未平仓档数、相对等权全市场基准，并附
+  0 / 0.05% / 0.1% 滑点敏感性表。
+- **推荐规则**：按「总收益优先 → 最大回撤更小 → 胜率更高 → 交易次数更少」排序推荐默认
+  变体；三变体指标一致时按固定顺序取 `stop_add`，推荐理由写入报告。
+- **参数扫描**：`atrMultiplier`（格距系数 k）、`minAtrPct`（ATR% 下限）、`rangeWindow`、
+  `breakoutDropPct`、`breakoutVariant`；一次只改一个参数，其余取本次基准值。
+- **报告**：主题 `grid-backtest`，每次写出 `YYYY-MM-DD-grid-backtest.md`（同名递增后缀，
+  永不覆盖）；报告表头沿用波段报告口径字段，正文为网格档位、破网变体对比、参数扫描与
+  滑点敏感性。
 
 ### 数据边界
 
@@ -102,6 +133,7 @@
 | 趋势突破 | `trend_breakout` | 突破窗 60；量比窗 5、下限 1.0；趋势 MA60 斜率回看 5 日、走平阈值 0%；偏离 MA20 ≤ 10%；时间止损 10 日；移动止盈默认 `ma_break`（MA20 / 吊灯 2.5×ATR / 回撤 8% 三口径回测比较） | `uncalibrated`（未校准） | 未验证 |
 | 均线到线回踩 | `ma_pullback` | 回踩 MA20；趋势 MA60 同上市；偏离 MA20 ≤ 10%；时间止损 10 日；移动止盈三口径同上 | `uncalibrated`（未校准） | 未验证 |
 | 超跌反弹 | `oversold_rebound` | 20 日回撤 ≥ 15% 且当日收阳；初始止损 2×ATR(14)；偏离 MA20 ≤ 10%；时间止损 10 日；移动止盈三口径同上 | `uncalibrated`（未校准） | 未验证 |
+| 网格 | `grid` | 上下沿窗 60；格距系数 k = 1.0×ATR(14)；4–12 格；ATR% 下限 1.5%；破网默认 `stop_add`、再跌清仓 X = 5%（三变体回测对比选默认，待回测校准回写） | `uncalibrated`（未校准） | 未验证 |
 
 > 初始阶段三套模板均未通过验证；按 spec，未通过/未校准的交易计划模板在 Web 端带
 > 「阈值未校准」标注，回测通过后再回写默认参数并摘标。
@@ -110,4 +142,7 @@
 
 - 尚无定稿报告：需先补齐本机行情缺口（当前库止于 2026-12-01）后再跑首次校准，报告命名为
   `YYYY-MM-DD-swing-calibration.md`（或回测命令默认主题 `YYYY-MM-DD-swing-backtest.md`）。
+- 网格回测报告命名 `YYYY-MM-DD-grid-backtest.md`（由 `app.backtest_grid` /
+  `run_grid_backtest` 生成）；三破网变体对比与参数扫描结论以该报告为准，推荐默认变体待
+  补数后定稿并回写网格模板默认值（13 号票）。
 - 每次校准报告生成后在本节追加文件名、数据截至日与通过判定摘要；旧报告不覆盖。
