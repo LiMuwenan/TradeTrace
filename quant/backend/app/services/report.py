@@ -14,7 +14,7 @@ import json
 import logging
 
 from app.config import Settings
-from app.services import industry_heat, ma_position, rule_eval
+from app.services import industry_heat, ma_position, report_plans, rule_eval
 from app.services.signals import TOUCH_NONE
 from app.storage.meta_db import connect, now_iso
 from app.storage.parquet_store import ParquetStore
@@ -143,11 +143,16 @@ def build_content(settings: Settings, trade_date: str) -> dict:
     ma_names = {entry.code: entry.name for entry in watchlist_entries if entry.name}
     ma_names.update(names)
 
+    # 计划提醒与持有中计划：独立于规则 triggers / nearMisses，与推送正文同源
+    plan_sections = report_plans.build_sections(settings, trade_date, names)
+
     return {
         "tradeDate": trade_date,
         "dataDate": trade_date,
         "generatedAt": now_iso(settings.timezone),
         "triggers": [_alert_item(row, names) for row in alerts],
+        "planAlerts": plan_sections["planAlerts"],
+        "holdingPlans": plan_sections["holdingPlans"],
         "nearMisses": _near_misses(rules, series, watchlist_codes, trade_date, names),
         "watchlistSummary": _watchlist_summary(series, watchlist_codes, trade_date),
         "maPositions": _ma_positions(settings, trade_date, ma_names),
@@ -170,6 +175,8 @@ def list_reports(settings: Settings, *, page: int = 1, page_size: int = DEFAULT_
             {
                 "tradeDate": row["trade_date"],
                 "triggerCount": len(content.get("triggers") or []),
+                "planAlertCount": len(content.get("planAlerts") or []),
+                "holdingPlanCount": len(content.get("holdingPlans") or []),
                 "nearMissCount": len(content.get("nearMisses") or []),
                 "watchlistSummary": content.get("watchlistSummary") or {},
                 "pushedAt": row["pushed_at"],

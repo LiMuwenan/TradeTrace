@@ -18,7 +18,7 @@ from app.services.notify import AlertNotifier
 from app.storage import meta_db, notify_store
 
 DATE = "2026-06-11"
-TITLES = ("触发", "接近阈值", "均线到线", "自选涨跌", "行业异动")
+TITLES = ("计划提醒", "触发", "接近阈值", "均线到线", "自选涨跌", "行业异动")
 
 
 # --- 构造产物 -------------------------------------------------------------
@@ -70,13 +70,79 @@ def empty_moves(reason: str | None = None) -> dict:
     return {"unavailable": True, "reason": reason, "tradeDate": DATE, "items": []}
 
 
+def plan_alert(index: int = 0, **overrides) -> dict:
+    item = {
+        "id": index + 1,
+        "planId": index + 1,
+        "eventType": "entry_alert",
+        "tradeDate": DATE,
+        "action": "entry",
+        "code": f"sh.60{index:04d}",
+        "name": f"股票{index:02d}",
+        "template": "trend_breakout",
+        "templateLabel": "趋势突破",
+        "templateType": "swing",
+        "priceBasis": "后复权",
+        "summary": "收盘创 10 日新高；量比 1.50 ≥ 1.0",
+        "conditions": [{"key": "breakout", "label": "收盘创 10 日新高"}],
+        "entryRef": 10.8,
+        "initialStop": 10.6,
+        "targetPrice": 11.0,
+        "trailingLine": None,
+        "riskPerShare": 0.2,
+        "entryDate": None,
+        "entryPrice": None,
+        "levels": [],
+        "holdingsAsOf": "2026-06-10",
+        "holdingsStale": False,
+        "pushed": True,
+        "pushedAt": "2026-06-11T08:00:00+08:00",
+        "pushChannel": "ntfy",
+    }
+    item.update(overrides)
+    return item
+
+
+def holding_plan(index: int = 0, **overrides) -> dict:
+    item = {
+        "planId": index + 1,
+        "code": f"sh.60{index:04d}",
+        "name": f"股票{index:02d}",
+        "template": "trend_breakout",
+        "templateLabel": "趋势突破",
+        "templateType": "swing",
+        "entryDate": "2026-06-02",
+        "entrySource": "manual",
+        "priceBasis": "后复权",
+        "cost": 10.0,
+        "shares": 100,
+        "latestClose": 10.8,
+        "closeDate": DATE,
+        "initialStop": 10.1,
+        "trailingLine": 9.94,
+        "stopLine": 10.1,
+        "targetPrice": 11.1,
+        "stopDistancePct": 6.48,
+        "targetDistancePct": 2.78,
+        "exitTriggered": False,
+        "holdingsSynced": True,
+        "holdingsAsOf": "2026-06-10",
+        "holdingsStale": False,
+        "inSnapshot": True,
+    }
+    item.update(overrides)
+    return item
+
+
 def full_report(*, triggers: int = 20, near: int = 20, ma: int = 20, industries: int = 10,
-                trigger_name: str | None = None) -> dict:
+                trigger_name: str | None = None, plans: int = 0, holdings: int = 0) -> dict:
     """满量日：三段各 20 行 + 十个行业，正好压到票面说的「满量」。"""
     return {
         "tradeDate": DATE,
         "dataDate": DATE,
         "triggers": [trigger(index, name=trigger_name) for index in range(triggers)],
+        "planAlerts": [plan_alert(index) for index in range(plans)],
+        "holdingPlans": [holding_plan(index) for index in range(holdings)],
         "nearMisses": [trigger(index, name=trigger_name) for index in range(near)],
         "watchlistSummary": {"total": 3, "up": 1, "down": 1, "flat": 1, "suspended": 0},
         "maPositions": {"tradeDate": DATE, "items": [ma_item(index) for index in range(ma)]},
@@ -161,7 +227,7 @@ def test_silent_day_sends_only_the_watch_message_and_states_zero_counts():
     messages = notify.report_messages(report)
 
     assert [message["name"] for message in messages] == ["观察条"]
-    assert messages[0]["text"].splitlines()[0] == f"数据日期：{DATE} · 触发 0 / 接近 0"
+    assert messages[0]["text"].splitlines()[0] == f"数据日期：{DATE} · 计划 0 / 触发 0 / 接近 0"
     assert "今日无到线" in messages[0]["text"]
 
 
@@ -360,3 +426,237 @@ def test_redelivery_resends_every_message(local_settings):
 
     assert len(pushed) == 6
     assert len(logs(local_settings)) == 6
+
+
+# --- 交易计划：计划提醒与持有中计划（10 号票） ------------------------------
+
+
+def test_plan_alerts_alone_warrant_an_action_message_with_plan_section_on_top():
+    report = full_report(triggers=0, near=0, ma=0, industries=0, plans=1)
+
+    messages = notify.report_messages(report)
+
+    assert [message["name"] for message in messages] == ["行动条", "观察条"]
+    text = messages[0]["text"]
+    assert "计划提醒（1 条）" in text
+    assert text.index("计划提醒（1 条）") < text.index("触发（0 条）")
+    line = next(line for line in text.splitlines() if "sh.600000" in line)
+    for fragment in (
+        "入场提醒",
+        "sh.600000 股票00",
+        "趋势突破",
+        "触发依据：",
+        "关键价位",
+        "入场参考 10.80",
+        "初始止损 10.60",
+        "+1R 目标 11.00",
+        "（后复权）",
+        "持仓数据截至 2026-06-10",
+    ):
+        assert fragment in line
+
+
+def test_exit_plan_alert_line_uses_exit_label_and_conditions():
+    report = full_report(triggers=0, near=0, ma=0, industries=0)
+    report["planAlerts"] = [
+        plan_alert(
+            action="exit",
+            summary="收盘跌破初始止损 10.10；持仓 3 个交易日未达 +1R",
+            trailingLine=9.94,
+        )
+    ]
+
+    text = notify.report_messages(report)[0]["text"]
+
+    line = next(line for line in text.splitlines() if "sh.600000" in line)
+    assert "离场提醒" in line
+    assert "触发依据：收盘跌破初始止损 10.10；持仓 3 个交易日未达 +1R" in line
+    assert "移动止盈线 9.94" in line
+
+
+def test_action_section_order_puts_plan_alerts_before_triggers_and_near_misses():
+    report = full_report(triggers=1, near=1, industries=0, plans=1)
+
+    text = notify.report_messages(report)[0]["text"]
+
+    assert (
+        text.index("计划提醒（1 条）")
+        < text.index("触发（1 条）")
+        < text.index("接近阈值（1 条）")
+    )
+
+
+def test_watch_count_and_section_order_include_holding_plans():
+    report = full_report(
+        triggers=1, near=1, ma=1, industries=0, plans=1, holdings=1
+    )
+
+    watch = next(
+        message["text"]
+        for message in notify.report_messages(report)
+        if message["name"] == "观察条"
+    )
+
+    assert watch.splitlines()[0] == f"数据日期：{DATE} · 计划 1 / 触发 1 / 接近 1"
+    assert watch.index("均线到线") < watch.index("持有中计划（1 条）")
+    assert watch.index("持有中计划（1 条）") < watch.index("自选涨跌")
+    line = next(line for line in watch.splitlines() if "入场 2026-06-02" in line)
+    for fragment in (
+        "sh.600000 股票00",
+        "入场 2026-06-02",
+        "成本 10.00",
+        "最新收盘 10.80",
+        "距止损 +6.48%",
+        "距止盈 +2.78%",
+        "离场条件未触发",
+    ):
+        assert fragment in line
+
+
+def test_holding_section_is_omitted_when_there_are_no_holding_plans():
+    report = full_report(triggers=0, near=0, ma=1, industries=0)
+
+    messages = notify.report_messages(report)
+
+    assert [message["name"] for message in messages] == ["观察条"]
+    assert "持有中计划" not in messages[0]["text"]
+    assert messages[0]["text"].splitlines()[0] == (
+        f"数据日期：{DATE} · 计划 0 / 触发 0 / 接近 0"
+    )
+
+
+def test_holding_plan_marks_exit_triggered_and_unsynced_without_fabricating_cost():
+    report = full_report(triggers=0, near=0, ma=0, industries=0, holdings=1)
+    report["holdingPlans"] = [
+        holding_plan(
+            exitTriggered=True,
+            holdingsSynced=False,
+            holdingsAsOf=None,
+            holdingsStale=False,
+            inSnapshot=False,
+            cost=None,
+            stopDistancePct=None,
+            targetDistancePct=None,
+        )
+    ]
+
+    watch = notify.report_messages(report)[0]["text"]
+
+    line = next(line for line in watch.splitlines() if "sh.600000" in line)
+    assert "已触发离场（待确认）" in line
+    assert "成本 —" in line
+    assert "尚未同步持仓" in line
+    assert "成本 0" not in line
+    assert "持仓数据截至" not in watch
+
+
+def test_holding_plan_marks_stale_snapshot_and_missing_code():
+    report = full_report(triggers=0, near=0, ma=0, industries=0, holdings=1)
+    report["holdingPlans"] = [
+        holding_plan(
+            holdingsStale=True,
+            holdingsAsOf="2026-06-01",
+            inSnapshot=False,
+            cost=None,
+        )
+    ]
+
+    watch = notify.report_messages(report)[0]["text"]
+
+    line = next(line for line in watch.splitlines() if "sh.600000" in line)
+    assert "持仓数据截至 2026-06-01（陈旧）" in line
+    assert "快照中未找到该持仓" in line
+    assert "成本 —" in line
+
+
+def test_unpushed_over_limit_plan_alert_still_appears_in_action_bar():
+    report = full_report(triggers=0, near=0, ma=0, industries=0, plans=1)
+    report["planAlerts"][0]["pushed"] = False
+
+    text = notify.report_messages(report)[0]["text"]
+
+    assert "sh.600000" in text
+    assert "入场提醒" in text
+
+
+def test_rule_and_plan_on_the_same_code_same_day_are_both_kept():
+    report = full_report(triggers=1, near=0, ma=0, industries=0)
+    rule = trigger(0)
+    report["triggers"] = [rule]
+    report["planAlerts"] = [plan_alert(0, code=rule["code"])]
+
+    action = next(
+        message["text"]
+        for message in notify.report_messages(report)
+        if message["name"] == "行动条"
+    )
+
+    assert action.count(rule["code"]) >= 2
+    trigger_line = next(
+        line for line in action.splitlines() if line.startswith(f"- {rule['code']}")
+    )
+    plan_line = next(
+        line
+        for line in action.splitlines()
+        if "入场提醒" in line and rule["code"] in line
+    )
+    assert rule["ruleName"] in trigger_line
+    assert "趋势突破" in plan_line
+
+
+def test_plan_sections_stay_inside_budget_and_continue_without_dropping_lines():
+    long_summary = "条件描述" * 30
+    report = full_report(triggers=0, near=0, ma=0, industries=0)
+    report["planAlerts"] = [plan_alert(index, summary=long_summary) for index in range(20)]
+    report["holdingPlans"] = [holding_plan(index) for index in range(20)]
+
+    messages = notify.report_messages(report)
+    action = [message for message in messages if message["name"].startswith("行动条")]
+    watch = [message for message in messages if message["name"].startswith("观察条")]
+
+    assert len(action) > 1
+    assert all(message["subject"].endswith("（续）") for message in action[1:])
+    for message in action + watch:
+        assert len(message["text"].encode("utf-8")) <= notify.MESSAGE_MAX_BYTES
+    kept = sum(
+        1
+        for message in action
+        for line in message["text"].splitlines()
+        if line.startswith("- 入场提醒")
+    )
+    assert kept == 20
+    held = sum(
+        1
+        for message in watch
+        for line in message["text"].splitlines()
+        if "入场 2026-06-02" in line and "sh.60" in line
+    )
+    assert held == 20
+
+
+def test_report_push_has_no_disclaimer_while_single_plan_alert_still_does():
+    report = full_report(plans=1, holdings=1)
+
+    for message in notify.report_messages(report):
+        assert "不构成投资建议" not in message["text"]
+
+    alert = {
+        "kind": "plan",
+        "id": 1,
+        "planId": 1,
+        "action": "entry",
+        "code": "sh.600000",
+        "name": "股票00",
+        "template": "trend_breakout",
+        "templateLabel": "趋势突破",
+        "tradeDate": DATE,
+        "payload": {
+            "entryRef": 10.8,
+            "initialStop": 10.6,
+            "targetPrice": 11.0,
+            "conditions": [{"key": "breakout", "label": "收盘创 10 日新高"}],
+            "holdingsAsOf": "2026-06-10",
+            "holdingsStale": False,
+        },
+    }
+    assert "不构成投资建议" in notify.plan_alert_text(alert)

@@ -422,7 +422,11 @@ def report_messages(report: dict) -> list[dict]:
     呈现与切分只在这里拼一次，测试也断言这里，避免第二套渲染路径漂移。
     """
     messages: list[dict] = []
-    if (report.get("triggers") or []) or (report.get("nearMisses") or []):
+    if (
+        (report.get("triggers") or [])
+        or (report.get("nearMisses") or [])
+        or (report.get("planAlerts") or [])
+    ):
         messages += _pack(
             MESSAGE_ACTION, action_subject(report), _header(report), _action_sections(report)
         )
@@ -447,9 +451,10 @@ def report_messages(report: dict) -> list[dict]:
 
 def _count_summary(report: dict) -> str:
     """行动条被跳过时，「今天有没有事」仍要读得到，所以观察条首行给出计数。"""
+    plan_alerts = len(report.get("planAlerts") or [])
     triggers = len(report.get("triggers") or [])
     near = len(report.get("nearMisses") or [])
-    return f"触发 {triggers} / 接近 {near}"
+    return f"计划 {plan_alerts} / 触发 {triggers} / 接近 {near}"
 
 
 def _header(report: dict, extra: str | None = None) -> str:
@@ -458,20 +463,143 @@ def _header(report: dict, extra: str | None = None) -> str:
 
 
 def _action_sections(report: dict) -> list[list[str]]:
+    plan_alerts = report.get("planAlerts") or []
     triggers = report.get("triggers") or []
     near = report.get("nearMisses") or []
     return [
+        _plan_alerts_section(plan_alerts),
         [f"触发（{len(triggers)} 条）", *_report_items(triggers)],
         [f"接近阈值（{len(near)} 条）", *_report_items(near)],
     ]
 
 
+def _plan_alerts_section(items: list[dict]) -> list[str]:
+    """行动条顶部的独立计划段：计划提醒不混进规则触发，也不设「接近阈值」段。"""
+    title = f"计划提醒（{len(items)} 条）"
+    if not items:
+        return [title, "- 无"]
+    lines = [f"- {_plan_alert_line(item)}" for item in items[:REPORT_MAX_ITEMS]]
+    if len(items) > REPORT_MAX_ITEMS:
+        lines.append(f"- 另有 {len(items) - REPORT_MAX_ITEMS} 条，见 Web 日报")
+    return [title, *lines]
+
+
+def _plan_alert_line(item: dict) -> str:
+    """`入场提醒 · sh.600519 贵州茅台 · 趋势突破 · 触发依据：... · 关键价位 ...（后复权）`。"""
+    action = str(item.get("action") or "")
+    label = "离场提醒" if action == "exit" else "入场提醒"
+    head = f"{item.get('code', '')} {item.get('name') or ''}".strip()
+    parts = [label, head]
+    template_label = item.get("templateLabel") or item.get("template")
+    if template_label:
+        parts.append(str(template_label))
+    basis = _plan_alert_summary(item)
+    if basis:
+        parts.append(f"触发依据：{basis}")
+    levels = _plan_alert_levels(item)
+    if levels:
+        suffix = f"（{item['priceBasis']}）" if item.get("priceBasis") else ""
+        parts.append(f"关键价位 {' / '.join(levels)}{suffix}")
+    as_of = item.get("holdingsAsOf")
+    if as_of:
+        stale = "（陈旧）" if item.get("holdingsStale") else ""
+        parts.append(f"持仓数据截至 {as_of}{stale}")
+    return " · ".join(parts)
+
+
+def _plan_alert_summary(item: dict) -> str:
+    summary = str(item.get("summary") or "").strip()
+    if summary:
+        return summary
+    labels = [
+        str(condition.get("label") or "")
+        for condition in item.get("conditions") or []
+        if isinstance(condition, dict)
+    ]
+    return "；".join(label for label in labels if label)
+
+
+def _plan_alert_levels(item: dict) -> list[str]:
+    grid_levels = [_grid_level_text(level) for level in item.get("levels") or []]
+    if grid_levels:
+        return grid_levels
+    return _plan_levels(item)
+
+
+def _grid_level_text(level: dict) -> str:
+    label = level.get("label") or level.get("name")
+    if not label:
+        index = level.get("index")
+        label = f"第 {int(index) + 1} 档" if isinstance(index, int) else "档位"
+    parts = [str(label)]
+    if level.get("price") is not None:
+        parts.append(_number(level.get("price")))
+    if level.get("shares") is not None:
+        parts.append(f"{level['shares']} 股")
+    return " ".join(parts)
+
+
 def _watch_sections(report: dict) -> list[list[str]]:
     summary = report.get("watchlistSummary") or {}
-    return [
-        _ma_section(report.get("maPositions") or {}),
-        _summary_block(summary),
-    ]
+    sections = [_ma_section(report.get("maPositions") or {})]
+    holding = _holding_plans_section(report.get("holdingPlans") or [])
+    if holding:
+        sections.append(holding)
+    sections.append(_summary_block(summary))
+    return sections
+
+
+def _holding_plans_section(items: list[dict]) -> list[str] | None:
+    """观察条的「持有中计划」段：无持有中计划时整段省略，位置在均线到线之后。"""
+    if not items:
+        return None
+    lines = [f"持有中计划（{len(items)} 条）"]
+    lines += [f"- {_holding_plan_line(item)}" for item in items[:REPORT_MAX_ITEMS]]
+    if len(items) > REPORT_MAX_ITEMS:
+        lines.append(f"- 另有 {len(items) - REPORT_MAX_ITEMS} 条，见 Web")
+    return lines
+
+
+def _holding_plan_line(item: dict) -> str:
+    head = f"{item.get('code', '')} {item.get('name') or ''}".strip()
+    parts = [head, f"入场 {item.get('entryDate') or '—'}"]
+    synced = bool(item.get("holdingsSynced"))
+    cost = item.get("cost")
+    parts.append(f"成本 {_number(cost)}" if synced and cost is not None else "成本 —")
+    close = item.get("latestClose")
+    if close is None:
+        parts.append("最新收盘 —")
+    else:
+        suffix = f"（{item['priceBasis']}）" if item.get("priceBasis") else ""
+        parts.append(f"最新收盘 {_number(close)}{suffix}")
+    distances: list[str] = []
+    if item.get("stopDistancePct") is not None:
+        distances.append(f"距止损 {_signed_pct(item['stopDistancePct'])}")
+    if item.get("targetDistancePct") is not None:
+        distances.append(f"距止盈 {_signed_pct(item['targetDistancePct'])}")
+    if distances:
+        parts.append(" / ".join(distances))
+    parts.append(
+        "已触发离场（待确认）" if item.get("exitTriggered") else "离场条件未触发"
+    )
+    if not synced:
+        parts.append("尚未同步持仓")
+    else:
+        if item.get("holdingsStale"):
+            as_of = item.get("holdingsAsOf")
+            parts.append(
+                f"持仓数据截至 {as_of}（陈旧）" if as_of else "持仓数据陈旧"
+            )
+        if not item.get("inSnapshot"):
+            parts.append("快照中未找到该持仓")
+    return " · ".join(parts)
+
+
+def _signed_pct(value: object) -> str:
+    try:
+        return f"{float(value):+.2f}%"
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def _summary_block(summary: dict) -> list[str]:

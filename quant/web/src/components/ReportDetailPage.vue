@@ -28,6 +28,9 @@ const summary = computed(() => report.value?.watchlistSummary || null)
 const maPositions = computed(() => report.value?.maPositions?.items || [])
 // 快照不可用时不能显示「今日无到线」：那是「算过了，一条都没有」，与「算不出来」是两件事
 const maUnavailable = computed(() => Boolean(report.value?.maPositions?.unavailable))
+// 交易计划区块（10 号票）：与推送正文同源，旧日报没有这两个字段时按空列表处理
+const planAlerts = computed(() => report.value?.planAlerts || [])
+const holdingPlans = computed(() => report.value?.holdingPlans || [])
 
 // 行业异动：与推送同源（`content.industryMoves`），页面只多给成交额占比与有效样本
 const movesBlock = computed(() => report.value?.industryMoves || null)
@@ -99,6 +102,59 @@ function summaryText(value) {
   return parts.join(' · ')
 }
 
+function planActionLabel(item) {
+  return item.action === 'exit' ? '离场提醒' : '入场提醒'
+}
+
+function planSummary(item) {
+  if (item.summary) return item.summary
+  return (item.conditions || [])
+    .map((condition) => condition.label || '')
+    .filter(Boolean)
+    .join('；')
+}
+
+function planLevelsText(item) {
+  const levels = item.levels || []
+  if (levels.length) {
+    return levels
+      .map((level) => {
+        const label = level.label || level.name || (Number.isInteger(level.index) ? `第 ${level.index + 1} 档` : '档位')
+        const parts = [label]
+        if (level.price !== null && level.price !== undefined) parts.push(Number(level.price).toFixed(2))
+        if (level.shares !== null && level.shares !== undefined) parts.push(`${level.shares} 股`)
+        return parts.join(' ')
+      })
+      .join(' / ')
+  }
+  const parts = []
+  const fields = [
+    ['entryRef', '入场参考'],
+    ['initialStop', '初始止损'],
+    ['trailingLine', '移动止盈线'],
+    ['targetPrice', '+1R 目标'],
+  ]
+  for (const [key, label] of fields) {
+    const value = item[key]
+    if (value !== null && value !== undefined) parts.push(`${label} ${Number(value).toFixed(2)}`)
+  }
+  return parts.join(' / ')
+}
+
+function planHoldingAsOf(item) {
+  if (!item.holdingsAsOf) return ''
+  return `持仓数据截至 ${item.holdingsAsOf}${item.holdingsStale ? '（陈旧）' : ''}`
+}
+
+function holdingCostText(item) {
+  if (!item.holdingsSynced || item.cost === null || item.cost === undefined) return '—'
+  return `${Number(item.cost).toFixed(4)} 元`
+}
+
+function signedPct(value) {
+  return `${Number(value) >= 0 ? '+' : ''}${Number(value).toFixed(2)}%`
+}
+
 onMounted(() => {
   load()
   loadGlossaryTerms()
@@ -134,6 +190,41 @@ onMounted(() => {
     </p>
 
     <div v-if="report" class="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>计划提醒（{{ planAlerts.length }}）</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ul v-if="planAlerts.length" class="divide-y">
+            <li
+              v-for="item in planAlerts"
+              :key="item.id ?? `${item.planId}-${item.action}`"
+              class="py-2.5 text-sm first:pt-0 last:pb-0"
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <Badge :variant="item.action === 'exit' ? 'warning' : 'default'">
+                  {{ planActionLabel(item) }}
+                </Badge>
+                <span class="w-24 font-mono text-xs text-muted-foreground">{{ item.code }}</span>
+                <span class="font-medium">{{ item.name || '—' }}</span>
+                <span class="text-muted-foreground">{{ item.templateLabel || item.template || '—' }}</span>
+                <Badge :variant="item.pushed ? 'success' : 'secondary'">
+                  {{ item.pushed ? '已推送' : '未推送' }}
+                </Badge>
+              </div>
+              <p v-if="planSummary(item)" class="mt-1 text-muted-foreground">{{ planSummary(item) }}</p>
+              <p class="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                <span v-if="planLevelsText(item)">
+                  关键价位 {{ planLevelsText(item) }}{{ item.priceBasis ? `（${item.priceBasis}）` : '' }}
+                </span>
+                <span v-if="planHoldingAsOf(item)">{{ planHoldingAsOf(item) }}</span>
+              </p>
+            </li>
+          </ul>
+          <p v-else class="text-sm text-muted-foreground">今日无计划提醒。</p>
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>触发清单（{{ report.triggers.length }}）</CardTitle>
@@ -184,6 +275,50 @@ onMounted(() => {
             均线数据不可用（当日行情未就绪），本次日报未能计算到线。
           </p>
           <p v-else class="text-sm text-muted-foreground">今日无到线。</p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>持有中计划（{{ holdingPlans.length }}）</CardTitle>
+            <span v-if="holdingPlans.length" class="text-xs text-muted-foreground">
+              成本来自持仓快照；最新收盘与止损 / 止盈线为后复权口径
+            </span>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <ul v-if="holdingPlans.length" class="divide-y">
+            <li
+              v-for="item in holdingPlans"
+              :key="item.planId"
+              class="py-2.5 text-sm first:pt-0 last:pb-0"
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="w-24 font-mono text-xs text-muted-foreground">{{ item.code }}</span>
+                <span class="min-w-[90px] flex-1 truncate font-medium">{{ item.name || '—' }}</span>
+                <span class="text-muted-foreground">{{ item.templateLabel || item.template || '—' }}</span>
+                <Badge :variant="item.exitTriggered ? 'warning' : 'secondary'">
+                  {{ item.exitTriggered ? '已触发离场（待确认）' : '离场条件未触发' }}
+                </Badge>
+                <Badge v-if="!item.holdingsSynced" variant="warning">尚未同步持仓</Badge>
+                <Badge v-else-if="item.holdingsStale" variant="warning">
+                  持仓数据截至 {{ item.holdingsAsOf }}
+                </Badge>
+                <Badge v-else-if="!item.inSnapshot" variant="warning">快照中未找到该持仓</Badge>
+              </div>
+              <p class="mt-1 flex flex-wrap gap-x-3 font-mono text-xs text-muted-foreground">
+                <span>入场 {{ item.entryDate || '—' }}</span>
+                <span>成本 {{ holdingCostText(item) }}</span>
+                <span>
+                  最新收盘 {{ item.latestClose == null ? '—' : Number(item.latestClose).toFixed(2) }}
+                </span>
+                <span v-if="item.stopDistancePct != null">距止损 {{ signedPct(item.stopDistancePct) }}</span>
+                <span v-if="item.targetDistancePct != null">距止盈 {{ signedPct(item.targetDistancePct) }}</span>
+              </p>
+            </li>
+          </ul>
+          <p v-else class="text-sm text-muted-foreground">当前没有持有中的计划。</p>
         </CardContent>
       </Card>
 

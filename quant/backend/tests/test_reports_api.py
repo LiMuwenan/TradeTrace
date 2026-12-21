@@ -271,7 +271,7 @@ def test_silent_report_says_zero_counts_explicitly(local_settings, tmp_path):
 
     messages = notify.report_messages(content)
     assert [message["name"] for message in messages] == ["观察条"]
-    assert "触发 0 / 接近 0" in messages[0]["text"]
+    assert "计划 0 / 触发 0 / 接近 0" in messages[0]["text"]
 
 
 def test_watch_subject_names_the_message_while_the_body_carries_the_counts(
@@ -285,5 +285,5 @@ def test_watch_subject_names_the_message_while_the_body_carries_the_counts(
     messages = {message["name"]: message for message in notify.report_messages(content)}
     assert messages["行动条"]["subject"] == f"{rows[-1]['date']} 收盘日报"
     assert messages["观察条"]["subject"] == f"{rows[-1]['date']} 收盘日报 · 均线与自选"
-    assert "触发 1 / 接近 1" in messages["观察条"]["text"]
+    assert "计划 0 / 触发 1 / 接近 1" in messages["观察条"]["text"]
     assert "触发（1 条）" in messages["行动条"]["text"]

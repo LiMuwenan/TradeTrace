@@ -99,6 +99,10 @@ onMounted(load)
 
           <div class="flex items-center gap-6 text-sm">
             <div class="text-right">
+              <p class="text-xs text-muted-foreground">计划提醒</p>
+              <p class="mt-0.5 font-mono font-medium">{{ item.planAlertCount ?? 0 }}</p>
+            </div>
+            <div class="text-right">
               <p class="text-xs text-muted-foreground">触发</p>
               <p class="mt-0.5 font-mono font-medium">{{ item.triggerCount }}</p>
             </div>
