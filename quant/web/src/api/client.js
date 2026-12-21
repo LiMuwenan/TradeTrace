@@ -334,6 +334,14 @@ export function confirmPlanExit(id) {
   return request(`/plans/${id}/exit/confirm`, { method: 'POST' })
 }
 
+/** 网格格位手动修正：改回未成交（false）或补记成交（true），不产生推送。 */
+export function fixGridLevel(id, level, filled) {
+  return request(`/plans/${id}/grid-levels/${level}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ filled }),
+  })
+}
+
 export function cancelPlan(id) {
   return request(`/plans/${id}/cancel`, { method: 'POST' })
 }

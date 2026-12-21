@@ -28,6 +28,7 @@ export const REASON_LABELS = {
   newCycle: '新周期开始',
   expired: '到期未入场',
   cancelled: '用户取消',
+  grid: '网格成交激活',
   completed: '突破上沿清仓',
   breakout: '跌破下沿清仓',
 }
@@ -191,6 +192,17 @@ export function formatParamValue(spec, value) {
 export const GRID_LEVEL_STATUS_LABELS = {
   pending_buy: '待买',
   bought_wait_sell: '已买待卖',
+}
+
+export const GRID_BREAKOUT_LABELS = {
+  stop_add: '破下沿只停止加仓',
+  stop_and_clear: '停止加仓并在再跌 X% 时清仓',
+  clear_on_break: '破下沿清仓',
+}
+
+export function gridBreakoutVariantLabel(variant) {
+  if (!variant) return '—'
+  return GRID_BREAKOUT_LABELS[variant] || variant
 }
 
 export function gridLevelStatusLabel(status) {

@@ -54,6 +54,9 @@ REASON_SNAPSHOT = "snapshot"
 REASON_NEW_CYCLE = "newCycle"
 REASON_EXPIRED = "expired"
 REASON_CANCELLED = "cancelled"
+REASON_GRID = "grid"
+REASON_COMPLETED = "completed"
+REASON_BREAKOUT = "breakout"
 
 EVENT_ENTRY_ALERT = "entry_alert"
 EVENT_EXIT_ALERT = "exit_alert"
@@ -658,6 +661,74 @@ def confirm_exit(
     return get_plan(settings, plan_id, names=names, expire=False)
 
 
+def fix_grid_level(
+    settings: Settings,
+    plan_id: int,
+    *,
+    level: object,
+    filled: object,
+    names: dict[str, str] | None = None,
+) -> dict:
+    """格位手动修正：网格计划运行期间改回未成交或补记成交；不产生推送、不占额度。"""
+    if isinstance(level, bool) or not isinstance(level, int) or level < 1:
+        raise PlanValidationError("档位编号应为正整数")
+    if not isinstance(filled, bool):
+        raise PlanValidationError("filled 必须是布尔值")
+    dates = _load_trading_dates(settings)
+    today = _today(settings).isoformat()
+    now = now_iso(settings.timezone)
+    _expire_due(settings, as_of=today, trading_dates=dates)
+
+    with plan_store.write_tx(settings.meta_dir, settings.timezone) as conn:
+        plan = plan_store.get_plan(conn, plan_id)
+        if plan is None:
+            raise PlanNotFoundError(f"交易计划不存在：{plan_id}")
+        spec = plan_templates.get_template(plan["template"])
+        if not spec or spec["type"] != plan_templates.TEMPLATE_TYPE_GRID:
+            raise PlanConflictError("仅网格计划支持格位修正")
+        if plan["status"] not in (STATUS_PENDING, STATUS_HOLDING):
+            label = STATUS_LABELS.get(plan["status"], plan["status"])
+            raise PlanConflictError(f"当前状态为「{label}」，不能修正格位")
+        grid_raw = plan["grid"]
+        if not grid_raw or not grid_raw.get("levels"):
+            raise PlanConflictError("该网格计划没有可修正的档位台账")
+        try:
+            updated_grid, changed, level_data = grid_service.apply_manual_level_fix(
+                grid_raw, level, filled
+            )
+        except KeyError as exc:
+            raise PlanValidationError(f"网格计划不存在第 {level} 档") from exc
+
+        if plan["status"] == STATUS_PENDING and filled:
+            plan_store.transition_plan(
+                conn,
+                plan_id,
+                from_status=STATUS_PENDING,
+                to_status=STATUS_HOLDING,
+                status_reason=REASON_MANUAL,
+                updated_at=now,
+                entry_date=today,
+                entry_source=REASON_MANUAL,
+            )
+            changed = True
+        if changed:
+            plan_store.update_grid(conn, plan_id, updated_grid, now)
+            plan_store.insert_event(
+                conn,
+                plan_id=plan_id,
+                trade_date=today,
+                event_type=EVENT_GRID_LEVEL_FIX,
+                payload={
+                    "level": int(level),
+                    "filled": filled,
+                    "status": level_data["status"],
+                    "heldShares": int(level_data.get("heldShares") or 0),
+                },
+                created_at=now,
+            )
+    return get_plan(settings, plan_id, names=names, expire=False)
+
+
 def cancel_plan(
     settings: Settings,
     plan_id: int,
@@ -821,7 +892,14 @@ def _detail(
     holdings_view = _holdings_view(settings, plan)
     exit_events = [event for event in events if event["event_type"] == EVENT_EXIT_ALERT]
     exit_event = exit_events[-1] if exit_events else None
-    exit_triggered = exit_event is not None and plan["status"] == STATUS_HOLDING
+    exit_action = (
+        (exit_event.get("payload") or {}).get("action") if exit_event else None
+    )
+    exit_triggered = (
+        exit_event is not None
+        and plan["status"] == STATUS_HOLDING
+        and exit_action in (None, "exit")
+    )
     hints = _plan_hints(plan, holdings_view)
     if exit_triggered:
         hints.append("已触发离场（待确认）")

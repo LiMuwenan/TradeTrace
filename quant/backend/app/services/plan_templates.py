@@ -346,6 +346,26 @@ TEMPLATES: dict[str, dict] = {
                 step=0.1,
                 help_text="格距 = k × ATR(14)，自下沿起等距向上排档；格数超出 4–12 格时调整该系数",
             ),
+            _param(
+                "breakoutVariant",
+                "破网变体",
+                "enum",
+                grid_rules.GRID_BREAKOUT_STOP_ADD,
+                help_text="收盘跌破下沿后的处理：只停止加仓 / 停止加仓并在再跌 X% 时清仓 / 破下沿清仓",
+                options=grid_rules.GRID_BREAKOUT_VARIANTS,
+                option_labels=grid_rules.GRID_BREAKOUT_VARIANT_LABELS,
+            ),
+            _param(
+                "breakoutDropPct",
+                "破网再跌清仓比例 X",
+                "number",
+                grid_rules.GRID_BREAKOUT_DEFAULT_DROP_PCT,
+                unit="%",
+                minimum=0.5,
+                maximum=50.0,
+                step=0.5,
+                help_text="变体为停止加仓并在再跌 X% 时清仓时生效：收盘跌破下沿 ×（1 − X%）清仓",
+            ),
         ],
         "calibration": _uncalibrated(),
     },
@@ -423,12 +443,51 @@ def _validate_value(spec: dict, value: object) -> object:
     return number
 
 
+_GRID_PARAM_ALIASES = {
+    "breakoutMode": "breakoutVariant",
+    "breakoutRule": "breakoutVariant",
+    "breakdownAction": "breakoutVariant",
+    "breakdownVariant": "breakoutVariant",
+    "breakoutClearPct": "breakoutDropPct",
+    "breakoutExtraDropPct": "breakoutDropPct",
+    "breakdownClearPct": "breakoutDropPct",
+    "extraDropPct": "breakoutDropPct",
+}
+_GRID_VARIANT_ALIASES = {
+    "stop": grid_rules.GRID_BREAKOUT_STOP_ADD,
+    "stop_adding": grid_rules.GRID_BREAKOUT_STOP_ADD,
+    "stop_add_only": grid_rules.GRID_BREAKOUT_STOP_ADD,
+    "stop_clear": grid_rules.GRID_BREAKOUT_STOP_AND_CLEAR,
+    "stop_then_clear": grid_rules.GRID_BREAKOUT_STOP_AND_CLEAR,
+    "stop_add_and_clear": grid_rules.GRID_BREAKOUT_STOP_AND_CLEAR,
+    "clear": grid_rules.GRID_BREAKOUT_CLEAR_ON_BREAK,
+    "clear_at_break": grid_rules.GRID_BREAKOUT_CLEAR_ON_BREAK,
+    "breakout_clear": grid_rules.GRID_BREAKOUT_CLEAR_ON_BREAK,
+}
+
+
 def resolve_params(template: dict, overrides: object) -> dict:
     """补全默认值并校验参数；未知参数、类型不符、越界都抛 `ValueError`（消息可展示）。"""
     if overrides is None:
         overrides = {}
     if not isinstance(overrides, dict):
         raise ValueError("params 必须是对象")
+
+    if template.get("id") == GRID:
+        translated = {
+            key: value
+            for key, value in overrides.items()
+            if key not in _GRID_PARAM_ALIASES
+        }
+        for key, value in overrides.items():
+            canonical = _GRID_PARAM_ALIASES.get(key)
+            if canonical and canonical not in translated:
+                translated[canonical] = value
+        overrides = translated
+        if isinstance(overrides.get("breakoutVariant"), str):
+            overrides["breakoutVariant"] = _GRID_VARIANT_ALIASES.get(
+                overrides["breakoutVariant"], overrides["breakoutVariant"]
+            )
 
     specs = {spec["name"]: spec for spec in template["params"]}
     unknown = sorted(set(overrides) - set(specs))

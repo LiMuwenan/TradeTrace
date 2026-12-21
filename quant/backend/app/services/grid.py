@@ -64,6 +64,22 @@ GRID_LEVEL_STATUS_LABELS = {
     GRID_LEVEL_BOUGHT_WAIT_SELL: "已买待卖",
 }
 
+# 破网变体（09 号票；默认值等待 01 / 12 回测校准后回写）
+GRID_BREAKOUT_STOP_ADD = "stop_add"
+GRID_BREAKOUT_STOP_AND_CLEAR = "stop_and_clear"
+GRID_BREAKOUT_CLEAR_ON_BREAK = "clear_on_break"
+GRID_BREAKOUT_VARIANTS = (
+    GRID_BREAKOUT_STOP_ADD,
+    GRID_BREAKOUT_STOP_AND_CLEAR,
+    GRID_BREAKOUT_CLEAR_ON_BREAK,
+)
+GRID_BREAKOUT_VARIANT_LABELS = {
+    GRID_BREAKOUT_STOP_ADD: "破下沿只停止加仓",
+    GRID_BREAKOUT_STOP_AND_CLEAR: "停止加仓并在再跌 X% 时清仓",
+    GRID_BREAKOUT_CLEAR_ON_BREAK: "破下沿清仓",
+}
+GRID_BREAKOUT_DEFAULT_DROP_PCT = 5.0
+
 _STORAGE_KEYS = (
     "priceBasis",
     "asOfDate",
@@ -553,3 +569,157 @@ def compute_grid(
 def storage_payload(grid: dict) -> dict:
     """从计算/预览结果中取出落库的档位与初始格位台账（全部待买）。"""
     return {key: copy.deepcopy(grid.get(key)) for key in _STORAGE_KEYS}
+
+
+# --- 运行态格位台账（09 号票） ---------------------------------------------
+
+_EPS = 1e-9
+
+
+def ensure_ledger(grid: dict) -> dict:
+    """补齐运行态字段：挂单列表、待买边沿、破网状态。
+
+    建档时只落静态档位与初始格位；`buyArmed` 首次求值时按建计划现价与
+    首个买入档初始化：低于现价的档位视为「等待下跌触档」，高于现价的档位
+    视为未站上（不触发），现价恰好落档的首个买入档允许建计划当日触发。
+    """
+    if not isinstance(grid.get("pendingOrders"), list):
+        grid["pendingOrders"] = []
+    armed = grid.get("buyArmed")
+    if not isinstance(armed, dict):
+        armed = {}
+        grid["buyArmed"] = armed
+    current = _finite(grid.get("currentPrice"))
+    first_buy = grid.get("firstBuyLevel")
+    for level in grid.get("levels") or []:
+        key = str(level.get("level"))
+        if key in armed and armed[key] is not None:
+            continue
+        price = _finite(level.get("price"))
+        if price is None or current is None:
+            armed[key] = level.get("status") == GRID_LEVEL_PENDING_BUY
+        elif price < current - _EPS:
+            armed[key] = True
+        elif abs(price - current) <= _EPS and level.get("level") == first_buy:
+            armed[key] = True
+        else:
+            armed[key] = False
+    if "breakoutState" not in grid:
+        grid["breakoutState"] = None
+    return grid
+
+
+def find_level(grid: dict, level_number: int) -> dict | None:
+    for item in grid.get("levels") or []:
+        if int(item.get("level")) == int(level_number):
+            return item
+    return None
+
+
+def set_level_status(level: dict, status: str, held_shares: int | None = None) -> None:
+    level["status"] = status
+    level["statusLabel"] = GRID_LEVEL_STATUS_LABELS.get(status, status)
+    if held_shares is not None:
+        level["heldShares"] = int(held_shares)
+
+
+def next_sell_target(grid: dict, level_number: int) -> tuple[float, int | None] | None:
+    """L_i 买入的一份在 L_{i+1} 卖出；最后一档以触顶线（上沿）为卖出目标。"""
+    levels = sorted(grid.get("levels") or [], key=lambda item: int(item["level"]))
+    index = next(
+        (
+            position
+            for position, item in enumerate(levels)
+            if int(item.get("level")) == int(level_number)
+        ),
+        None,
+    )
+    if index is None:
+        return None
+    if index + 1 < len(levels):
+        nxt = levels[index + 1]
+        price = _finite(nxt.get("price"))
+        return None if price is None else (price, int(nxt["level"]))
+    upper = _finite(grid.get("upper"))
+    return None if upper is None else (upper, None)
+
+
+def can_buy_new_level(grid: dict) -> bool:
+    """是否还有可买档位与剩余计划资金（满格 / 资金用尽后只留卖出提醒）。"""
+    levels = grid.get("levels") or []
+    pending = [
+        item
+        for item in levels
+        if item.get("status") == GRID_LEVEL_PENDING_BUY
+        and int(item.get("shares") or 0) > 0
+    ]
+    if not pending:
+        return False
+    total_budget = _finite(grid.get("totalBudget"))
+    if total_budget is None:
+        return True
+    spent = 0.0
+    for item in levels:
+        if item.get("status") == GRID_LEVEL_BOUGHT_WAIT_SELL:
+            spent += int(item.get("heldShares") or 0) * float(item.get("price") or 0)
+    for order in grid.get("pendingOrders") or []:
+        if order.get("action") == "buy":
+            spent += int(order.get("shares") or 0) * float(order.get("price") or 0)
+    return spent < total_budget - 1e-6
+
+
+def clear_all_holdings(grid: dict) -> list[dict]:
+    """清掉台账中剩余持仓并撤掉全部挂单，返回被清掉的档位（供离场提醒载荷）。"""
+    ensure_ledger(grid)
+    cleared: list[dict] = []
+    for item in grid.get("levels") or []:
+        held = int(item.get("heldShares") or 0)
+        if item.get("status") == GRID_LEVEL_BOUGHT_WAIT_SELL or held > 0:
+            shares = held or int(item.get("shares") or 0)
+            cleared.append(
+                {
+                    "level": int(item.get("level")),
+                    "label": f"第 {int(item.get('level'))} 档",
+                    "price": _round(item.get("price")),
+                    "shares": shares,
+                    "action": "sell",
+                }
+            )
+            set_level_status(item, GRID_LEVEL_PENDING_BUY, 0)
+        grid["buyArmed"][str(item.get("level"))] = False
+    grid["pendingOrders"] = []
+    return cleared
+
+
+def apply_manual_level_fix(
+    grid: dict, level_number: int, filled: bool
+) -> tuple[dict, bool, dict]:
+    """手动改回未成交 / 补记成交：只改本地台账，不产生推送、不重复占额度。"""
+    updated = copy.deepcopy(grid)
+    ensure_ledger(updated)
+    level = find_level(updated, level_number)
+    if level is None:
+        raise KeyError(level_number)
+    orders = updated.get("pendingOrders") or []
+    if filled:
+        target_shares = int(level.get("shares") or 0)
+        set_level_status(level, GRID_LEVEL_BOUGHT_WAIT_SELL, target_shares)
+        updated["pendingOrders"] = [
+            order
+            for order in orders
+            if not (
+                order.get("action") == "buy"
+                and int(order.get("level") or 0) == int(level_number)
+            )
+        ]
+        updated["buyArmed"][str(level_number)] = False
+    else:
+        set_level_status(level, GRID_LEVEL_PENDING_BUY, 0)
+        updated["pendingOrders"] = [
+            order
+            for order in orders
+            if int(order.get("level") or 0) != int(level_number)
+        ]
+        updated["buyArmed"][str(level_number)] = True
+    changed = updated != grid
+    return updated, changed, level

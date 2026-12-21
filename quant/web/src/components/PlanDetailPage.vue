@@ -9,6 +9,7 @@ import {
   confirmPlanExit,
   fetchPlan,
   fetchWatchlist,
+  fixGridLevel,
 } from '../api/client'
 import {
   ENTRY_EDGE_LABELS,
@@ -22,6 +23,7 @@ import {
   findTemplate,
   formatGridPrice,
   formatParamValue,
+  gridBreakoutVariantLabel,
   gridLevelStatusLabel,
   gridLevelStatusVariant,
   loadPlanTemplates,
@@ -155,9 +157,28 @@ const events = computed(() => [...(plan.value?.events || [])].reverse())
 
 const grid = computed(() => plan.value?.grid || null)
 const gridLevels = computed(() => grid.value?.levels || [])
+const gridHeldShares = computed(() =>
+  gridLevels.value.reduce((sum, level) => sum + Number(level.heldShares || 0), 0)
+)
+const gridBoughtLevels = computed(
+  () => gridLevels.value.filter((level) => level.status === 'bought_wait_sell').length
+)
+const gridCanFix = computed(
+  () => Boolean(plan.value) && (plan.value.status === 'holding' || plan.value.status === 'pending')
+)
+const gridBreakoutState = computed(() => grid.value?.breakoutState || null)
 const gridRows = computed(() => {
   const item = grid.value
   if (!item) return []
+  const params = plan.value?.params || {}
+  const breakout = gridBreakoutState.value
+  let breakoutText = '正常'
+  if (breakout?.active) {
+    const parts = [`${breakout.date || '—'} 跌破下沿`]
+    if (breakout.cleared) parts.push('已清仓')
+    else parts.push('停止加仓')
+    breakoutText = parts.join(' · ')
+  }
   return [
     { label: '上沿（触顶线）', value: formatGridPrice(item.upper) },
     { label: '下沿', value: formatGridPrice(item.lower) },
@@ -192,6 +213,15 @@ const gridRows = computed(() => {
           ? `${item.perLevelPct}%`
           : '—',
     },
+    {
+      label: '已买档位 / 已买份数',
+      value: `${gridBoughtLevels.value} 档 / ${gridHeldShares.value} 股`,
+    },
+    {
+      label: '破网变体',
+      value: gridBreakoutVariantLabel(params.breakoutVariant),
+    },
+    { label: '破网状态', value: breakoutText },
     { label: '数据截至', value: item.asOfDate || '—' },
   ]
 })
@@ -309,6 +339,25 @@ async function submitCancel() {
     plan.value = updated
     confirmCancelOpen.value = false
     notice.value = '已取消计划，计划转为已失效'
+  } catch (err) {
+    actionError.value = err.message
+  } finally {
+    busyAction.value = ''
+  }
+}
+
+async function fixLevel(level, filled) {
+  if (!plan.value || busyAction.value) return
+  const key = `grid-${level.level}-${filled ? 'fill' : 'unfill'}`
+  busyAction.value = key
+  actionError.value = ''
+  notice.value = ''
+  try {
+    const updated = await fixGridLevel(plan.value.id, level.level, filled)
+    plan.value = updated
+    notice.value = filled
+      ? `已补记第 ${level.level} 档成交`
+      : `已将第 ${level.level} 档改回未成交`
   } catch (err) {
     actionError.value = err.message
   } finally {
@@ -551,7 +600,8 @@ onMounted(() => {
                   <th class="px-3 py-2 font-medium">价位（{{ grid.priceBasis || '后复权' }}）</th>
                   <th class="px-3 py-2 font-medium">每档股数</th>
                   <th class="px-3 py-2 font-medium">格位状态</th>
-                  <th class="px-3 py-2 font-medium">已持有股数</th>
+                  <th class="px-3 py-2 font-medium">已买份数</th>
+                  <th class="px-3 py-2 font-medium">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -579,6 +629,35 @@ onMounted(() => {
                     </Badge>
                   </td>
                   <td class="px-3 py-2">{{ level.heldShares ?? 0 }} 股</td>
+                  <td class="px-3 py-2">
+                    <Button
+                      v-if="gridCanFix && level.status === 'pending_buy'"
+                      variant="outline"
+                      size="sm"
+                      :disabled="busyAction !== ''"
+                      @click="fixLevel(level, true)"
+                    >
+                      <Loader2
+                        v-if="busyAction === `grid-${level.level}-fill`"
+                        class="h-3.5 w-3.5 animate-spin"
+                      />
+                      补记成交
+                    </Button>
+                    <Button
+                      v-else-if="gridCanFix && level.status === 'bought_wait_sell'"
+                      variant="outline"
+                      size="sm"
+                      :disabled="busyAction !== ''"
+                      @click="fixLevel(level, false)"
+                    >
+                      <Loader2
+                        v-if="busyAction === `grid-${level.level}-unfill`"
+                        class="h-3.5 w-3.5 animate-spin"
+                      />
+                      改回未成交
+                    </Button>
+                    <span v-else class="text-xs text-muted-foreground">—</span>
+                  </td>
                 </tr>
               </tbody>
             </table>

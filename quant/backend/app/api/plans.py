@@ -32,6 +32,10 @@ class EntryConfirmRequest(BaseModel):
     entryDate: str
 
 
+class GridLevelFixRequest(BaseModel):
+    filled: bool
+
+
 @router.get("/plans/templates")
 def list_templates() -> dict:
     return ok(plans_service.list_templates())
@@ -129,6 +133,27 @@ def confirm_exit(request: Request, plan_id: int) -> dict:
             plan_id,
             names=request.app.state.stock_names.names(),
         )
+    except PlanNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PlanConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return ok(data)
+
+
+@router.patch("/plans/{plan_id}/grid-levels/{level}")
+def fix_grid_level(
+    request: Request, plan_id: int, level: int, payload: GridLevelFixRequest
+) -> dict:
+    try:
+        data = plans_service.fix_grid_level(
+            request.app.state.settings,
+            plan_id,
+            level=level,
+            filled=payload.filled,
+            names=request.app.state.stock_names.names(),
+        )
+    except PlanValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except PlanNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PlanConflictError as exc:

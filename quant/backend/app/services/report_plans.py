@@ -66,10 +66,7 @@ def build_sections(
             conn, status=plans_service.STATUS_HOLDING
         )
         exit_triggered = {
-            plan["id"]: plan_store.latest_event(
-                conn, plan["id"], plans_service.EVENT_EXIT_ALERT
-            )
-            is not None
+            plan["id"]: _exit_alert_triggered(conn, plan)
             for plan in holding_rows
         }
     finally:
@@ -80,6 +77,15 @@ def build_sections(
             settings, holding_rows, trade_date, name_map, exit_triggered
         ),
     }
+
+
+def _exit_alert_triggered(conn, plan: dict) -> bool:
+    """只有 action 为 exit 的离场提醒才算「已触发离场（待确认）」；网格卖出提醒不算。"""
+    event = plan_store.latest_event(conn, plan["id"], plans_service.EVENT_EXIT_ALERT)
+    if event is None:
+        return False
+    action = (event.get("payload") or {}).get("action")
+    return action in (None, "exit")
 
 
 # --- 计划提醒 ---------------------------------------------------------------
@@ -111,7 +117,7 @@ def _alert_item(row, names: dict[str, str]) -> dict:
         "exit"
         if row["event_type"] == plans_service.EVENT_EXIT_ALERT
         else "entry"
-    )
+    )  # 网格卖出提醒在 payload 里记为 sell，清仓 / 波段离场记为 exit
     conditions = [
         item for item in (payload.get("conditions") or []) if isinstance(item, dict)
     ]

@@ -113,7 +113,12 @@ def test_grid_preview_computes_levels_and_capital_without_creating(
     assert data["template"] == "grid"
     assert data["templateLabel"] == "网格"
     assert data["templateType"] == "grid"
-    assert data["params"] == {"rangeWindow": 60, "atrMultiplier": 1.0}
+    assert data["params"] == {
+        "rangeWindow": 60,
+        "atrMultiplier": 1.0,
+        "breakoutVariant": "stop_add",
+        "breakoutDropPct": 5.0,
+    }
     assert data["planCapital"] == 20000.0
     grid = data["grid"]
     assert grid["ok"] is True
@@ -208,7 +213,12 @@ def test_grid_create_persists_levels_and_ledger_same_as_preview(client, local_se
     assert data["templateLabel"] == "网格"
     assert data["templateType"] == "grid"
     assert data["status"] == "pending"
-    assert data["params"] == {"rangeWindow": 60, "atrMultiplier": 1.0}
+    assert data["params"] == {
+        "rangeWindow": 60,
+        "atrMultiplier": 1.0,
+        "breakoutVariant": "stop_add",
+        "breakoutDropPct": 5.0,
+    }
     assert data["planCapital"] == 20000.0
     grid = data["grid"]
     for key in CORE_KEYS:

@@ -105,7 +105,12 @@ def test_templates_expose_three_swing_templates_with_defaults(client):
     grid = items["grid"]
     assert grid["type"] == "grid"
     assert grid["typeLabel"] == "网格"
-    assert grid["defaults"] == {"rangeWindow": 60, "atrMultiplier": 1.0}
+    assert grid["defaults"] == {
+        "rangeWindow": 60,
+        "atrMultiplier": 1.0,
+        "breakoutVariant": "stop_add",
+        "breakoutDropPct": 5.0,
+    }
 
     trend = items["trend_breakout"]["defaults"]
     assert trend["breakoutWindow"] == 60

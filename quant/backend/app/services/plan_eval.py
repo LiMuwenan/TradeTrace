@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import copy
 import logging
 import math
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.config import Settings
+from app.services import grid as grid_service
 from app.services import indicators, plan_templates
 from app.services import plans as plans_service
 from app.services.notify import Notifier, NullNotifier
@@ -331,8 +333,8 @@ def _no_price_limit(code: str, raw_series: list[dict], index: int) -> bool:
     return False
 
 
-def _bar_hits_limit_up(
-    code: str, raw_series: list[dict], index: int
+def _bar_hits_limit(
+    code: str, raw_series: list[dict], index: int, *, direction: str
 ) -> bool:
     bar = raw_series[index]
     if int(bar.get("tradestatus", 1)) != 1:
@@ -346,7 +348,23 @@ def _bar_hits_limit_up(
     is_st = bool(int(bar.get("isST") or 0))
     limit = _limit_pct(code, is_st)
     pct = (open_px - preclose) / preclose * 100
-    return pct >= limit - LIMIT_TOLERANCE
+    if direction == "up":
+        return pct >= limit - LIMIT_TOLERANCE
+    if direction == "down":
+        return pct <= -limit + LIMIT_TOLERANCE
+    return False
+
+
+def _bar_hits_limit_up(
+    code: str, raw_series: list[dict], index: int
+) -> bool:
+    return _bar_hits_limit(code, raw_series, index, direction="up")
+
+
+def _bar_hits_limit_down(
+    code: str, raw_series: list[dict], index: int
+) -> bool:
+    return _bar_hits_limit(code, raw_series, index, direction="down")
 
 
 def _entry_voided(
@@ -606,11 +624,15 @@ def _push_pending(
             continue
         used.add(key)
         spec = plan_templates.get_template(row["template"])
+        payload_action = (
+            row["payload"].get("action") if isinstance(row["payload"], dict) else None
+        )
         alert = {
             "kind": "plan",
             "id": int(row["id"]),
             "planId": int(row["plan_id"]),
-            "action": (
+            "action": payload_action
+            or (
                 "exit"
                 if row["event_type"] == plans_service.EVENT_EXIT_ALERT
                 else "entry"
@@ -645,6 +667,662 @@ def _push_pending(
         "failed": failed,
         "skipped": skipped,
     }
+
+
+# --- 网格计划每日求值与格位台账（09 号票） ---------------------------------
+
+_GRID_EPS = 1e-6
+_GRID_ACTION_LABELS = {
+    "entry": "入场提醒",
+    "sell": "卖出提醒",
+    "exit": "离场提醒",
+}
+
+
+def _grid_alert_base(
+    plan: dict,
+    spec: dict,
+    name: str,
+    trade_date: str,
+    holdings_ctx: dict | None,
+) -> dict:
+    return {
+        "action": "entry",
+        "code": plan["code"],
+        "name": name,
+        "template": plan["template"],
+        "templateLabel": spec["label"],
+        "tradeDate": trade_date,
+        "priceBasis": PRICE_BASIS,
+        "conditions": [],
+        "summary": "",
+        "levels": [],
+        **_holdings_payload_fields(holdings_ctx),
+    }
+
+
+def _build_grid_buy_payload(
+    plan: dict,
+    spec: dict,
+    name: str,
+    trade_date: str,
+    grid: dict,
+    close: float,
+    signals: list[dict],
+    holdings_ctx: dict | None,
+) -> dict:
+    conditions: list[dict] = []
+    levels: list[dict] = []
+    parts: list[str] = []
+    total = 0
+    for level in signals:
+        number = int(level["level"])
+        price = float(level["price"])
+        shares = int(level.get("shares") or 0)
+        total += shares
+        conditions.append(
+            {
+                "key": "grid_buy",
+                "level": number,
+                "label": f"次日开盘买入第 {number} 格",
+                "detail": (
+                    f"第 {number} 档 {price:.3f} 元，{shares} 股；"
+                    f"收盘 {close:.2f} ≤ 档位 {price:.2f}"
+                ),
+                "price": _round(price),
+                "shares": shares,
+            }
+        )
+        levels.append(
+            {
+                "level": number,
+                "label": f"第 {number} 档",
+                "price": _round(price),
+                "shares": shares,
+                "action": "buy",
+            }
+        )
+        parts.append(f"第 {number} 格 {shares} 股")
+    payload = _grid_alert_base(plan, spec, name, trade_date, holdings_ctx)
+    payload.update(
+        {
+            "action": "entry",
+            "conditions": conditions,
+            "summary": f"次日开盘买入{'、'.join(parts)}；合计 {total} 股",
+            "totalShares": total,
+            "levels": levels,
+            "tradeClose": _round(close),
+        }
+    )
+    return payload
+
+
+def _build_grid_sell_payload(
+    plan: dict,
+    spec: dict,
+    name: str,
+    trade_date: str,
+    grid: dict,
+    close: float,
+    signals: list[tuple[dict, float, int | None]],
+    holdings_ctx: dict | None,
+) -> dict:
+    conditions: list[dict] = []
+    levels: list[dict] = []
+    parts: list[str] = []
+    total = 0
+    for level, target_price, target_level in signals:
+        number = int(level["level"])
+        price = float(level["price"])
+        shares = int(level.get("heldShares") or level.get("shares") or 0)
+        total += shares
+        target_text = (
+            f"第 {target_level} 档 {target_price:.3f}"
+            if target_level is not None
+            else f"上沿 {target_price:.3f}"
+        )
+        conditions.append(
+            {
+                "key": "grid_sell",
+                "level": number,
+                "label": f"次日开盘卖出第 {number} 格对应的一份",
+                "detail": (
+                    f"第 {number} 档 {price:.3f} 元买入的一份，卖出目标 {target_text}；"
+                    f"收盘 {close:.2f} ≥ {target_price:.2f}"
+                ),
+                "price": _round(target_price),
+                "shares": shares,
+            }
+        )
+        levels.append(
+            {
+                "level": number,
+                "label": f"第 {number} 档",
+                "price": _round(price),
+                "targetPrice": _round(target_price),
+                "shares": shares,
+                "action": "sell",
+            }
+        )
+        parts.append(f"第 {number} 格对应的一份 {shares} 股")
+    payload = _grid_alert_base(plan, spec, name, trade_date, holdings_ctx)
+    payload.update(
+        {
+            "action": "sell",
+            "conditions": conditions,
+            "summary": f"次日开盘卖出{'、'.join(parts)}；合计 {total} 股",
+            "totalShares": total,
+            "levels": levels,
+            "tradeClose": _round(close),
+        }
+    )
+    return payload
+
+
+def _build_grid_exit_payload(
+    plan: dict,
+    spec: dict,
+    name: str,
+    trade_date: str,
+    grid: dict,
+    close: float,
+    *,
+    condition: dict,
+    cleared: list[dict],
+    summary: str,
+    holdings_ctx: dict | None,
+) -> dict:
+    payload = _grid_alert_base(plan, spec, name, trade_date, holdings_ctx)
+    payload.update(
+        {
+            "action": "exit",
+            "entryDate": plan.get("entry_date"),
+            "conditions": [condition],
+            "summary": summary,
+            "totalShares": sum(int(item.get("shares") or 0) for item in cleared),
+            "levels": cleared,
+            "tradeClose": _round(close),
+        }
+    )
+    return payload
+
+
+def _cleared_text(cleared: list[dict]) -> str:
+    if not cleared:
+        return "无剩余持仓"
+    shares = sum(int(item.get("shares") or 0) for item in cleared)
+    return f"清掉 {len(cleared)} 档共 {shares} 股"
+
+
+def _eval_grid_plan_day(
+    plan: dict,
+    spec: dict,
+    raw_series: list[dict],
+    raw_by_date: dict[str, dict],
+    trade_date: str,
+    name: str,
+    holdings_ctx: dict | None,
+) -> dict:
+    """单个网格计划在某交易日的求值：开盘推进挂单成交，收盘判定触档 / 收口。"""
+    original = plan.get("grid") or {}
+    if not original.get("levels") or not original.get("upper") or not original.get("lower"):
+        return {"evaluated": False}
+    if trade_date < plan["created_date"]:
+        return {"evaluated": False}
+    raw_today = raw_by_date.get(trade_date)
+    if raw_today is None:
+        return {"evaluated": False}
+    raw_index = next(
+        (
+            index
+            for index, row in enumerate(raw_series)
+            if str(row.get("date")) == trade_date
+        ),
+        None,
+    )
+    if raw_index is None or int(raw_today.get("tradestatus", 1)) != 1:
+        # 停牌或行情缺失：挂单顺延，不做收盘判定
+        return {"evaluated": False}
+
+    grid = copy.deepcopy(original)
+    grid_service.ensure_ledger(grid)
+    levels = grid["levels"]
+    armed = grid["buyArmed"]
+    orders = grid["pendingOrders"]
+    upper = _finite(grid.get("upper"))
+    lower = _finite(grid.get("lower"))
+    close = _finite(raw_today.get("adjClose"))
+    open_px = _finite(raw_today.get("open"))
+
+    events: list[dict] = []
+    transitions: list[dict] = []
+    voided = 0
+    fills = 0
+    edge_state: str | None = None
+    current_status = plan["status"]
+    effective_status = current_status
+
+    # --- 开盘：推进上一交易日到价提醒挂出的虚拟成交 ---------------------
+    remaining: list[dict] = []
+    buy_filled = False
+    for order in orders:
+        alert_date = str(order.get("alertDate") or "")
+        if alert_date >= trade_date or order.get("lastAttemptDate") == trade_date:
+            remaining.append(order)
+            continue
+        action = order.get("action")
+        level_number = int(order.get("level") or 0)
+        level = grid_service.find_level(grid, level_number)
+        if level is None:
+            continue
+        if action == "buy":
+            if _bar_hits_limit(plan["code"], raw_series, raw_index, direction="up"):
+                # 涨停买不进：本次信号作废、档位不变、边沿回 armed
+                armed[str(level_number)] = False
+                voided += 1
+                if current_status == plans_service.STATUS_PENDING:
+                    edge_state = "armed"
+                continue
+            if open_px is None:
+                remaining.append(order)
+                continue
+            grid_service.set_level_status(
+                level,
+                grid_service.GRID_LEVEL_BOUGHT_WAIT_SELL,
+                int(level.get("shares") or order.get("shares") or 0),
+            )
+            armed[str(level_number)] = False
+            fills += 1
+            buy_filled = True
+            continue
+        if action == "sell":
+            if open_px is None:
+                remaining.append(order)
+                continue
+            if _bar_hits_limit(plan["code"], raw_series, raw_index, direction="down"):
+                # 跌停卖不出：顺延到下一个可成交日开盘
+                order["lastAttemptDate"] = trade_date
+                remaining.append(order)
+                continue
+            grid_service.set_level_status(
+                level, grid_service.GRID_LEVEL_PENDING_BUY, 0
+            )
+            armed[str(level_number)] = False
+            fills += 1
+            continue
+    orders = remaining
+    grid["pendingOrders"] = orders
+
+    if current_status == plans_service.STATUS_PENDING and buy_filled:
+        effective_status = plans_service.STATUS_HOLDING
+        transitions.append(
+            {
+                "from": plans_service.STATUS_PENDING,
+                "to": plans_service.STATUS_HOLDING,
+                "reason": plans_service.REASON_GRID,
+                "entry_date": trade_date,
+                "entry_source": None,
+            }
+        )
+
+    # --- 收盘：突破 / 破网收口与触档提醒 ----------------------------------
+    if close is not None and effective_status == plans_service.STATUS_HOLDING:
+        if upper is not None and close > upper + _GRID_EPS:
+            cleared = grid_service.clear_all_holdings(grid)
+            orders = grid["pendingOrders"]
+            condition = {
+                "key": "grid_upper_breakout",
+                "label": f"收盘 {close:.2f} 突破上沿 {upper:.2f}，清掉剩余持仓",
+                "price": _round(upper),
+                "detail": (
+                    f"网格区间 {lower:.2f}–{upper:.2f}；"
+                    f"收盘 {close:.2f} > 上沿 {upper:.2f}"
+                ),
+            }
+            events.append(
+                {
+                    "trade_date": trade_date,
+                    "event_type": plans_service.EVENT_EXIT_ALERT,
+                    "payload": _build_grid_exit_payload(
+                        plan,
+                        spec,
+                        name,
+                        trade_date,
+                        grid,
+                        close,
+                        condition=condition,
+                        cleared=cleared,
+                        summary=(
+                            f"收盘突破上沿 {upper:.3f}，清掉剩余持仓"
+                            f"（{_cleared_text(cleared)}）"
+                        ),
+                        holdings_ctx=holdings_ctx,
+                    ),
+                }
+            )
+            transitions.append(
+                {
+                    "from": plans_service.STATUS_HOLDING,
+                    "to": plans_service.STATUS_EXITED,
+                    "reason": plans_service.REASON_COMPLETED,
+                    "ended": True,
+                }
+            )
+            effective_status = plans_service.STATUS_EXITED
+        elif lower is not None and close < lower - _GRID_EPS:
+            variant = str(
+                plan["params"].get("breakoutVariant")
+                or grid_service.GRID_BREAKOUT_STOP_ADD
+            )
+            drop_pct = float(
+                plan["params"].get(
+                    "breakoutDropPct", grid_service.GRID_BREAKOUT_DEFAULT_DROP_PCT
+                )
+            )
+            state = grid.get("breakoutState")
+            if not isinstance(state, dict) or not state.get("active"):
+                state = {
+                    "active": True,
+                    "variant": variant,
+                    "date": trade_date,
+                    "referencePrice": _round(lower),
+                    "dropPct": drop_pct,
+                    "cleared": False,
+                }
+                grid["breakoutState"] = state
+            should_clear = variant == grid_service.GRID_BREAKOUT_CLEAR_ON_BREAK
+            threshold: float | None = None
+            if variant == grid_service.GRID_BREAKOUT_STOP_AND_CLEAR:
+                threshold = lower * (1 - drop_pct / 100.0)
+                should_clear = close <= threshold + _GRID_EPS
+            if should_clear:
+                cleared = grid_service.clear_all_holdings(grid)
+                orders = grid["pendingOrders"]
+                if variant == grid_service.GRID_BREAKOUT_STOP_AND_CLEAR and threshold is not None:
+                    label = (
+                        f"收盘 {close:.2f} 跌破下沿 {lower:.2f} 后再跌超过 {drop_pct:g}%，清仓离场"
+                    )
+                    detail = (
+                        f"清仓阈值 {threshold:.3f}（下沿 {lower:.3f} ×（1 − {drop_pct:g}%）），"
+                        f"收盘 {close:.2f}"
+                    )
+                    summary = (
+                        f"收盘跌破下沿后触发再跌 {drop_pct:g}% 清仓（阈值 {threshold:.3f}），"
+                        f"清掉剩余持仓（{_cleared_text(cleared)}）"
+                    )
+                else:
+                    label = f"收盘 {close:.2f} 跌破下沿 {lower:.2f}，按破网变体清仓离场"
+                    detail = (
+                        f"破网变体：{grid_service.GRID_BREAKOUT_VARIANT_LABELS.get(variant, variant)}；"
+                        f"收盘 {close:.2f} < 下沿 {lower:.2f}"
+                    )
+                    summary = (
+                        f"收盘跌破下沿 {lower:.3f}，按破网变体清仓离场"
+                        f"（{_cleared_text(cleared)}）"
+                    )
+                condition = {
+                    "key": "grid_lower_breakout",
+                    "label": label,
+                    "price": _round(lower),
+                    "detail": detail,
+                }
+                events.append(
+                    {
+                        "trade_date": trade_date,
+                        "event_type": plans_service.EVENT_EXIT_ALERT,
+                        "payload": _build_grid_exit_payload(
+                            plan,
+                            spec,
+                            name,
+                            trade_date,
+                            grid,
+                            close,
+                            condition=condition,
+                            cleared=cleared,
+                            summary=summary,
+                            holdings_ctx=holdings_ctx,
+                        ),
+                    }
+                )
+                state["cleared"] = True
+                transitions.append(
+                    {
+                        "from": plans_service.STATUS_HOLDING,
+                        "to": plans_service.STATUS_EXITED,
+                        "reason": plans_service.REASON_BREAKOUT,
+                        "ended": True,
+                    }
+                )
+                effective_status = plans_service.STATUS_EXITED
+
+    def _collect_buy_signals() -> list[dict]:
+        signals: list[dict] = []
+        for level in reversed(levels):
+            if level.get("status") != grid_service.GRID_LEVEL_PENDING_BUY:
+                continue
+            price = _finite(level.get("price"))
+            if price is None:
+                continue
+            key = str(level.get("level"))
+            if close > price + _GRID_EPS:
+                if not armed.get(key):
+                    armed[key] = True
+                continue
+            if not armed.get(key):
+                continue
+            if any(
+                order.get("action") == "buy"
+                and int(order.get("level") or 0) == int(level["level"])
+                for order in orders
+            ):
+                continue
+            armed[key] = False
+            orders.append(
+                {
+                    "action": "buy",
+                    "level": int(level["level"]),
+                    "shares": int(level.get("shares") or 0),
+                    "price": _round(price),
+                    "alertDate": trade_date,
+                }
+            )
+            signals.append(level)
+        return signals
+
+    def _collect_sell_signals() -> list[tuple[dict, float, int | None]]:
+        signals: list[tuple[dict, float, int | None]] = []
+        pending_sell = {
+            int(order.get("level") or 0)
+            for order in orders
+            if order.get("action") == "sell"
+        }
+        for level in levels:
+            if level.get("status") != grid_service.GRID_LEVEL_BOUGHT_WAIT_SELL:
+                continue
+            held = int(level.get("heldShares") or 0)
+            if held <= 0:
+                continue
+            number = int(level["level"])
+            if number in pending_sell:
+                continue
+            target = grid_service.next_sell_target(grid, number)
+            if target is None:
+                continue
+            target_price, target_level = target
+            if close + _GRID_EPS < target_price:
+                continue
+            orders.append(
+                {
+                    "action": "sell",
+                    "level": number,
+                    "shares": held,
+                    "price": _round(level.get("price")),
+                    "targetPrice": _round(target_price),
+                    "targetLevel": target_level,
+                    "alertDate": trade_date,
+                }
+            )
+            pending_sell.add(number)
+            signals.append((level, target_price, target_level))
+        return signals
+
+    if close is not None and upper is not None and lower is not None:
+        if effective_status == plans_service.STATUS_HOLDING:
+            breakout = grid.get("breakoutState")
+            stopped = bool(isinstance(breakout, dict) and breakout.get("active"))
+            if not stopped and grid_service.can_buy_new_level(grid):
+                buy_signals = _collect_buy_signals()
+                if buy_signals:
+                    events.append(
+                        {
+                            "trade_date": trade_date,
+                            "event_type": plans_service.EVENT_ENTRY_ALERT,
+                            "payload": _build_grid_buy_payload(
+                                plan,
+                                spec,
+                                name,
+                                trade_date,
+                                grid,
+                                close,
+                                buy_signals,
+                                holdings_ctx,
+                            ),
+                        }
+                    )
+            sell_signals = _collect_sell_signals()
+            if sell_signals:
+                events.append(
+                    {
+                        "trade_date": trade_date,
+                        "event_type": plans_service.EVENT_EXIT_ALERT,
+                        "payload": _build_grid_sell_payload(
+                            plan,
+                            spec,
+                            name,
+                            trade_date,
+                            grid,
+                            close,
+                            sell_signals,
+                            holdings_ctx,
+                        ),
+                    }
+                )
+        elif effective_status == plans_service.STATUS_PENDING:
+            if close >= lower - _GRID_EPS and grid_service.can_buy_new_level(grid):
+                buy_signals = _collect_buy_signals()
+                if buy_signals:
+                    events.append(
+                        {
+                            "trade_date": trade_date,
+                            "event_type": plans_service.EVENT_ENTRY_ALERT,
+                            "payload": _build_grid_buy_payload(
+                                plan,
+                                spec,
+                                name,
+                                trade_date,
+                                grid,
+                                close,
+                                buy_signals,
+                                holdings_ctx,
+                            ),
+                        }
+                    )
+                    if current_status == plans_service.STATUS_PENDING:
+                        edge_state = "triggered"
+
+    grid["pendingOrders"] = orders
+    return {
+        "evaluated": True,
+        "grid": grid,
+        "changed": grid != original,
+        "events": events,
+        "transitions": transitions,
+        "voided": voided,
+        "fills": fills,
+        "edge_state": edge_state,
+    }
+
+
+def _evaluate_grid_plans(
+    settings: Settings,
+    trade_date: str,
+    active_plans: list[dict],
+    series_cache: dict[str, tuple[list[dict], list[dict], dict[str, dict]]],
+    names: dict[str, str],
+    holdings_ctx: dict | None,
+) -> dict:
+    """求值当日全部未结束网格计划，写回台账、状态迁移与计划事件。"""
+    summary = {
+        "evaluated": 0,
+        "entryAlerts": 0,
+        "exitAlerts": 0,
+        "voided": 0,
+        "fills": 0,
+    }
+    candidates: list[tuple[dict, dict]] = []
+    for plan in active_plans:
+        spec = plan_templates.get_template(plan["template"])
+        if not spec or spec["type"] != plan_templates.TEMPLATE_TYPE_GRID:
+            continue
+        cached = series_cache.get(plan["code"])
+        if cached is None:
+            continue
+        _bars, raw_series, raw_by_date = cached
+        result = _eval_grid_plan_day(
+            plan,
+            spec,
+            raw_series,
+            raw_by_date,
+            trade_date,
+            names.get(plan["code"], ""),
+            holdings_ctx,
+        )
+        if not result.get("evaluated"):
+            continue
+        summary["evaluated"] += 1
+        summary["voided"] += result["voided"]
+        summary["fills"] += result["fills"]
+        candidates.append((plan, result))
+    if not candidates:
+        return summary
+
+    now = now_iso(settings.timezone)
+    with plan_store.write_tx(settings.meta_dir, settings.timezone) as tx:
+        for plan, result in candidates:
+            if result["changed"]:
+                plan_store.update_grid(tx, plan["id"], result["grid"], now)
+            edge_state = result.get("edge_state")
+            if edge_state and edge_state != plan["entry_edge_state"]:
+                plan_store.set_entry_edge_state(tx, plan["id"], edge_state, now)
+            for step in result["transitions"]:
+                plan_store.transition_plan(
+                    tx,
+                    plan["id"],
+                    from_status=step["from"],
+                    to_status=step["to"],
+                    status_reason=step["reason"],
+                    updated_at=now,
+                    ended=bool(step.get("ended")),
+                    ended_at=now if step.get("ended") else None,
+                    entry_date=step.get("entry_date"),
+                    entry_source=step.get("entry_source"),
+                )
+            for event in result["events"]:
+                inserted = plan_store.insert_event(
+                    tx,
+                    plan_id=plan["id"],
+                    trade_date=event["trade_date"],
+                    event_type=event["event_type"],
+                    payload=event["payload"],
+                    created_at=now,
+                )
+                if not inserted:
+                    continue
+                if event["event_type"] == plans_service.EVENT_ENTRY_ALERT:
+                    summary["entryAlerts"] += 1
+                elif event["event_type"] == plans_service.EVENT_EXIT_ALERT:
+                    summary["exitAlerts"] += 1
+    return summary
 
 
 def _series_context(
@@ -838,6 +1516,15 @@ def evaluate_day(
                         elif action["kind"] == "exit":
                             exit_created += 1
 
+    grid_summary = _evaluate_grid_plans(
+        settings,
+        trade_date,
+        active_plans,
+        series_cache,
+        names,
+        holdings_ctx,
+    )
+
     conn = connect(settings.meta_dir, settings.timezone)
     try:
         push = _push_pending(conn, settings, trade_date, notifier, attempted_keys)
@@ -846,9 +1533,10 @@ def evaluate_day(
 
     return {
         "tradeDate": trade_date,
-        "evaluated": evaluated,
-        "entryAlerts": entry_created,
-        "exitAlerts": exit_created,
-        "voided": voided,
+        "evaluated": evaluated + grid_summary["evaluated"],
+        "entryAlerts": entry_created + grid_summary["entryAlerts"],
+        "exitAlerts": exit_created + grid_summary["exitAlerts"],
+        "voided": voided + grid_summary["voided"],
+        "gridFills": grid_summary["fills"],
         "push": push,
     }

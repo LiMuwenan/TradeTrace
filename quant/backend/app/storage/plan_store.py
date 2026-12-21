@@ -215,6 +215,16 @@ def set_entry_edge_state(
     )
 
 
+def update_grid(
+    conn: sqlite3.Connection, plan_id: int, grid: dict, updated_at: str
+) -> None:
+    """写回网格档位与格位台账（JSON）；不改状态机。"""
+    conn.execute(
+        "UPDATE trade_plan SET grid = ?, updated_at = ? WHERE id = ?",
+        (json.dumps(grid, ensure_ascii=False), updated_at, plan_id),
+    )
+
+
 def latest_event(
     conn: sqlite3.Connection, plan_id: int, event_type: str
 ) -> dict | None:

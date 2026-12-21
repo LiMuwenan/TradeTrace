@@ -301,7 +301,7 @@ def _alert_payload(alert: dict) -> dict:
 
 def plan_alert_title(alert: dict) -> str:
     action = str(alert.get("action") or "")
-    label = "离场提醒" if action == "exit" else "入场提醒"
+    label = "离场提醒" if action == "exit" else ("卖出提醒" if action == "sell" else "入场提醒")
     name = str(alert.get("name") or "").strip()
     head = f"{alert.get('code', '')} {name}".strip()
     return f"{head} {label}".strip()
@@ -317,8 +317,8 @@ def plan_alert_text(alert: dict) -> str:
     if template_label:
         lines.append(f"模板：{template_label}")
 
-    if action == "exit":
-        lines.append("离场条件：")
+    if action in ("exit", "sell"):
+        lines.append("离场条件：" if action == "exit" else "卖出条件：")
         if conditions:
             for condition in conditions:
                 text = _plan_condition_text(condition)
@@ -335,6 +335,10 @@ def plan_alert_text(alert: dict) -> str:
             lines.append(
                 "触发依据：" + "；".join(_plan_condition_text(item) for item in conditions)
             )
+
+    summary = str(payload.get("summary") or "").strip()
+    if summary and alert.get("template") == "grid":
+        lines.append(f"摘要：{summary}")
 
     levels = _plan_levels(payload)
     if levels:
@@ -360,6 +364,16 @@ def _plan_condition_text(condition: object) -> str:
 
 
 def _plan_levels(payload: dict) -> list[str]:
+    grid_levels = payload.get("levels")
+    if isinstance(grid_levels, list) and grid_levels:
+        formatted = [
+            _grid_level_text(level)
+            for level in grid_levels
+            if isinstance(level, dict)
+        ]
+        formatted = [text for text in formatted if text]
+        if formatted:
+            return formatted
     items: list[tuple[str, str]] = [
         ("entryRef", "入场参考"),
         ("initialStop", "初始止损"),
@@ -372,6 +386,30 @@ def _plan_levels(payload: dict) -> list[str]:
         if value is not None:
             levels.append(f"{label} {_number(value)}")
     return levels
+
+
+def _grid_level_text(level: dict) -> str:
+    label = level.get("label") or level.get("name")
+    if not label:
+        index = level.get("index")
+        label = f"第 {int(index) + 1} 档" if isinstance(index, int) else "档位"
+    parts = [str(label)]
+    if level.get("price") is not None:
+        parts.append(_grid_number(level.get("price")))
+    if level.get("shares") is not None:
+        parts.append(f"{level['shares']} 股")
+    return " ".join(parts)
+
+
+def _grid_number(value: object) -> str:
+    """网格后复权价可能不是整分：保留有效小数位，避免把 10.376 四舍五入成 10.38。"""
+    if value is None:
+        return "—"
+    try:
+        text = f"{float(value):.4f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return str(value)
+    return text or "0"
 
 
 def plan_alert_payload(alert: dict) -> dict:
@@ -487,7 +525,11 @@ def _plan_alerts_section(items: list[dict]) -> list[str]:
 def _plan_alert_line(item: dict) -> str:
     """`入场提醒 · sh.600519 贵州茅台 · 趋势突破 · 触发依据：... · 关键价位 ...（后复权）`。"""
     action = str(item.get("action") or "")
-    label = "离场提醒" if action == "exit" else "入场提醒"
+    label = (
+        "离场提醒"
+        if action == "exit"
+        else ("卖出提醒" if action == "sell" else "入场提醒")
+    )
     head = f"{item.get('code', '')} {item.get('name') or ''}".strip()
     parts = [label, head]
     template_label = item.get("templateLabel") or item.get("template")
@@ -533,7 +575,7 @@ def _grid_level_text(level: dict) -> str:
         label = f"第 {int(index) + 1} 档" if isinstance(index, int) else "档位"
     parts = [str(label)]
     if level.get("price") is not None:
-        parts.append(_number(level.get("price")))
+        parts.append(_grid_number(level.get("price")))
     if level.get("shares") is not None:
         parts.append(f"{level['shares']} 股")
     return " ".join(parts)
