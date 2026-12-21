@@ -7,22 +7,24 @@
 网格的上下沿 / 格距 / 适用性阈值与计算实现见 `app.services.grid`。
 
 `calibration` 是发布元数据（不是数据库用户数据）：初始为 `uncalibrated`，
-回测通过后由 13 号票回写默认值并更新为 `calibrated` / `failed`。
+回测通过后由 13 号票按带日期校准报告回写默认值并更新为 `calibrated` / `failed`；
+判定与原因分类统一由 `app.services.calibration` 负责。
 """
 from __future__ import annotations
 
 import copy
 import math
 
+from app.services import calibration
 from app.services import grid as grid_rules
 
 TEMPLATE_TYPE_SWING = "swing"
 TEMPLATE_TYPE_GRID = "grid"
 TEMPLATE_TYPE_LABELS = {TEMPLATE_TYPE_SWING: "波段", TEMPLATE_TYPE_GRID: "网格"}
 
-CALIBRATED = "calibrated"
-UNCALIBRATED = "uncalibrated"
-FAILED = "failed"
+CALIBRATED = calibration.CALIBRATED
+UNCALIBRATED = calibration.UNCALIBRATED
+FAILED = calibration.FAILED
 
 TRAILING_MA_BREAK = "ma_break"
 TRAILING_CHANDELIER = "chandelier"
@@ -41,7 +43,7 @@ GRID = "grid"
 
 
 def _uncalibrated() -> dict:
-    return {"status": UNCALIBRATED, "calibratedOn": None, "reason": None}
+    return calibration.uncalibrated()
 
 
 def _param(

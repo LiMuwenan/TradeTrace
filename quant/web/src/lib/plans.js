@@ -146,15 +146,19 @@ export function useActivePlans() {
   return { activePlans, loadActivePlans }
 }
 
-export function calibrationText(calibration) {
+export function calibrationText(calibration, options = {}) {
   const status = calibration?.status || 'uncalibrated'
   const label = CALIBRATION_LABELS[status] || status
   if (status === 'calibrated' && calibration?.calibratedOn) {
     return `${label} · ${calibration.calibratedOn}`
   }
-  if (status === 'failed' && calibration?.reason) {
-    return `${label}（${CALIBRATION_REASONS[calibration.reason] || calibration.reason}）`
+  if (status === 'failed') {
+    const reason = calibration?.reason
+      ? `（${CALIBRATION_REASONS[calibration.reason] || calibration.reason}）`
+      : ''
+    return `未通过回测验证${reason}`
   }
+  if (status === 'uncalibrated' && options.template) return '阈值未校准'
   return label
 }
 

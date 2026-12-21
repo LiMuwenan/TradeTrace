@@ -126,23 +126,62 @@
 - 每份报告写明数据截至日、样本区间、口径、样本数与门槛判定。本机行情库当前止于
   2026-12-01（缺 11-30），首次定稿校准需补数后再跑。
 
-## 当前模板与默认值矩阵
+## 当前模板与默认值矩阵（校准状态以带日期校准报告为准）
 
-| 模板 | 标识 | 默认参数（后端代码常量） | 校准状态 | 通过验证 |
+### 筛选方案（`app.services.screening.PRESETS`）
+
+| 方案 | 标识 | 默认参数（后端代码常量） | 校准状态 | 校准日期 |
 |---|---|---|---|---|
-| 趋势突破 | `trend_breakout` | 突破窗 60；量比窗 5、下限 1.0；趋势 MA60 斜率回看 5 日、走平阈值 0%；偏离 MA20 ≤ 10%；时间止损 10 日；移动止盈默认 `ma_break`（MA20 / 吊灯 2.5×ATR / 回撤 8% 三口径回测比较） | `uncalibrated`（未校准） | 未验证 |
-| 均线到线回踩 | `ma_pullback` | 回踩 MA20；趋势 MA60 同上市；偏离 MA20 ≤ 10%；时间止损 10 日；移动止盈三口径同上 | `uncalibrated`（未校准） | 未验证 |
-| 超跌反弹 | `oversold_rebound` | 20 日回撤 ≥ 15% 且当日收阳；初始止损 2×ATR(14)；偏离 MA20 ≤ 10%；时间止损 10 日；移动止盈三口径同上 | `uncalibrated`（未校准） | 未验证 |
-| 网格 | `grid` | 上下沿窗 60；格距系数 k = 1.0×ATR(14)；4–12 格；ATR% 下限 1.5%；破网默认 `stop_add`、再跌清仓 X = 5%（三变体回测对比选默认，待回测校准回写） | `uncalibrated`（未校准） | 未验证 |
+| 趋势突破 | `trend` | 时间窗 `n = 60` | `uncalibrated`（未校准） | — |
+| 超跌反弹 | `oversold` | `n = 20`；回撤阈值 `threshold = 15%` | `uncalibrated`（未校准） | — |
+| 放量异动 | `volume` | 量比下限 `k = 2.5`（仅作关注度雷达，保留可用） | `uncalibrated`（未校准） | — |
+| 低估值 | `value` | 比较范围 `scope = market`；分位 `pct = 20%` | `uncalibrated`（未校准） | — |
+| 均线到线 | `ma_touch` | 均线 `window = 20`；方向 `side = any` | `uncalibrated`（未校准） | — |
 
-> 初始阶段三套模板均未通过验证；按 spec，未通过/未校准的交易计划模板在 Web 端带
-> 「阈值未校准」标注，回测通过后再回写默认参数并摘标。
+### 交易计划模板（`app.services.plan_templates.TEMPLATES`）
+
+| 模板 | 标识 | 默认参数（后端代码常量） | 校准状态 | 校准日期 |
+|---|---|---|---|---|
+| 趋势突破 | `trend_breakout` | 突破窗 60；量比窗 5、下限 1.0；趋势 MA60 斜率回看 5 日、走平阈值 0%；偏离 MA20 ≤ 10%；时间止损 10 日；移动止盈默认 `ma_break`（MA20 / 吊灯 2.5×ATR / 回撤 8% 三口径） | `uncalibrated`（未校准） | — |
+| 均线到线回踩 | `ma_pullback` | 回踩 MA20；趋势 MA60 同上；偏离 MA20 ≤ 10%；时间止损 10 日；移动止盈 `ma_break`（三口径同上） | `uncalibrated`（未校准） | — |
+| 超跌反弹 | `oversold_rebound` | 20 日回撤 ≥ 15% 且当日收阳；初始止损 2×ATR(14)；偏离 MA20 ≤ 10%；时间止损 10 日；移动止盈 `ma_break`（三口径同上） | `uncalibrated`（未校准） | — |
+| 网格 | `grid` | 上下沿窗 60；格距系数 k = 1.0×ATR(14)；4–12 格；ATR% 下限 1.5%；破网默认 `stop_add`、再跌清仓 X = 5% | `uncalibrated`（未校准） | — |
+
+> 初始阶段三套筛选方案与四套模板均未通过验证（`uncalibrated`）：本机行情库止于
+> 2026-12-01（缺 11-30），数据未补全，按口径保持未校准而非 `failed`。按 spec，
+> 未校准的交易计划模板在 Web 端带「阈值未校准」标注，筛选页带「未校准」标注；
+> 回测通过后再回写默认参数并摘标，复跑不达标恢复标注并显示原因。
+
+## 校准元数据、通过判定与回写流程
+
+- 判定与原因分类统一在 `app.services.calibration`：
+  - 通过判定三条同时满足：① 有效交易 ≥ 100 笔且覆盖 ≥ 3 个自然年；② 样本外（后 20%）
+    规则退出期望 R > 0；③ 组合级回测（网格为单标的模拟）年化收益高于等权全市场基准；
+  - 原因按固定顺序归为 `sample`（样本不足）/ `expectancy`（样本外无正期望）/
+    `benchmark`（跑输基准）；
+  - 元数据形状 `{ status, calibratedOn, reason }`，`status` 为 `calibrated` /
+    `uncalibrated` / `failed`；筛选方案元数据接口每项返回 `calibration`；交易计划模板
+    接口只返回可选模板（`failed` 不返回），预览 / 创建拒绝 `failed`，求值与提醒跳过
+    `failed`。
+- 回写流程（开发者按带日期报告执行）：
+  1. 补齐行情后运行 `python -m app.backtest_swing` 与 `python -m app.backtest_grid`，
+     生成新的带日期报告（旧报告不覆盖）；
+  2. 对通过项，把报告确认的阈值写入 `screening.PRESETS` 的 `defaults`（同步参数
+     `params[].default`）与 `plan_templates.TEMPLATES` 参数 `default`；业务阈值只存
+     后端代码常量，不放 `config.toml`；
+  3. 把 `calibration` 更新为 `calibration.calibrated("YYYY-MM-DD")`（复跑不达标则
+     `calibration.failed("原因")`，交易计划模板会自动从可选列表消失）；
+  4. 同步更新对应 spec 的默认值表与本文件矩阵，并链接报告与校准日期；
+  5. 用户单次参数覆盖不回写、已保存自定义规则不迁移。
 
 ## 报告索引
 
-- 尚无定稿报告：需先补齐本机行情缺口（当前库止于 2026-12-01）后再跑首次校准，报告命名为
-  `YYYY-MM-DD-swing-calibration.md`（或回测命令默认主题 `YYYY-MM-DD-swing-backtest.md`）。
-- 网格回测报告命名 `YYYY-MM-DD-grid-backtest.md`（由 `app.backtest_grid` /
-  `run_grid_backtest` 生成）；三破网变体对比与参数扫描结论以该报告为准，推荐默认变体待
-  补数后定稿并回写网格模板默认值（13 号票）。
+- **首份带日期校准报告**：[2026-12-21-calibration-status.md](2026-12-21-calibration-status.md)
+  —— 数据截至日 2026-12-01（缺 11-30），数据未补全，各筛选方案 / 模板保持
+  `uncalibrated`，写明未执行定稿回测的原因与通过门槛。
+- 波段回测报告命名 `YYYY-MM-DD-swing-backtest.md`（或校准主题
+  `YYYY-MM-DD-swing-calibration.md`），由 `app.backtest_swing` / `run_swing_backtest`
+  生成；网格回测报告命名 `YYYY-MM-DD-grid-backtest.md`，由 `app.backtest_grid` /
+  `run_grid_backtest` 生成。
 - 每次校准报告生成后在本节追加文件名、数据截至日与通过判定摘要；旧报告不覆盖。
+

@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from app.config import Settings
-from app.services import industry, industry_valuation, why
+from app.services import calibration, industry, industry_valuation, why
 from app.services.signals import (
     TOUCH_CROSS_DOWN,
     TOUCH_CROSS_UP,
@@ -115,6 +115,7 @@ PRESETS: dict[str, dict] = {
             ],
         },
         "defaults": {"n": 60},
+        "calibration": calibration.uncalibrated(),
         "params": [
             {
                 "name": "n",
@@ -144,6 +145,7 @@ PRESETS: dict[str, dict] = {
             ],
         },
         "defaults": {"n": 20, "threshold": 15},
+        "calibration": calibration.uncalibrated(),
         "params": [
             {
                 "name": "n",
@@ -187,6 +189,7 @@ PRESETS: dict[str, dict] = {
             ],
         },
         "defaults": {"k": 2.5},
+        "calibration": calibration.uncalibrated(),
         "params": [
             {
                 "name": "k",
@@ -241,6 +244,7 @@ PRESETS: dict[str, dict] = {
             }
         },
         "defaults": {"scope": SCOPE_DEFAULT, "pct": VALUE_DEFAULT_PCT},
+        "calibration": calibration.uncalibrated(),
         # 范围在前、分位在后：`pct` 的标签按 scope 变（前 N% / 百分位上限），
         # 先选范围再读阈值才读得通，页面按这个数组顺序出控件
         "params": [
@@ -282,6 +286,7 @@ PRESETS: dict[str, dict] = {
             ],
         },
         "defaults": {"window": 20, "side": "any"},
+        "calibration": calibration.uncalibrated(),
         "params": [
             {
                 "name": "window",

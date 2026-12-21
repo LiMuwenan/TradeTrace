@@ -213,7 +213,7 @@ onMounted(() => {
                   :variant="calibrationVariant(templateCalibration(item))"
                   class="ml-1.5"
                 >
-                  {{ calibrationText(templateCalibration(item)) }}
+                  {{ calibrationText(templateCalibration(item), { template: true }) }}
                 </Badge>
               </td>
               <td class="whitespace-nowrap px-4 py-3">

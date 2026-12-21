@@ -404,8 +404,11 @@ def render_grid_report(result: dict) -> str:
     threshold_parts = []
     for code, item in stocks.items():
         threshold = item["threshold"]
+        verdict = item.get("verdict")
+        verdict_text = f"；通过判定 {verdict['label']}" if verdict else ""
         threshold_parts.append(
             f"{code} 推荐变体有效交易 {threshold['validTrades']} 笔 → {threshold['label']}"
+            f"{verdict_text}"
         )
     add(
         f"- 样本数与门槛判定：有效交易 ≥ {MIN_VALID_TRADES} 笔可下结论；"

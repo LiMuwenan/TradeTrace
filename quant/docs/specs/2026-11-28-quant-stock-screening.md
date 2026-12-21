@@ -124,7 +124,19 @@ adr: [0013]
 
 `GET /api/v1/screenings`
 
-返回四套方案的 id、中文名、说明、默认值与参数 schema。参数 schema 至少包含 `name`、`label`、`type`（`enum` / `number`）、`options` 或 `min/max/step`、`default`。
+返回四套方案的 id、中文名、说明、默认值与参数 schema。参数 schema 至少包含 `name`、`label`、`type`（`enum` / `number`）、`options` 或 `min/max/step`、`default`。每项另带 `calibration: { status, calibratedOn, reason }`（13 号票扩展）：`status` 为 `calibrated` / `uncalibrated` / `failed`，`reason` 为 `sample`（样本不足）/ `expectancy`（样本外无正期望）/ `benchmark`（跑输基准）或空；原有字段与默认参数兼容不变。未通过验证的方案不下线、保留可用并标注原因。
+
+**默认值校准状态（截至 2026-12-21）**
+
+| 方案 | id | 默认值（代码常量） | 校准状态 | 校准日期 |
+|---|---|---|---|---|
+| 趋势突破 | `trend` | `n = 60` | `uncalibrated` | — |
+| 超跌反弹 | `oversold` | `n = 20`；`threshold = 15%` | `uncalibrated` | — |
+| 放量异动 | `volume` | `k = 2.5` | `uncalibrated` | — |
+| 低估值 | `value` | `scope = market`；`pct = 20%` | `uncalibrated` | — |
+| 均线到线 | `ma_touch` | `window = 20`；`side = any` | `uncalibrated` | — |
+
+数据截至日 2026-12-01（缺 11-30），数据未补全，未执行定稿回测；报告见 [2026-12-21-calibration-status.md](../backtest/2026-12-21-calibration-status.md)。通过验证并回写默认值、报告可追溯后才更新为 `calibrated` 与校准日期；复跑不达标恢复为 `failed` 并显示原因。
 
 **运行筛选**
 

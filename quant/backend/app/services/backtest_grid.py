@@ -34,6 +34,7 @@ from typing import Any, Sequence
 
 from app.config import Settings
 from app.services import backtest_engine as engine
+from app.services import calibration
 from app.services import grid as grid_rules
 from app.services import indicators, plan_templates
 from app.services.backtest_engine import (
@@ -1208,6 +1209,18 @@ def run_grid_backtest(
             if recommended is not None
             else (variant_ids[0] if variant_ids else GRID_VARIANT_STOP_ADD)
         )
+        verdict_metrics = (
+            variants_result[recommended_variant]["metrics"]
+            if recommended_variant in variants_result
+            else {}
+        )
+        verdict = calibration.judge_pass(
+            valid_trades=int(threshold["validTrades"]),
+            years=int(threshold["yearCount"]),
+            out_of_sample_expectancy_r=verdict_metrics.get("outOfSampleReturn"),
+            portfolio_annualized=verdict_metrics.get("annualizedReturn"),
+            benchmark_annualized=benchmark.get("annualized"),
+        )
         sensitivity_rows: list[dict] = []
         if setup["status"] == "ok":
             for slip in SLIPPAGE_SENSITIVITY:
@@ -1265,6 +1278,7 @@ def run_grid_backtest(
             "comparison": comparison,
             "recommended": recommended,
             "threshold": threshold,
+            "verdict": verdict,
             "slippageSensitivity": sensitivity_rows,
             "scan": scan_rows,
         }

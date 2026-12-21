@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 
 from app.config import Settings
-from app.services import indicators, plan_templates
+from app.services import calibration, indicators, plan_templates
 from app.services import plan_eval as plan_eval_service
 from app.services.signals import (
     TOUCH_CROSS_UP,
@@ -57,9 +57,9 @@ LOAD_WARMUP_DAYS = 150
 
 FORWARD_HORIZONS = (1, 3, 5, 10, 20)
 
-MIN_VALID_TRADES = 100
+MIN_VALID_TRADES = calibration.MIN_VALID_TRADES
 PRELIMINARY_MIN_TRADES = 30
-MIN_YEARS = 3
+MIN_YEARS = calibration.MIN_YEARS
 BENCHMARK_DRAWDOWN_THRESHOLD = 0.10
 TRADING_DAYS_PER_YEAR = 252
 
@@ -1610,46 +1610,13 @@ def _build_verdict(
     portfolio_annualized: float | None,
     benchmark_annualized: float | None,
 ) -> dict:
-    checks = {
-        "sample": {
-            "passed": valid_trades >= MIN_VALID_TRADES and trade_years >= MIN_YEARS,
-            "validTrades": valid_trades,
-            "years": trade_years,
-        },
-        "expectancy": {
-            "passed": out_of_sample_expectancy_r is not None
-            and out_of_sample_expectancy_r > 0,
-            "outOfSampleExpectancyR": out_of_sample_expectancy_r,
-        },
-        "benchmark": {
-            "passed": portfolio_annualized is not None
-            and benchmark_annualized is not None
-            and portfolio_annualized > benchmark_annualized,
-            "portfolioAnnualized": portfolio_annualized,
-            "benchmarkAnnualized": benchmark_annualized,
-        },
-    }
-    reasons: list[str] = []
-    if not checks["sample"]["passed"]:
-        reasons.append("sample")
-    if not checks["expectancy"]["passed"]:
-        reasons.append("expectancy")
-    if not checks["benchmark"]["passed"]:
-        reasons.append("benchmark")
-    reason_labels = {
-        "sample": "样本不足",
-        "expectancy": "样本外无正期望",
-        "benchmark": "跑输基准",
-    }
-    return {
-        "passed": not reasons,
-        "checks": checks,
-        "reasons": reasons,
-        "reasonLabels": [reason_labels[reason] for reason in reasons],
-        "label": "通过验证" if not reasons else "未通过：" + "、".join(
-            reason_labels[reason] for reason in reasons
-        ),
-    }
+    return calibration.judge_pass(
+        valid_trades=valid_trades,
+        years=trade_years,
+        out_of_sample_expectancy_r=out_of_sample_expectancy_r,
+        portfolio_annualized=portfolio_annualized,
+        benchmark_annualized=benchmark_annualized,
+    )
 
 
 def run_swing_backtest(

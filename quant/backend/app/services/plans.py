@@ -126,6 +126,10 @@ def _require_template(template: object) -> dict:
     spec = plan_templates.get_template(template)
     if spec is None:
         raise PlanValidationError(f"未知的计划模板：{template}")
+    if spec["calibration"]["status"] == plan_templates.FAILED:
+        raise PlanValidationError(
+            f"交易计划模板「{spec['label']}」未通过回测验证，暂不可用"
+        )
     return spec
 
 

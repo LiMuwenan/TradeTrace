@@ -9,7 +9,7 @@ import {
 } from '../api/client'
 import { formatAmount, formatPercent, formatPrice, formatTurn, quoteClass } from '../lib/format'
 import { glossaryTerms, loadGlossaryTerms } from '../lib/glossary'
-import { SCREEN_PRESET_TEMPLATE, useActivePlans } from '../lib/plans'
+import { SCREEN_PRESET_TEMPLATE, calibrationText, calibrationVariant, useActivePlans } from '../lib/plans'
 import { useRowExpansion } from '../lib/rowExpansion'
 import { SCOPE_PAGE_SCREEN } from '../lib/screeningScope'
 import {
@@ -22,6 +22,7 @@ import {
 import { cn } from '../lib/utils'
 import AddPlanDialog from './AddPlanDialog.vue'
 import AppShell from './AppShell.vue'
+import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
 import Card from './ui/Card.vue'
 import CardContent from './ui/CardContent.vue'
@@ -569,7 +570,7 @@ onMounted(initialize)
       </span>
     </p>
 
-    <div class="mb-2 flex flex-wrap gap-2 border-b pb-3">
+    <div class="mb-2 flex flex-wrap items-center gap-2 border-b pb-3">
       <button
         v-for="preset in presets"
         :key="preset.id"
@@ -584,6 +585,13 @@ onMounted(initialize)
       >
         {{ preset.label }}
       </button>
+      <Badge
+        v-if="currentPreset?.calibration"
+        :variant="calibrationVariant(currentPreset.calibration)"
+        class="ml-auto"
+      >
+        {{ calibrationText(currentPreset.calibration) }}
+      </Badge>
     </div>
     <!-- 筛选与预警的区别只讲一次，措辞在 lib/screeningScope.js，/ma 复用同一句 -->
     <ScopeNote :page="SCOPE_PAGE_SCREEN" />

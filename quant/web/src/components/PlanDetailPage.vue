@@ -419,7 +419,7 @@ onMounted(() => {
               v-if="template?.calibration"
               :variant="calibrationVariant(template.calibration)"
             >
-              {{ calibrationText(template.calibration) }}
+              {{ calibrationText(template.calibration, { template: true }) }}
             </Badge>
           </div>
           <p class="mt-1.5 text-xs text-muted-foreground">
@@ -549,7 +549,7 @@ onMounted(() => {
             <div class="flex flex-wrap items-center gap-2">
               <CardTitle class="text-base">模板与参数</CardTitle>
               <Badge v-if="template?.calibration" :variant="calibrationVariant(template.calibration)">
-                {{ calibrationText(template.calibration) }}
+                {{ calibrationText(template.calibration, { template: true }) }}
               </Badge>
             </div>
           </CardHeader>

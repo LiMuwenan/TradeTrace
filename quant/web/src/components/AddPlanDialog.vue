@@ -378,7 +378,7 @@ watch(
                   <span class="text-sm font-medium">{{ template.label }}</span>
                   <Badge variant="outline">{{ template.typeLabel }}</Badge>
                   <Badge :variant="calibrationVariant(template.calibration)" class="ml-auto">
-                    {{ calibrationText(template.calibration) }}
+                    {{ calibrationText(template.calibration, { template: true }) }}
                   </Badge>
                 </div>
                 <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ template.description }}</p>
@@ -458,7 +458,7 @@ watch(
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-medium">参数预检通过</span>
               <Badge :variant="calibrationVariant(previewResult.calibration)">
-                {{ calibrationText(previewResult.calibration) }}
+                {{ calibrationText(previewResult.calibration, { template: true }) }}
               </Badge>
               <span class="text-xs">{{ previewResult.templateLabel }}</span>
             </div>
@@ -482,7 +482,7 @@ watch(
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-medium">{{ gridPreview.ok ? '网格预览通过' : '网格预览未通过' }}</span>
               <Badge :variant="calibrationVariant(previewResult.calibration)">
-                {{ calibrationText(previewResult.calibration) }}
+                {{ calibrationText(previewResult.calibration, { template: true }) }}
               </Badge>
               <span class="text-xs">{{ previewResult.templateLabel }}</span>
             </div>

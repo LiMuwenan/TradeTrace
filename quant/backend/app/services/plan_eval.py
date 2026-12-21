@@ -619,11 +619,14 @@ def _push_pending(
     skipped = 0
     for row in pending:
         key = ("plan", int(row["id"]))
+        spec = plan_templates.get_template(row["template"])
+        if spec is None or spec["calibration"]["status"] == plan_templates.FAILED:
+            skipped += 1
+            continue
         if limit is not None and key not in used and len(used) >= limit:
             skipped += 1
             continue
         used.add(key)
-        spec = plan_templates.get_template(row["template"])
         payload_action = (
             row["payload"].get("action") if isinstance(row["payload"], dict) else None
         )
@@ -1264,6 +1267,8 @@ def _evaluate_grid_plans(
         spec = plan_templates.get_template(plan["template"])
         if not spec or spec["type"] != plan_templates.TEMPLATE_TYPE_GRID:
             continue
+        if spec["calibration"]["status"] == plan_templates.FAILED:
+            continue  # 未通过验证的模板不产生提醒
         cached = series_cache.get(plan["code"])
         if cached is None:
             continue
@@ -1387,6 +1392,8 @@ def evaluate_day(
         spec = plan_templates.get_template(plan["template"])
         if not spec or spec["type"] != plan_templates.TEMPLATE_TYPE_SWING:
             continue
+        if spec["calibration"]["status"] == plan_templates.FAILED:
+            continue  # 未通过验证的模板不产生提醒
         if plan["status"] == plans_service.STATUS_PENDING:
             if trade_date < plan["created_date"]:
                 continue
