@@ -60,6 +60,46 @@ const confirmCancelOpen = ref(false)
 
 const template = computed(() => findTemplate(plan.value?.template))
 const inWatchlist = computed(() => Boolean(plan.value && watchlist.value.has(plan.value.code)))
+const holdings = computed(() => plan.value?.holdings || null)
+const holdingsStatus = computed(() => {
+  const view = holdings.value
+  if (!view) return { label: '未知', variant: 'outline' }
+  if (!view.synced) return { label: '尚未同步', variant: 'warning' }
+  if (view.stale) return { label: '陈旧', variant: 'warning' }
+  return { label: '正常', variant: 'success' }
+})
+
+const comparisonRows = computed(() => {
+  const item = plan.value
+  const view = holdings.value
+  if (!item) return []
+  const synced = Boolean(view?.synced)
+  return [
+    { label: '计划入场日', value: item.entryDate || '—' },
+    { label: '计划状态', value: item.statusLabel || STATUS_LABELS[item.status] || item.status },
+    {
+      label: '真实股数',
+      value: !synced ? '尚未同步' : view.inSnapshot ? `${view.shares} 股` : '快照中未找到',
+    },
+    {
+      label: '真实均价 avgCost',
+      value:
+        synced && view.avgCost !== null && view.avgCost !== undefined
+          ? `${Number(view.avgCost).toFixed(4)} 元`
+          : '—',
+    },
+    {
+      label: '周期净投入 cycleCost',
+      value:
+        synced && view.cycleCost !== null && view.cycleCost !== undefined
+          ? `${Number(view.cycleCost).toFixed(2)} 元`
+          : '—',
+    },
+    { label: '真实周期起始日', value: synced ? view.cycleStartDate || '—' : '—' },
+    { label: '持仓数据截至', value: synced ? view.asOf || '—' : '—' },
+    { label: '快照状态', value: holdingsStatus.value.label },
+  ]
+})
 
 const stateRows = computed(() => {
   const item = plan.value
@@ -437,6 +477,57 @@ onMounted(() => {
           </CardContent>
         </Card>
       </div>
+
+      <Card class="mt-4">
+        <CardHeader class="pb-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <CardTitle class="text-base">持仓对照</CardTitle>
+              <Badge :variant="holdingsStatus.variant">{{ holdingsStatus.label }}</Badge>
+            </div>
+            <span class="text-xs text-muted-foreground">来自 everything 持仓快照，按代码合并</span>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <p
+            v-if="holdings && !holdings.synced"
+            class="mb-3 rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground"
+          >
+            尚未同步持仓：不按 0 持仓或假持仓推断，依赖持仓的离场条件与提醒暂不启用。
+          </p>
+          <p
+            v-else-if="holdings?.stale"
+            class="mb-3 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning"
+          >
+            持仓数据截至 {{ holdings.asOf }}（超过 7 个自然日，自动匹配与提醒照常使用）。
+          </p>
+          <dl class="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-4">
+            <div v-for="row in comparisonRows" :key="row.label">
+              <dt class="text-xs text-muted-foreground">{{ row.label }}</dt>
+              <dd class="mt-0.5 break-all text-sm">
+                <span class="font-mono">{{ row.value }}</span>
+              </dd>
+            </div>
+          </dl>
+          <div
+            v-if="holdings?.synced && holdings.accounts?.length"
+            class="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
+          >
+            <span>分账户明细：</span>
+            <span
+              v-for="account in holdings.accounts"
+              :key="account.accountId"
+              class="rounded-md border px-2 py-0.5"
+            >
+              {{ account.accountName || account.accountId }} {{ account.shares }} 股 · 均价
+              {{ Number(account.avgCost).toFixed(4) }}
+            </span>
+          </div>
+          <p class="mt-4 text-xs text-muted-foreground">
+            真实成本按约定口径合并：avgCost = |ΣcycleCost| ÷ Σshares，不重算建仓周期与成本；计划侧不另存成本。
+          </p>
+        </CardContent>
+      </Card>
 
       <Card class="mt-4">
         <CardHeader class="pb-3">

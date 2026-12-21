@@ -277,7 +277,21 @@ def test_create_plan_returns_pending_plan_with_defaults(client):
     assert plan["endedAt"] is None
     assert plan["createdAt"] and plan["updatedAt"]
     assert plan["events"] == []
-    assert plan["hints"] == []
+    # 从未同步持仓：提示手动确认入场，并明示尚未同步持仓
+    assert plan["hints"] == ["请确认是否已入场", "尚未同步持仓"]
+    assert plan["holdings"] == {
+        "synced": False,
+        "generatedAt": None,
+        "storedAt": None,
+        "asOf": None,
+        "stale": False,
+        "inSnapshot": False,
+        "shares": None,
+        "avgCost": None,
+        "cycleCost": None,
+        "cycleStartDate": None,
+        "accounts": [],
+    }
     assert plan["params"]["breakoutWindow"] == 60
     assert plan["params"]["minVolumeRatio"] == 1.0
     assert plan["params"]["trendMaWindow"] == 60
@@ -426,14 +440,15 @@ def test_list_plans_rejects_bad_query(client, params):
     assert response.json()["code"] == 400
 
 
-def test_detail_returns_events_and_hints_placeholder(client):
+def test_detail_returns_events_and_holdings_without_snapshot(client):
     plan = create(client)
 
     detail = get_plan(client, plan["id"])
 
     assert detail["id"] == plan["id"]
     assert detail["events"] == []
-    assert detail["hints"] == []
+    assert detail["hints"] == ["请确认是否已入场", "尚未同步持仓"]
+    assert detail["holdings"]["synced"] is False
     assert detail["params"] == plan["params"]
 
     missing = client.get(f"{URL}/99999")

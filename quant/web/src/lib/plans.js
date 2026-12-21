@@ -24,7 +24,7 @@ export const STATUS_VARIANTS = {
 
 export const REASON_LABELS = {
   manual: '手动确认',
-  snapshot: '持仓快照自动匹配',
+  snapshot: '持仓快照',
   newCycle: '新周期开始',
   expired: '到期未入场',
   cancelled: '用户取消',
@@ -216,7 +216,10 @@ export function eventSummary(event) {
   }
   if (type === 'auto_exit') {
     const parts = []
-    if (payload.reason) parts.push(reasonText(payload.reason))
+    if (payload.reason === 'snapshot') parts.push('持仓快照中未找到该持仓')
+    else if (payload.reason === 'newCycle') parts.push('新周期开始')
+    else if (payload.reason) parts.push(reasonText(payload.reason))
+    if (payload.cycleStartDate) parts.push(`新周期起始 ${payload.cycleStartDate}`)
     if (payload.exitDate) parts.push(`离场日 ${payload.exitDate}`)
     return parts.join(' · ')
   }
@@ -264,9 +267,9 @@ const HINT_CODE_TEXT = {
 }
 
 /**
- * 详情提示归一：后端 `hints` 目前为空数组，07 号票接入快照后会填入
- * 「请确认是否已入场」「快照中未找到该持仓，请手动确认离场」「尚未同步持仓」
- * 「持仓数据截至 YYYY-MM-DD」等提示。这里同时兼容纯字符串与带 code/message 的对象。
+ * 详情提示归一：后端 `hints` 来自持仓对账，包含「请确认是否已入场」
+ * 「快照中未找到该持仓，请手动确认离场」「尚未同步持仓」「持仓数据截至 YYYY-MM-DD」
+ * 等提示。这里同时兼容纯字符串与带 code/message 的对象。
  */
 export function normalizeHints(plan) {
   const raw = Array.isArray(plan?.hints) ? plan.hints : []

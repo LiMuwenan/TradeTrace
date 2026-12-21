@@ -11,7 +11,8 @@
   列表 / 详情读取与后续每日求值共用同一判断；
 - 计划独立于 `alert_rule` / `rule_state_event`：本模块不写那两张表，也不把计划标的
   加进自选；
-- 建计划时是否已持有（`was_held`）先留空，由 07 号票接入持仓快照后填写。
+- 建计划时是否已持有（`was_held`）按当前持仓快照按代码合并后的 `shares > 0`
+  记录（1 / 0），从未同步过快照时为未知（NULL）；收到生效的新快照后按快照对账。
 """
 from __future__ import annotations
 
@@ -22,8 +23,10 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from app.config import Settings
+from app.services import holdings as holdings_service
 from app.services import plan_templates
 from app.storage import plan_store
+from app.storage.holdings_store import parse_utc
 from app.storage.index_catalog import is_index_code
 from app.storage.meta_db import connect, now_iso
 from app.storage.parquet_store import MarketDataError, ParquetStore
@@ -262,6 +265,17 @@ def preview_plan(
     }
 
 
+def _was_held_at_creation(settings: Settings, code: str) -> int | None:
+    """建计划时按当前快照合并后的 shares > 0 判定是否已持有；从未同步为未知（None）。"""
+    current = holdings_service.current_holdings(settings)
+    if not current["synced"]:
+        return None
+    held = any(
+        item["code"] == code and int(item["shares"]) > 0 for item in current["items"]
+    )
+    return 1 if held else 0
+
+
 def create_plan(
     settings: Settings,
     *,
@@ -273,6 +287,7 @@ def create_plan(
     normalized = _normalize_plan_code(settings, code)
     spec = _require_template(template)
     resolved = _resolve_params(spec, params)
+    was_held = _was_held_at_creation(settings, normalized)
 
     dates = _load_trading_dates(settings)
     day = _today(settings).isoformat()
@@ -290,6 +305,7 @@ def create_plan(
                 params=resolved,
                 created_date=day,
                 created_at=now,
+                was_held=was_held,
             )
         except sqlite3.IntegrityError as exc:
             raise PlanConflictError("该标的已有未结束的交易计划，不能重复创建") from exc
@@ -348,7 +364,146 @@ def get_plan(
         events = plan_store.list_events(conn, plan_id)
     finally:
         conn.close()
-    return _detail(plan, events, names or {})
+    return _detail(plan, events, names or {}, settings)
+
+
+# --- 持仓快照对账（07 号票） ----------------------------------------------
+
+
+def _is_swing_plan(plan: dict) -> bool:
+    spec = plan_templates.get_template(plan["template"])
+    return bool(spec and spec["type"] == plan_templates.TEMPLATE_TYPE_SWING)
+
+
+def _auto_exit_plan(
+    conn: sqlite3.Connection,
+    plan: dict,
+    *,
+    reason: str,
+    trade_date: str,
+    payload: dict,
+    now: str,
+) -> bool:
+    """对账收口：持有中 → 已离场，只记事件，不产生推送、不占每日额度。"""
+    updated = plan_store.transition_plan(
+        conn,
+        plan["id"],
+        from_status=STATUS_HOLDING,
+        to_status=STATUS_EXITED,
+        status_reason=reason,
+        updated_at=now,
+        ended_at=now,
+        ended=True,
+    )
+    if not updated:
+        return False
+    plan_store.insert_event(
+        conn,
+        plan_id=plan["id"],
+        trade_date=trade_date,
+        event_type=EVENT_AUTO_EXIT,
+        payload=payload,
+        created_at=now,
+    )
+    return True
+
+
+def reconcile_with_snapshot(
+    settings: Settings,
+    *,
+    trade_date: str | None = None,
+) -> list[int]:
+    """收到新快照生效后对账未结束计划：快照匹配入场、快照消失/新周期收口。
+
+    只写 `trade_plan` / `plan_event`，不产生推送、不占每日额度，也不为
+    新周期自动建计划。返回本次发生状态变化的计划 id 列表。
+    """
+    current = holdings_service.current_holdings(settings)
+    if not current["synced"]:
+        return []
+    by_code = {item["code"]: item for item in current["items"]}
+    day = trade_date or _today(settings).isoformat()
+    # 与读取入口同一口径：超过 10 个交易日的待入场计划先转已失效，不能再被快照匹配入场
+    _expire_due(settings, as_of=day)
+
+    conn = connect(settings.meta_dir, settings.timezone)
+    try:
+        pending = plan_store.list_plans(conn, status=STATUS_PENDING)
+        holding = plan_store.list_plans(conn, status=STATUS_HOLDING)
+    finally:
+        conn.close()
+    if not pending and not holding:
+        return []
+
+    changed: list[int] = []
+    with plan_store.write_tx(settings.meta_dir, settings.timezone) as conn:
+        now = now_iso(settings.timezone)
+
+        for plan in pending:
+            # 仅「建计划时未持有」才允许快照自动匹配；已持有或从未同步只能手动确认
+            if plan["was_held"] != 0:
+                continue
+            item = by_code.get(plan["code"])
+            if item is None:
+                continue
+            cycle_start = item["cycleStartDate"]
+            if cycle_start < plan["created_date"]:
+                continue
+            updated = plan_store.transition_plan(
+                conn,
+                plan["id"],
+                from_status=STATUS_PENDING,
+                to_status=STATUS_HOLDING,
+                status_reason=REASON_SNAPSHOT,
+                updated_at=now,
+                entry_date=cycle_start,
+                entry_source=REASON_SNAPSHOT,
+            )
+            if not updated:
+                continue
+            plan_store.insert_event(
+                conn,
+                plan_id=plan["id"],
+                trade_date=cycle_start,
+                event_type=EVENT_ENTRY_CONFIRM,
+                payload={"entryDate": cycle_start, "source": REASON_SNAPSHOT},
+                created_at=now,
+            )
+            changed.append(plan["id"])
+
+        for plan in holding:
+            item = by_code.get(plan["code"])
+            if item is not None:
+                reference_date = plan["entry_date"] or plan["created_date"]
+                if item["cycleStartDate"] > reference_date:
+                    if _auto_exit_plan(
+                        conn,
+                        plan,
+                        reason=REASON_NEW_CYCLE,
+                        trade_date=day,
+                        payload={
+                            "reason": REASON_NEW_CYCLE,
+                            "entryDate": plan["entry_date"],
+                            "cycleStartDate": item["cycleStartDate"],
+                        },
+                        now=now,
+                    ):
+                        changed.append(plan["id"])
+                continue
+
+            # 快照里代码消失：仅入场来源为 snapshot 的持有中波段计划自动收口；
+            # 手动来源与网格计划不因消失结束（网格规则由 08/09 号票落地）。
+            if plan["entry_source"] == REASON_SNAPSHOT and _is_swing_plan(plan):
+                if _auto_exit_plan(
+                    conn,
+                    plan,
+                    reason=REASON_SNAPSHOT,
+                    trade_date=day,
+                    payload={"reason": REASON_SNAPSHOT},
+                    now=now,
+                ):
+                    changed.append(plan["id"])
+    return changed
 
 
 # --- 生命周期动作 ----------------------------------------------------------
@@ -519,10 +674,87 @@ def _event_to_dict(event: dict) -> dict:
     }
 
 
-def _detail(plan: dict, events: list[dict], names: dict[str, str]) -> dict:
+def _holdings_view(settings: Settings, plan: dict) -> dict:
+    """计划详情里的持仓对照：按代码合并后的真实持仓/成本与快照新鲜度。"""
+    current = holdings_service.current_holdings(settings)
+    if not current["synced"]:
+        return {
+            "synced": False,
+            "generatedAt": None,
+            "storedAt": None,
+            "asOf": None,
+            "stale": False,
+            "inSnapshot": False,
+            "shares": None,
+            "avgCost": None,
+            "cycleCost": None,
+            "cycleStartDate": None,
+            "accounts": [],
+        }
+    item = next(
+        (entry for entry in current["items"] if entry["code"] == plan["code"]), None
+    )
+    generated_at = current["generatedAt"]
+    as_of = (
+        parse_utc(generated_at)
+        .astimezone(ZoneInfo(settings.timezone))
+        .date()
+        .isoformat()
+    )
+    return {
+        "synced": True,
+        "generatedAt": generated_at,
+        "storedAt": current["storedAt"],
+        "asOf": as_of,
+        "stale": bool(current["stale"]),
+        "inSnapshot": item is not None,
+        "shares": int(item["shares"]) if item else 0,
+        "avgCost": item["avgCost"] if item else None,
+        "cycleCost": item["cycleCost"] if item else None,
+        "cycleStartDate": item["cycleStartDate"] if item else None,
+        "accounts": copy.deepcopy(item["accounts"]) if item else [],
+    }
+
+
+def _plan_hints(plan: dict, holdings_view: dict) -> list[str]:
+    hints: list[str] = []
+    active = plan["status"] in (STATUS_PENDING, STATUS_HOLDING)
+
+    if plan["status"] == STATUS_PENDING and plan["was_held"] in (None, 1):
+        hints.append("请确认是否已入场")
+
+    if not holdings_view["synced"]:
+        if active:
+            hints.append("尚未同步持仓")
+    elif holdings_view["stale"] and active:
+        hints.append(f"持仓数据截至 {holdings_view['asOf']}")
+
+    if (
+        plan["status"] == STATUS_HOLDING
+        and _is_swing_plan(plan)
+        and holdings_view["synced"]
+        and not holdings_view["inSnapshot"]
+    ):
+        hints.append("快照中未找到该持仓，请手动确认离场")
+
+    if (
+        plan["status"] == STATUS_EXITED
+        and plan["status_reason"] == REASON_MANUAL
+        and holdings_view["synced"]
+        and holdings_view["inSnapshot"]
+    ):
+        hints.append("已手动确认离场，但持仓快照仍显示持有该标的，请核对")
+
+    return hints
+
+
+def _detail(
+    plan: dict, events: list[dict], names: dict[str, str], settings: Settings
+) -> dict:
+    holdings_view = _holdings_view(settings, plan)
     return {
         **_plan_to_dict(plan, names),
         "events": [_event_to_dict(event) for event in events],
-        # 页面提示占位：07 号票接入持仓快照后填入「请确认是否已入场」「尚未同步持仓」等
-        "hints": [],
+        "holdings": holdings_view,
+        "hints": _plan_hints(plan, holdings_view),
     }

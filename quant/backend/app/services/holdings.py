@@ -230,6 +230,11 @@ def receive_snapshot(settings: Settings, payload: object) -> dict:
         "unmapped": unmapped,
     }
     outcome, effective = holdings_store.apply_snapshot(settings.meta_dir, candidate, rows)
+    if outcome == holdings_store.OUTCOME_ACCEPTED:
+        # 新快照生效后立即对账未结束计划；自动收口只记计划事件，不推送、不占额度
+        from app.services import plans as plans_service
+
+        plans_service.reconcile_with_snapshot(settings)
     return {
         "schemaVersion": SCHEMA_VERSION,
         "outcome": outcome,

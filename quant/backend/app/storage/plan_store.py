@@ -97,11 +97,14 @@ def insert_plan(
     params: dict,
     created_date: str,
     created_at: str,
+    was_held: int | None = None,
 ) -> int:
     cursor = conn.execute(
         """
-        INSERT INTO trade_plan (code, template, params, status, created_date, created_at, updated_at)
-        VALUES (?, ?, ?, 'pending', ?, ?, ?)
+        INSERT INTO trade_plan (
+            code, template, params, status, created_date, created_at, updated_at, was_held
+        )
+        VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)
         """,
         (
             code,
@@ -110,6 +113,7 @@ def insert_plan(
             created_date,
             created_at,
             created_at,
+            was_held,
         ),
     )
     return int(cursor.lastrowid)
