@@ -25,6 +25,7 @@ class PlanRequest(BaseModel):
     code: str
     template: str
     params: Any = None
+    planCapital: Any = None
 
 
 class EntryConfirmRequest(BaseModel):
@@ -44,6 +45,7 @@ def preview_plan(request: Request, payload: PlanRequest) -> dict:
             code=payload.code,
             template=payload.template,
             params=payload.params,
+            plan_capital=payload.planCapital,
         )
     except PlanValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -78,6 +80,7 @@ def create_plan(request: Request, payload: PlanRequest) -> dict:
             code=payload.code,
             template=payload.template,
             params=payload.params,
+            plan_capital=payload.planCapital,
             names=request.app.state.stock_names.names(),
         )
     except PlanValidationError as exc:

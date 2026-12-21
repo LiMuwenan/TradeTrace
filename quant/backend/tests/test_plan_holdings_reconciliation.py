@@ -2,6 +2,7 @@
 """交易计划与持仓快照对账（trade-plan 07）：快照匹配入场、收口、对照与提示。"""
 from __future__ import annotations
 
+import math
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -9,7 +10,6 @@ from fastapi.testclient import TestClient
 
 from app.factory import create_app
 from app.services import holdings as holdings_service
-from app.services import plan_templates
 from app.services import plans as plans_service
 from app.storage import meta_db
 from factories import market_rows, write_market
@@ -102,13 +102,32 @@ def create(
     *,
     code: str = "600519",
     template: str = "trend_breakout",
+    plan_capital: float | None = None,
 ) -> dict:
-    response = client.post(
-        PLANS_URL,
-        json={"code": code, "template": template, "params": {}},
-    )
+    body: dict = {"code": code, "template": template, "params": {}}
+    if plan_capital is not None:
+        body["planCapital"] = plan_capital
+    response = client.post(PLANS_URL, json=body)
     assert response.status_code == 201, response.text
     return response.json()["data"]
+
+
+def grid_rows(code: str = "sh.600519", count: int = 80, end: str = "2026-01-05") -> list[dict]:
+    """适合网格的震荡区间行情：80 个交易日围绕 10 元上下波动，最后一天为 2026-01-05。"""
+    day = date.fromisoformat(end)
+    days: list[str] = []
+    while len(days) < count:
+        if day.weekday() < 5:
+            days.append(day.isoformat())
+        day -= timedelta(days=1)
+    days.reverse()
+    closes = [
+        round(10 + 1.5 * math.sin(2 * math.pi * ((index + 2) % 20) / 20), 2)
+        for index in range(count)
+    ]
+    highs = [round(close + 0.35, 2) for close in closes]
+    lows = [round(close - 0.35, 2) for close in closes]
+    return market_rows(code, closes, start=days[0], highs=highs, lows=lows)
 
 
 def get_plan(client: TestClient, plan_id: int) -> dict:
@@ -307,27 +326,13 @@ def test_manual_source_plan_is_not_closed_by_missing_snapshot_and_shows_hint(cli
 
 
 def test_grid_plan_is_not_closed_by_snapshot_disappearance(
-    client, monkeypatch, local_settings
+    client, local_settings
 ):
-    monkeypatch.setitem(
-        plan_templates.TEMPLATES,
-        "grid_probe",
-        {
-            "id": "grid_probe",
-            "label": "网格探针",
-            "type": plan_templates.TEMPLATE_TYPE_GRID,
-            "typeLabel": "网格",
-            "description": "",
-            "params": [],
-            "calibration": {
-                "status": plan_templates.UNCALIBRATED,
-                "calibratedOn": None,
-                "reason": None,
-            },
-        },
-    )
+    write_market(local_settings, grid_rows())
     push(client, snapshot_id="snap-0")
-    plan = create(client, code="600519", template="grid_probe")
+    plan = create(
+        client, code="600519", template="grid", plan_capital=20000.0
+    )
     push(
         client,
         holding(code="600519", cycle_start_date="2026-01-06"),

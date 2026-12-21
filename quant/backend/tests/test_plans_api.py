@@ -70,10 +70,8 @@ def test_templates_expose_three_swing_templates_with_defaults(client):
     data = client.get(f"{URL}/templates").json()["data"]
 
     items = {item["id"]: item for item in data["items"]}
-    assert list(items) == ["trend_breakout", "ma_pullback", "oversold_rebound"]
+    assert list(items) == ["trend_breakout", "ma_pullback", "oversold_rebound", "grid"]
     for item in items.values():
-        assert item["type"] == "swing"
-        assert item["typeLabel"] == "波段"
         assert item["description"]
         assert item["calibration"] == {
             "status": "uncalibrated",
@@ -97,6 +95,17 @@ def test_templates_expose_three_swing_templates_with_defaults(client):
                 "options",
                 "optionLabels",
             } <= set(spec)
+
+    for item in items.values():
+        if item["id"] == "grid":
+            continue
+        assert item["type"] == "swing"
+        assert item["typeLabel"] == "波段"
+
+    grid = items["grid"]
+    assert grid["type"] == "grid"
+    assert grid["typeLabel"] == "网格"
+    assert grid["defaults"] == {"rangeWindow": 60, "atrMultiplier": 1.0}
 
     trend = items["trend_breakout"]["defaults"]
     assert trend["breakoutWindow"] == 60

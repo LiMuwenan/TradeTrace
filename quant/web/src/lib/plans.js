@@ -188,6 +188,29 @@ export function formatParamValue(spec, value) {
   return String(value)
 }
 
+export const GRID_LEVEL_STATUS_LABELS = {
+  pending_buy: '待买',
+  bought_wait_sell: '已买待卖',
+}
+
+export function gridLevelStatusLabel(status) {
+  return GRID_LEVEL_STATUS_LABELS[status] || status || '—'
+}
+
+export function gridLevelStatusVariant(status) {
+  if (status === 'bought_wait_sell') return 'success'
+  if (status === 'pending_buy') return 'warning'
+  return 'outline'
+}
+
+/** 网格档位价格展示：最多 3 位小数并去掉末尾 0（后复权价可能不是整分）。 */
+export function formatGridPrice(value) {
+  if (value === null || value === undefined || value === '') return '—'
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '—'
+  return number.toFixed(3).replace(/\.?0+$/, '')
+}
+
 export function reasonText(reason) {
   if (!reason) return '—'
   return REASON_LABELS[reason] || reason

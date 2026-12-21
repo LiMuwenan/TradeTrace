@@ -2,8 +2,9 @@
 """交易计划的模板定义与默认参数（后端代码常量，不放 `config.toml`）。
 
 口径来源：spec《quant 买卖闭环》「交易计划模板与默认参数」与
-`.scratch/trade-plan/02-swing-plan-template.md`。三套波段模板是本票落地的范围；
-网格模板由 08 号票追加。
+`.scratch/trade-plan/02-swing-plan-template.md`、`.scratch/trade-plan/03-grid-scope-and-metrics.md`、
+`09-grid-levels-and-capital.md`。三套波段模板与网格模板都在本模块定义；
+网格的上下沿 / 格距 / 适用性阈值与计算实现见 `app.services.grid`。
 
 `calibration` 是发布元数据（不是数据库用户数据）：初始为 `uncalibrated`，
 回测通过后由 13 号票回写默认值并更新为 `calibrated` / `failed`。
@@ -12,6 +13,8 @@ from __future__ import annotations
 
 import copy
 import math
+
+from app.services import grid as grid_rules
 
 TEMPLATE_TYPE_SWING = "swing"
 TEMPLATE_TYPE_GRID = "grid"
@@ -34,6 +37,7 @@ TRAILING_TYPE_LABELS = {
 TREND_BREAKOUT = "trend_breakout"
 MA_PULLBACK = "ma_pullback"
 OVERSOLD_REBOUND = "oversold_rebound"
+GRID = "grid"
 
 
 def _uncalibrated() -> dict:
@@ -306,6 +310,42 @@ TEMPLATES: dict[str, dict] = {
                 help_text="初始止损 = 入场价 − k × ATR(14)",
             ),
             *_shared_params(),
+        ],
+        "calibration": _uncalibrated(),
+    },
+    GRID: {
+        "id": GRID,
+        "label": "网格",
+        "type": TEMPLATE_TYPE_GRID,
+        "typeLabel": TEMPLATE_TYPE_LABELS[TEMPLATE_TYPE_GRID],
+        "description": (
+            "以建计划时近 N 交易日最高价为上沿、最低价为下沿，格距 = k × ATR(14) "
+            "自下沿等距排档（4–12 格）；计划资金等分每格并按 100 股向下取整，"
+            "空仓起步逐格低买高卖。"
+        ),
+        "params": [
+            _param(
+                "rangeWindow",
+                "上下沿统计窗口",
+                "int",
+                grid_rules.GRID_UPPER_LOWER_WINDOW,
+                unit="交易日",
+                minimum=20,
+                maximum=120,
+                step=1,
+                help_text="上沿 = 近 N 交易日最高价，下沿 = 近 N 交易日最低价；与适用性区间判定同窗口",
+            ),
+            _param(
+                "atrMultiplier",
+                "格距系数 k（ATR 倍数）",
+                "number",
+                grid_rules.GRID_STEP_ATR_MULT,
+                unit="倍",
+                minimum=0.1,
+                maximum=5.0,
+                step=0.1,
+                help_text="格距 = k × ATR(14)，自下沿起等距向上排档；格数超出 4–12 格时调整该系数",
+            ),
         ],
         "calibration": _uncalibrated(),
     },

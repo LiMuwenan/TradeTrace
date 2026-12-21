@@ -20,7 +20,10 @@ import {
   eventLabel,
   eventSummary,
   findTemplate,
+  formatGridPrice,
   formatParamValue,
+  gridLevelStatusLabel,
+  gridLevelStatusVariant,
   loadPlanTemplates,
   localDateString,
   reasonText,
@@ -149,6 +152,49 @@ const paramRows = computed(() => {
 })
 
 const events = computed(() => [...(plan.value?.events || [])].reverse())
+
+const grid = computed(() => plan.value?.grid || null)
+const gridLevels = computed(() => grid.value?.levels || [])
+const gridRows = computed(() => {
+  const item = grid.value
+  if (!item) return []
+  return [
+    { label: '上沿（触顶线）', value: formatGridPrice(item.upper) },
+    { label: '下沿', value: formatGridPrice(item.lower) },
+    { label: '格距', value: formatGridPrice(item.step) },
+    { label: '格数', value: item.levelCount ?? '—' },
+    { label: 'ATR(14)', value: formatGridPrice(item.atr) },
+    { label: '建计划现价', value: formatGridPrice(item.currentPrice) },
+    {
+      label: '首个买入档',
+      value: item.firstBuyLevel
+        ? `第 ${item.firstBuyLevel} 档（${formatGridPrice(item.firstBuyPrice)}）`
+        : '—',
+    },
+    {
+      label: '计划资金',
+      value:
+        item.totalBudget !== null && item.totalBudget !== undefined
+          ? `${item.totalBudget} 元`
+          : '—',
+    },
+    {
+      label: '每格预算',
+      value:
+        item.perLevelBudget !== null && item.perLevelBudget !== undefined
+          ? `${item.perLevelBudget} 元`
+          : '—',
+    },
+    {
+      label: '单格占比',
+      value:
+        item.perLevelPct !== null && item.perLevelPct !== undefined
+          ? `${item.perLevelPct}%`
+          : '—',
+    },
+    { label: '数据截至', value: item.asOfDate || '—' },
+  ]
+})
 
 function formatTime(value) {
   if (!value) return '—'
@@ -477,6 +523,71 @@ onMounted(() => {
           </CardContent>
         </Card>
       </div>
+
+      <Card v-if="grid" class="mt-4">
+        <CardHeader class="pb-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <CardTitle class="text-base">网格档位与格位台账</CardTitle>
+              <Badge variant="outline">{{ grid.priceBasis || '后复权' }}</Badge>
+            </div>
+            <span class="text-xs text-muted-foreground">
+              空仓起步、无初始底仓 · 截至 {{ grid.asOfDate || '—' }}
+            </span>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <dl class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
+            <div v-for="row in gridRows" :key="row.label">
+              <dt class="text-xs text-muted-foreground">{{ row.label }}</dt>
+              <dd class="mt-0.5 break-all text-sm font-mono">{{ row.value }}</dd>
+            </div>
+          </dl>
+          <div class="mt-4 overflow-x-auto rounded-lg border">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-secondary/50 text-xs text-muted-foreground">
+                <tr>
+                  <th class="px-3 py-2 font-medium">档位</th>
+                  <th class="px-3 py-2 font-medium">价位（{{ grid.priceBasis || '后复权' }}）</th>
+                  <th class="px-3 py-2 font-medium">每档股数</th>
+                  <th class="px-3 py-2 font-medium">格位状态</th>
+                  <th class="px-3 py-2 font-medium">已持有股数</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="level in gridLevels"
+                  :key="level.level"
+                  class="border-t"
+                  :class="level.level === grid.firstBuyLevel ? 'bg-accent/40' : ''"
+                >
+                  <td class="px-3 py-2">
+                    第 {{ level.level }} 档
+                    <Badge
+                      v-if="level.level === grid.firstBuyLevel"
+                      variant="outline"
+                      class="ml-1.5"
+                    >
+                      首个买入档
+                    </Badge>
+                  </td>
+                  <td class="px-3 py-2 font-mono">{{ formatGridPrice(level.price) }}</td>
+                  <td class="px-3 py-2">{{ level.shares }} 股</td>
+                  <td class="px-3 py-2">
+                    <Badge :variant="gridLevelStatusVariant(level.status)">
+                      {{ gridLevelStatusLabel(level.status) }}
+                    </Badge>
+                  </td>
+                  <td class="px-3 py-2">{{ level.heldShares ?? 0 }} 股</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="mt-3 text-xs leading-relaxed text-muted-foreground">
+            上沿同时是触顶线；收盘价 &gt; 上沿 / &lt; 下沿 判定突破，盘中刺破不算。格距 = k × ATR(14)，自下沿起等距向上排档，末档不超过上沿；计划资金按格数等分每格预算，每档股数按 100 股向下取整。quant 不读取、不推算账户现金。
+          </p>
+        </CardContent>
+      </Card>
 
       <Card class="mt-4">
         <CardHeader class="pb-3">

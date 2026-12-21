@@ -23,6 +23,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from app.config import Settings
+from app.services import grid as grid_service
 from app.services import holdings as holdings_service
 from app.services import plan_templates
 from app.storage import plan_store
@@ -252,18 +253,46 @@ def list_templates() -> dict:
     return {"items": plan_templates.public_templates()}
 
 
+def _resolve_plan_capital(raw: object) -> float:
+    try:
+        return grid_service.resolve_plan_capital(raw)
+    except grid_service.GridInputError as exc:
+        raise PlanValidationError(str(exc)) from exc
+
+
+def _grid_computation(
+    settings: Settings,
+    *,
+    code: str,
+    resolved_params: dict,
+    plan_capital: object,
+    day: str,
+) -> tuple[float, dict]:
+    """网格预览 / 创建共用的计算入口：返回（计划资金, 网格结果）。"""
+    capital = _resolve_plan_capital(plan_capital)
+    computed = grid_service.compute_grid(
+        settings, code, resolved_params, capital, day
+    )
+    return capital, computed
+
+
 def preview_plan(
     settings: Settings,
     *,
     code: object,
     template: object,
     params: object = None,
+    plan_capital: object = None,
 ) -> dict:
-    """校验代码、模板与参数并返回参考信息；不落库、不检查已有计划。"""
+    """校验代码、模板与参数并返回参考信息；不落库、不检查已有计划。
+
+    网格模板额外返回 `planCapital` 与服务端计算出的 `grid` 预览（上下沿、格距、
+    格数、每档价位与股数、总预算、资金校验错误与适用性原因）。
+    """
     normalized = _normalize_plan_code(settings, code)
     spec = _require_template(template)
     resolved = _resolve_params(spec, params)
-    return {
+    result = {
         "code": normalized,
         "template": spec["id"],
         "templateLabel": spec["label"],
@@ -273,6 +302,17 @@ def preview_plan(
         "params": resolved,
         "calibration": copy.deepcopy(spec["calibration"]),
     }
+    if spec["type"] == plan_templates.TEMPLATE_TYPE_GRID:
+        capital, computed = _grid_computation(
+            settings,
+            code=normalized,
+            resolved_params=resolved,
+            plan_capital=plan_capital,
+            day=_today(settings).isoformat(),
+        )
+        result["planCapital"] = capital
+        result["grid"] = computed
+    return result
 
 
 def _was_held_at_creation(settings: Settings, code: str) -> int | None:
@@ -292,15 +332,30 @@ def create_plan(
     code: object,
     template: object,
     params: object = None,
+    plan_capital: object = None,
     names: dict[str, str] | None = None,
 ) -> dict:
     normalized = _normalize_plan_code(settings, code)
     spec = _require_template(template)
     resolved = _resolve_params(spec, params)
+    day = _today(settings).isoformat()
+    capital: float | None = None
+    grid_payload: dict | None = None
+    if spec["type"] == plan_templates.TEMPLATE_TYPE_GRID:
+        # 与 preview 同一计算入口；任何一项不通过都拒绝创建，不落库
+        capital, computed = _grid_computation(
+            settings,
+            code=normalized,
+            resolved_params=resolved,
+            plan_capital=plan_capital,
+            day=day,
+        )
+        if not computed["ok"]:
+            raise PlanValidationError("；".join(computed["errors"]))
+        grid_payload = grid_service.storage_payload(computed)
     was_held = _was_held_at_creation(settings, normalized)
 
     dates = _load_trading_dates(settings)
-    day = _today(settings).isoformat()
     now = now_iso(settings.timezone)
     # 先把到期的旧计划落成已失效，再在同一事务里检查活跃计划；冲突回滚不影响到期结果
     _expire_due(settings, as_of=day, trading_dates=dates)
@@ -316,6 +371,8 @@ def create_plan(
                 created_date=day,
                 created_at=now,
                 was_held=was_held,
+                plan_capital=capital,
+                grid=grid_payload,
             )
         except sqlite3.IntegrityError as exc:
             raise PlanConflictError("该标的已有未结束的交易计划，不能重复创建") from exc

@@ -98,13 +98,16 @@ def insert_plan(
     created_date: str,
     created_at: str,
     was_held: int | None = None,
+    plan_capital: float | None = None,
+    grid: dict | None = None,
 ) -> int:
     cursor = conn.execute(
         """
         INSERT INTO trade_plan (
-            code, template, params, status, created_date, created_at, updated_at, was_held
+            code, template, params, status, created_date, created_at, updated_at,
+            was_held, plan_capital, grid
         )
-        VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)
+        VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
         """,
         (
             code,
@@ -114,6 +117,8 @@ def insert_plan(
             created_at,
             created_at,
             was_held,
+            plan_capital,
+            None if grid is None else json.dumps(grid, ensure_ascii=False),
         ),
     )
     return int(cursor.lastrowid)
