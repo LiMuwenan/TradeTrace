@@ -18,8 +18,9 @@ from time import perf_counter
 from typing import Callable
 
 from app.config import Settings
-from app.services import index_quotes, report as report_service
+from app.services import index_quotes, plan_eval, report as report_service
 from app.services import rule_eval
+from app.storage import notify_store
 from app.storage.ingest import Ingestor
 from app.storage.meta_db import connect
 from app.storage.parquet_store import ParquetStore
@@ -121,23 +122,48 @@ def run(
             )
         )
 
-    # --- 求值（含预警同步推送）-------------------------------------------
+    # --- 求值（先计划、后规则，共享每日推送额度；含同步推送） ----------------
     started = perf_counter()
+    conn = connect(settings.meta_dir, settings.timezone)
     try:
-        summary = rule_eval.evaluate_day(settings, trade_date, notifier=notifier)
+        attempted = notify_store.attempted_keys(conn, trade_date)
+    finally:
+        conn.close()
+
+    plan_summary: dict = {}
+    plan_error: str | None = None
+    try:
+        plan_summary = plan_eval.evaluate_day(
+            settings, trade_date, notifier=notifier, attempted_keys=attempted
+        )
+    except Exception as exc:  # noqa: BLE001 计划求值失败不阻断规则与日报
+        logger.warning("%s 计划求值失败：%s", trade_date, exc)
+        plan_error = str(exc)
+
+    try:
+        summary = rule_eval.evaluate_day(
+            settings, trade_date, notifier=notifier, attempted_keys=attempted
+        )
     except Exception as exc:
-        logger.warning("%s 求值失败：%s", trade_date, exc)
-        stages.append(StageResult(STAGE_EVALUATE, "failed", _elapsed(started), error=str(exc)))
+        logger.warning("%s 规则求值失败：%s", trade_date, exc)
+        stages.append(
+            StageResult(
+                STAGE_EVALUATE,
+                "failed",
+                _elapsed(started),
+                detail=_evaluate_detail(plan_summary, plan_error, None),
+                error=str(exc),
+            )
+        )
         return _finish(settings, run_id, stages, "failed", str(exc))
 
-    push = summary.get("push") or {}
     stages.append(
         StageResult(
             STAGE_EVALUATE,
-            "ok",
+            "failed" if plan_error else "ok",
             _elapsed(started),
-            f"求值 {summary.get('evaluated', 0)} 条，触发 {summary.get('entered', 0)}，"
-            f"推送成功 {push.get('succeeded', 0)} / 跳过 {push.get('skipped', 0)}",
+            detail=_evaluate_detail(plan_summary, plan_error, summary),
+            error=plan_error,
         )
     )
 
@@ -153,6 +179,9 @@ def run(
     stages.append(
         StageResult(STAGE_REPORT, "ok", _elapsed(started), _report_detail(result))
     )
+
+    if plan_error is not None:
+        return _finish(settings, run_id, stages, "failed", plan_error)
 
     conn = connect(settings.meta_dir, settings.timezone)
     try:
@@ -294,6 +323,30 @@ def _business_days(start: str | None, end: str) -> list[str]:
             days.append(current.isoformat())
         current += timedelta(days=1)
     return days
+
+
+def _evaluate_detail(
+    plan_summary: dict, plan_error: str | None, rule_summary: dict | None
+) -> str:
+    parts: list[str] = []
+    if plan_summary:
+        plan_push = plan_summary.get("push") or {}
+        parts.append(
+            f"计划求值 {plan_summary.get('evaluated', 0)} 条，"
+            f"入场提醒 {plan_summary.get('entryAlerts', 0)}，"
+            f"离场提醒 {plan_summary.get('exitAlerts', 0)}，"
+            f"推送成功 {plan_push.get('succeeded', 0)} / 跳过 {plan_push.get('skipped', 0)}"
+        )
+    elif plan_error:
+        parts.append(f"计划求值失败：{plan_error}")
+    if rule_summary is not None:
+        push = rule_summary.get("push") or {}
+        parts.append(
+            f"规则求值 {rule_summary.get('evaluated', 0)} 条，"
+            f"触发 {rule_summary.get('entered', 0)}，"
+            f"推送成功 {push.get('succeeded', 0)} / 跳过 {push.get('skipped', 0)}"
+        )
+    return "；".join(parts)
 
 
 def _report_detail(result: dict) -> str:

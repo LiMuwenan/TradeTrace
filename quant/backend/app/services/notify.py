@@ -80,6 +80,14 @@ class AlertNotifier:
         return self._config().configured
 
     def send(self, alert: dict) -> PushOutcome:
+        if alert.get("kind") == "plan":
+            return self._deliver(
+                self._config(),
+                plan_alert_payload(alert),
+                event_id=None,
+                trade_date=str(alert.get("tradeDate") or ""),
+                plan_event_id=alert.get("id"),
+            )
         return self._deliver(
             self._config(),
             _alert_payload(alert),
@@ -138,12 +146,20 @@ class AlertNotifier:
         event_id: int | None,
         trade_date: str,
         message_name: str | None = None,
+        plan_event_id: int | None = None,
     ) -> PushOutcome:
         errors: list[str] = []
         if config.ntfy_ready:
             try:
                 self._ntfy_sender(config, payload)
-                self._log(trade_date, event_id, "ntfy", notify_store.RESULT_OK, message_name)
+                self._log(
+                    trade_date,
+                    event_id,
+                    "ntfy",
+                    notify_store.RESULT_OK,
+                    message_name,
+                    plan_event_id=plan_event_id,
+                )
                 return PushOutcome(ok=True, channel="ntfy")
             except Exception as exc:  # 网络、超时、鉴权失败一律降级
                 logger.warning("ntfy 推送失败，尝试邮件兜底：%s", exc)
@@ -154,7 +170,12 @@ class AlertNotifier:
                 self._email_sender(config, payload)
                 result = notify_store.RESULT_FALLBACK if errors else notify_store.RESULT_OK
                 self._log(
-                    trade_date, event_id, "email", result, _detail(message_name, "；".join(errors))
+                    trade_date,
+                    event_id,
+                    "email",
+                    result,
+                    _detail(message_name, "；".join(errors)),
+                    plan_event_id=plan_event_id,
                 )
                 return PushOutcome(ok=True, channel="email")
             except Exception as exc:
@@ -163,7 +184,12 @@ class AlertNotifier:
 
         detail = "；".join(errors) or "未配置任何通知通道"
         self._log(
-            trade_date, event_id, None, notify_store.RESULT_FAILED, _detail(message_name, detail)
+            trade_date,
+            event_id,
+            None,
+            notify_store.RESULT_FAILED,
+            _detail(message_name, detail),
+            plan_event_id=plan_event_id,
         )
         return PushOutcome(ok=False, error=detail)
 
@@ -181,6 +207,8 @@ class AlertNotifier:
         channel: str | None,
         result: str,
         detail: str | None,
+        *,
+        plan_event_id: int | None = None,
     ) -> None:
         try:
             conn = connect(self.settings.meta_dir, self.settings.timezone)
@@ -188,6 +216,7 @@ class AlertNotifier:
                 notify_store.log_attempt(
                     conn,
                     event_id=event_id,
+                    plan_event_id=plan_event_id,
                     trade_date=trade_date,
                     channel=channel,
                     result=result,
@@ -265,6 +294,88 @@ def build_test_alert(settings: Settings) -> dict:
 def _alert_payload(alert: dict) -> dict:
     """通道收到的最小投递单元：标题 + 正文。日报与预警共用它。"""
     return {"subject": alert_title(alert), "text": alert_text(alert)}
+
+
+# --- 计划提醒正文（06 号票：与规则预警共用通道与投递日志，文案自成一体） ------
+
+
+def plan_alert_title(alert: dict) -> str:
+    action = str(alert.get("action") or "")
+    label = "离场提醒" if action == "exit" else "入场提醒"
+    name = str(alert.get("name") or "").strip()
+    head = f"{alert.get('code', '')} {name}".strip()
+    return f"{head} {label}".strip()
+
+
+def plan_alert_text(alert: dict) -> str:
+    """计划逐条提醒正文：动作、标的、模板、依据/条件与价位、数据日期、免责声明。"""
+    action = str(alert.get("action") or "")
+    payload = alert.get("payload") or {}
+    conditions = payload.get("conditions") or []
+    lines = [plan_alert_title(alert), ""]
+    template_label = alert.get("templateLabel") or alert.get("template")
+    if template_label:
+        lines.append(f"模板：{template_label}")
+
+    if action == "exit":
+        lines.append("离场条件：")
+        if conditions:
+            for condition in conditions:
+                text = _plan_condition_text(condition)
+                price = condition.get("price") if isinstance(condition, dict) else None
+                if price is not None and _number(price) not in text:
+                    text += f"（价位 {_number(price)}）"
+                lines.append(f"- {text}")
+        else:
+            lines.append("- 无")
+        if payload.get("entryDate"):
+            lines.append(f"入场日：{payload['entryDate']}")
+    else:
+        if conditions:
+            lines.append(
+                "触发依据：" + "；".join(_plan_condition_text(item) for item in conditions)
+            )
+
+    levels = _plan_levels(payload)
+    if levels:
+        lines.append(f"关键价位：{' / '.join(levels)}（后复权）")
+    lines.append(f"数据日期：{alert.get('tradeDate') or '—'}")
+    holdings_as_of = payload.get("holdingsAsOf")
+    if holdings_as_of:
+        suffix = "（陈旧）" if payload.get("holdingsStale") else ""
+        lines.append(f"持仓数据截至 {holdings_as_of}{suffix}")
+    lines.append("")
+    lines.append(DISCLAIMER)
+    return "\n".join(lines)
+
+
+def _plan_condition_text(condition: object) -> str:
+    if not isinstance(condition, dict):
+        return str(condition)
+    label = str(condition.get("label") or "")
+    detail = str(condition.get("detail") or "")
+    if detail and detail not in label:
+        return f"{label}（{detail}）" if label else detail
+    return label
+
+
+def _plan_levels(payload: dict) -> list[str]:
+    items: list[tuple[str, str]] = [
+        ("entryRef", "入场参考"),
+        ("initialStop", "初始止损"),
+        ("trailingLine", "移动止盈线"),
+        ("targetPrice", "+1R 目标"),
+    ]
+    levels: list[str] = []
+    for key, label in items:
+        value = payload.get(key)
+        if value is not None:
+            levels.append(f"{label} {_number(value)}")
+    return levels
+
+
+def plan_alert_payload(alert: dict) -> dict:
+    return {"subject": plan_alert_title(alert), "text": plan_alert_text(alert)}
 
 
 def _detail(message_name: str | None, text: str | None) -> str | None:

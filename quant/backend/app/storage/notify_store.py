@@ -137,7 +137,7 @@ def save_config(
 
 
 def attempted_ids(conn: sqlite3.Connection, trade_date: str) -> set[int]:
-    """该交易日已经尝试投递过的预警 id（不含设置页的测试通知）。"""
+    """该交易日已经尝试投递过的**规则**预警 id（不含计划与设置页测试通知）。"""
     rows = conn.execute(
         """
         SELECT DISTINCT event_id FROM notification_log
@@ -146,6 +146,25 @@ def attempted_ids(conn: sqlite3.Connection, trade_date: str) -> set[int]:
         (trade_date,),
     ).fetchall()
     return {int(row[0]) for row in rows}
+
+
+def attempted_keys(conn: sqlite3.Connection, trade_date: str) -> set[tuple[str, int]]:
+    """该交易日全部已尝试投递的 `(来源, 事件 id)`；规则与计划合并计算每日额度。"""
+    rows = conn.execute(
+        """
+        SELECT event_id, plan_event_id FROM notification_log
+        WHERE trade_date = ?
+          AND (event_id IS NOT NULL OR plan_event_id IS NOT NULL)
+        """,
+        (trade_date,),
+    ).fetchall()
+    keys: set[tuple[str, int]] = set()
+    for row in rows:
+        if row["event_id"] is not None:
+            keys.add(("rule", int(row["event_id"])))
+        elif row["plan_event_id"] is not None:
+            keys.add(("plan", int(row["plan_event_id"])))
+    return keys
 
 
 def latest_attempt_date(conn: sqlite3.Connection) -> str | None:
@@ -163,13 +182,17 @@ def log_attempt(
     result: str,
     detail: str | None = None,
     timezone: str = "Asia/Shanghai",
+    plan_event_id: int | None = None,
 ) -> None:
+    if event_id is not None and plan_event_id is not None:
+        raise ValueError("notification_log 的 event_id 与 plan_event_id 互斥")
     conn.execute(
         """
-        INSERT INTO notification_log (event_id, trade_date, channel, result, detail, attempted_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO notification_log
+            (event_id, plan_event_id, trade_date, channel, result, detail, attempted_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        (event_id, trade_date, channel, result, detail, now_iso(timezone)),
+        (event_id, plan_event_id, trade_date, channel, result, detail, now_iso(timezone)),
     )
 
 
@@ -191,10 +214,15 @@ def list_logs(
         FROM notification_log l
         LEFT JOIN rule_state_event e ON e.id = l.event_id
         LEFT JOIN alert_rule r ON r.id = e.rule_id
+        LEFT JOIN plan_event pe ON pe.id = l.plan_event_id
+        LEFT JOIN trade_plan p ON p.id = pe.plan_id
     """
     total = conn.execute("SELECT COUNT(*)" + base + where, params).fetchone()[0]
     rows = conn.execute(
-        "SELECT l.*, e.code AS code, r.name AS rule_name" + base + where
+        "SELECT l.*, COALESCE(e.code, p.code) AS code, r.name AS rule_name, "
+        "p.id AS plan_id, p.template AS plan_template, pe.event_type AS plan_event_type"
+        + base
+        + where
         + " ORDER BY l.id DESC LIMIT ? OFFSET ?",
         [*params, page_size, (page - 1) * page_size],
     ).fetchall()

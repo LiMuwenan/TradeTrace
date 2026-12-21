@@ -83,6 +83,12 @@ def read_logs(
         {
             "id": int(row["id"]),
             "eventId": None if row["event_id"] is None else int(row["event_id"]),
+            "planEventId": None
+            if row["plan_event_id"] is None
+            else int(row["plan_event_id"]),
+            "planId": None if row["plan_id"] is None else int(row["plan_id"]),
+            "planTemplate": row["plan_template"],
+            "planEventType": row["plan_event_type"],
             "code": row["code"],
             "ruleName": row["rule_name"],
             "tradeDate": row["trade_date"],
@@ -138,7 +144,7 @@ def _usage(conn, settings: Settings, config: notify_store.NotificationConfig) ->
     trade_date = notify_store.latest_attempt_date(conn) or now_iso(settings.timezone)[:10]
     return {
         "date": trade_date,
-        "attempted": len(notify_store.attempted_ids(conn, trade_date)),
+        "attempted": len(notify_store.attempted_keys(conn, trade_date)),
         "limit": config.effective_limit(),
     }
 

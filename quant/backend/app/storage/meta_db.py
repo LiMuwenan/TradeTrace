@@ -121,15 +121,18 @@ CREATE TABLE IF NOT EXISTS notification_config (
     updated_at    TEXT    NOT NULL
 );
 
--- 投递记录：每次尝试一行。event_id 为空表示设置页的测试通知，不占每日额度
+-- 投递记录：每次尝试一行。event_id / plan_event_id 分别指向规则事件与计划事件，
+-- 二者互斥且都可为空（都为空表示设置页测试通知或日报，不占每日额度）
 CREATE TABLE IF NOT EXISTS notification_log (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id     INTEGER REFERENCES rule_state_event(id),
-    trade_date   TEXT    NOT NULL,
-    channel      TEXT,
-    result       TEXT    NOT NULL CHECK (result IN ('ok', 'fallback', 'failed')),
-    detail       TEXT,
-    attempted_at TEXT    NOT NULL
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id      INTEGER REFERENCES rule_state_event(id),
+    plan_event_id INTEGER REFERENCES plan_event(id),
+    trade_date    TEXT    NOT NULL,
+    channel       TEXT,
+    result        TEXT    NOT NULL CHECK (result IN ('ok', 'fallback', 'failed')),
+    detail        TEXT,
+    attempted_at  TEXT    NOT NULL,
+    CHECK (event_id IS NULL OR plan_event_id IS NULL)
 );
 CREATE INDEX IF NOT EXISTS idx_notify_log_date
     ON notification_log (trade_date, event_id);
@@ -292,9 +295,27 @@ def _ensure_schema(path: Path, *, force: bool = False) -> None:
         try:
             _retry_locked(lambda: conn.execute("PRAGMA journal_mode=WAL"))
             _retry_locked(lambda: conn.executescript(SCHEMA))
+            _retry_locked(lambda: _migrate_notification_log(conn))
         finally:
             conn.close()
         _INITIALIZED.add(key)
+
+
+def _migrate_notification_log(conn: sqlite3.Connection) -> None:
+    """旧库升级：给 `notification_log` 补 `plan_event_id`，旧行仍是规则来源。
+
+    旧表没有新列时只做 ADD COLUMN，不改任何旧数据；新列与 `event_id` 互斥由应用层
+    与（新库的）CHECK 约束共同保证，旧库无法后加表级 CHECK。
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(notification_log)")}
+    if "plan_event_id" not in columns:
+        conn.execute(
+            "ALTER TABLE notification_log ADD COLUMN plan_event_id INTEGER REFERENCES plan_event(id)"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_notify_log_plan_date "
+        "ON notification_log (trade_date, plan_event_id)"
+    )
 
 
 def _retry_locked(action, attempts: int = 5, delay: float = 0.2):

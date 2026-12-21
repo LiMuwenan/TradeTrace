@@ -16,7 +16,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from app.storage.meta_db import connect
+from app.storage.meta_db import connect, now_iso
 
 _PLAN_COLUMNS = (
     "id, code, template, params, status, status_reason, created_date, entry_date, "
@@ -186,6 +186,87 @@ def list_events(conn: sqlite3.Connection, plan_id: int) -> list[dict]:
         (plan_id,),
     ).fetchall()
     return [_row_to_event(row) for row in rows]
+
+
+def list_active_plans(conn: sqlite3.Connection) -> list[dict]:
+    """全部未结束计划（待入场 / 持有中），供每日求值使用。"""
+    rows = conn.execute(
+        f"""
+        SELECT {_PLAN_COLUMNS} FROM trade_plan
+        WHERE status IN ('pending', 'holding')
+        ORDER BY id
+        """
+    ).fetchall()
+    return [_row_to_plan(row) for row in rows]
+
+
+def set_entry_edge_state(
+    conn: sqlite3.Connection, plan_id: int, state: str, updated_at: str
+) -> None:
+    """只更新入场边沿态（armed / triggered）与更新时间，不改状态机。"""
+    conn.execute(
+        "UPDATE trade_plan SET entry_edge_state = ?, updated_at = ? WHERE id = ?",
+        (state, updated_at, plan_id),
+    )
+
+
+def latest_event(
+    conn: sqlite3.Connection, plan_id: int, event_type: str
+) -> dict | None:
+    row = conn.execute(
+        """
+        SELECT id, plan_id, trade_date, event_type, payload, pushed_at, push_channel, created_at
+        FROM plan_event
+        WHERE plan_id = ? AND event_type = ?
+        ORDER BY trade_date DESC, id DESC
+        LIMIT 1
+        """,
+        (plan_id, event_type),
+    ).fetchone()
+    return None if row is None else _row_to_event(row)
+
+
+def pending_plan_alerts(conn: sqlite3.Connection, trade_date: str) -> list[dict]:
+    """某交易日尚未推送的计划提醒事件（入场 / 离场），带计划基础字段。"""
+    rows = conn.execute(
+        """
+        SELECT e.id, e.plan_id, e.trade_date, e.event_type, e.payload, e.created_at,
+               p.code, p.template
+        FROM plan_event e
+        JOIN trade_plan p ON p.id = e.plan_id
+        WHERE e.trade_date = ?
+          AND e.event_type IN ('entry_alert', 'exit_alert')
+          AND e.pushed_at IS NULL
+        ORDER BY e.trade_date, e.id
+        """,
+        (trade_date,),
+    ).fetchall()
+    return [
+        {
+            "id": int(row["id"]),
+            "plan_id": int(row["plan_id"]),
+            "trade_date": row["trade_date"],
+            "event_type": row["event_type"],
+            "payload": _json_object(row["payload"]),
+            "created_at": row["created_at"],
+            "code": row["code"],
+            "template": row["template"],
+        }
+        for row in rows
+    ]
+
+
+def mark_event_pushed(
+    conn: sqlite3.Connection,
+    event_id: int,
+    *,
+    channel: str,
+    timezone: str = "Asia/Shanghai",
+) -> None:
+    conn.execute(
+        "UPDATE plan_event SET pushed_at = ?, push_channel = ? WHERE id = ?",
+        (now_iso(timezone), channel, event_id),
+    )
 
 
 def _row_to_plan(row: sqlite3.Row) -> dict:

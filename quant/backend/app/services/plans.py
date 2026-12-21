@@ -234,6 +234,16 @@ def _expire_due(
         return _expire_pending_in_tx(tx, settings, dates, day)
 
 
+def expire_pending(
+    settings: Settings,
+    *,
+    as_of: str | None = None,
+    trading_dates: list[str] | None = None,
+) -> list[int]:
+    """每日求值与读取入口共用的到期检查（公开入口）。"""
+    return _expire_due(settings, as_of=as_of, trading_dates=trading_dates)
+
+
 # --- 读取与输出映射 --------------------------------------------------------
 
 
@@ -752,9 +762,17 @@ def _detail(
     plan: dict, events: list[dict], names: dict[str, str], settings: Settings
 ) -> dict:
     holdings_view = _holdings_view(settings, plan)
+    exit_events = [event for event in events if event["event_type"] == EVENT_EXIT_ALERT]
+    exit_event = exit_events[-1] if exit_events else None
+    exit_triggered = exit_event is not None and plan["status"] == STATUS_HOLDING
+    hints = _plan_hints(plan, holdings_view)
+    if exit_triggered:
+        hints.append("已触发离场（待确认）")
     return {
         **_plan_to_dict(plan, names),
         "events": [_event_to_dict(event) for event in events],
         "holdings": holdings_view,
-        "hints": _plan_hints(plan, holdings_view),
+        "hints": hints,
+        "exitTriggered": exit_triggered,
+        "exitAlert": None if not exit_triggered else _event_to_dict(exit_event),
     }
