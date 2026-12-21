@@ -290,3 +290,50 @@ export function runPipeline(date, catchUp = false) {
     body: JSON.stringify({ date, catchUp }),
   })
 }
+
+// --- 交易计划（05 号票）---------------------------------------------------
+
+/** 可选模板元数据（已通过校准的模板才返回；初始三套波段模板均为未校准）。 */
+export function fetchPlanTemplates() {
+  return request('/plans/templates')
+}
+
+/** 建计划前的参数预检：只校验与返回参考信息，不落库。 */
+export function previewPlan(payload) {
+  return request('/plans/preview', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function fetchPlans({ status, page = 1, pageSize = 20 } = {}) {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+  if (status) params.set('status', status)
+  return request(`/plans?${params.toString()}`)
+}
+
+export function createPlan(payload) {
+  return request('/plans', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function fetchPlan(id) {
+  return request(`/plans/${id}`)
+}
+
+export function confirmPlanEntry(id, entryDate) {
+  return request(`/plans/${id}/entry/confirm`, {
+    method: 'POST',
+    body: JSON.stringify({ entryDate }),
+  })
+}
+
+export function confirmPlanExit(id) {
+  return request(`/plans/${id}/exit/confirm`, { method: 'POST' })
+}
+
+export function cancelPlan(id) {
+  return request(`/plans/${id}/cancel`, { method: 'POST' })
+}

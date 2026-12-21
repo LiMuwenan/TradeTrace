@@ -49,6 +49,7 @@ export default {
           DEFAULT: 'hsl(var(--brand))',
           foreground: 'hsl(var(--brand-foreground))',
         },
+        overlay: 'hsl(var(--overlay))',
         up: 'hsl(var(--up))',
         down: 'hsl(var(--down))',
         flat: 'hsl(var(--flat))',

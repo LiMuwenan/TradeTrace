@@ -16,6 +16,7 @@ const PAGE_TITLES = {
   '/alerts': '预警',
   '/rules': '规则',
   '/screen': '股票筛选',
+  '/plans': '交易计划',
   '/ma': '均线位置',
   '/industry': '行业温度',
   '/glossary': '术语表',

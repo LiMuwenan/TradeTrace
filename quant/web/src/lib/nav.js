@@ -6,7 +6,7 @@
  * AppShell 各写一份，结果这三个分区只在控制台出现，一进其他页就消失。
  */
 import {
-  Activity, Bell, BookOpen, Database, Flame, FileText, Home, LayoutDashboard, ListFilter, RefreshCw, Search, Settings2, Star, TrendingUp,
+  Activity, Bell, BookOpen, ClipboardList, Database, Flame, FileText, Home, LayoutDashboard, ListFilter, RefreshCw, Search, Settings2, Star, TrendingUp,
 } from 'lucide-vue-next'
 
 export const NAV_GROUPS = [
@@ -17,6 +17,7 @@ export const NAV_GROUPS = [
       { label: '服务状态', icon: Activity, section: 'health' },
       { label: '自选', icon: Star, section: 'watchlist' },
       { label: '股票筛选', icon: Search, to: '/screen' },
+      { label: '交易计划', icon: ClipboardList, to: '/plans' },
       { label: '均线位置', icon: TrendingUp, to: '/ma' },
       { label: '行业温度', icon: Flame, to: '/industry' },
       { label: '数据状态', icon: Database, section: 'data-status' },
@@ -46,7 +47,7 @@ export function navHref(item) {
   return item.section ? `/dashboard#${item.section}` : item.to
 }
 
-const PREFIX_MATCHED = ['/settings/notification', '/alerts', '/reports']
+const PREFIX_MATCHED = ['/settings/notification', '/alerts', '/reports', '/plans']
 
 /**
  * 当前条目是否高亮：分区条目只在控制台且停在该分区时高亮，路由页按前缀匹配详情页。

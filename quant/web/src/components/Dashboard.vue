@@ -10,7 +10,9 @@ import {
   addToWatchlist, commitIndustryImport, fetchAlerts, fetchDataStatus, fetchHealth,
   fetchWatchlist, previewIndustryImport, removeFromWatchlist, searchStocks, startIndexHistory,
 } from '../api/client'
+import { useActivePlans } from '../lib/plans'
 import { cn } from '../lib/utils'
+import AddPlanDialog from './AddPlanDialog.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
 import Card from './ui/Card.vue'
@@ -40,6 +42,9 @@ const searching = ref(false)
 const searched = ref(false)
 const namesAvailable = ref(true)
 const addingCode = ref('')
+const { activePlans, loadActivePlans } = useActivePlans()
+const planDialogOpen = ref(false)
+const planTarget = ref(null)
 
 // 指数加入后数据在后台补，清单里先只有代码。轮询到没有 pending 就停，不常驻定时器
 let historyTimer = null
@@ -271,6 +276,16 @@ async function addStock(code) {
   }
 }
 
+function openPlanDialog(item) {
+  if (item.kind === 'index' || activePlans.value.has(item.code)) return
+  planTarget.value = { code: item.code, name: item.name || '' }
+  planDialogOpen.value = true
+}
+
+function onPlanCreated(plan) {
+  router.push(`/plans/${plan.id}`)
+}
+
 async function resyncIndex(code) {
   watchlistError.value = ''
   try {
@@ -319,6 +334,7 @@ onMounted(() => {
   load()
   loadWatchlist()
   loadUnread()
+  loadActivePlans()
 })
 </script>
 
@@ -423,15 +439,15 @@ onMounted(() => {
               </ul>
               <p v-else-if="searched && !searching" class="mt-3 text-sm text-muted-foreground">没有匹配的标的。</p>
 
-              <div v-if="watchlist.length" class="mt-5 overflow-hidden rounded-lg border">
-                <div class="grid grid-cols-[110px_1fr_110px_100px_100px_64px] gap-2 border-b bg-secondary/50 px-3 py-2.5 text-xs text-muted-foreground">
+              <div v-if="watchlist.length" class="mt-5 overflow-x-auto rounded-lg border">
+                <div class="grid min-w-[760px] grid-cols-[110px_1fr_110px_100px_100px_100px_64px] gap-2 border-b bg-secondary/50 px-3 py-2.5 text-xs text-muted-foreground">
                   <span>代码</span><span>名称</span><span>最新交易日</span>
-                  <span class="text-right">收盘价</span><span class="text-right">涨跌幅</span><span></span>
+                  <span class="text-right">收盘价</span><span class="text-right">涨跌幅</span><span></span><span></span>
                 </div>
                 <div
                   v-for="item in watchlist"
                   :key="item.code"
-                  class="grid grid-cols-[110px_1fr_110px_100px_100px_64px] items-center gap-2 border-b px-3 py-2.5 text-sm last:border-b-0"
+                  class="grid min-w-[760px] grid-cols-[110px_1fr_110px_100px_100px_100px_64px] items-center gap-2 border-b px-3 py-2.5 text-sm last:border-b-0"
                 >
                   <button class="text-left font-mono text-xs text-primary hover:underline" @click="router.push(`/stocks/${item.code}`)">{{ item.code }}</button>
                   <button class="flex items-center gap-1.5 truncate text-left hover:underline" @click="router.push(`/stocks/${item.code}`)">
@@ -449,6 +465,16 @@ onMounted(() => {
                   <span class="text-right font-mono font-medium" :class="quoteClass(item)">
                     {{ item.suspended ? '停牌' : quoteText(item) }}
                   </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    class="h-7 px-2 text-xs"
+                    :disabled="item.kind === 'index' || activePlans.has(item.code)"
+                    :title="item.kind === 'index' ? '指数不支持交易计划' : activePlans.has(item.code) ? '该标的已有未结束计划' : ''"
+                    @click="openPlanDialog(item)"
+                  >
+                    {{ activePlans.has(item.code) ? '已有计划' : '加入计划' }}
+                  </Button>
                   <Button variant="ghost" size="sm" class="h-7 px-2 text-xs text-muted-foreground hover:text-destructive" @click="removeStock(item.code)">移除</Button>
                 </div>
               </div>
@@ -650,5 +676,13 @@ onMounted(() => {
         </footer>
       </main>
     </div>
+
+    <AddPlanDialog
+      :open="planDialogOpen"
+      :code="planTarget?.code || ''"
+      :name="planTarget?.name || ''"
+      @close="planDialogOpen = false"
+      @created="onPlanCreated"
+    />
   </div>
 </template>

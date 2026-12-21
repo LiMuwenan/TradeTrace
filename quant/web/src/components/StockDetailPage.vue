@@ -9,6 +9,8 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { fetchMaPositions, fetchStockDetail } from '../api/client'
 import { PANEL_DEFS, buildLayout, tooltipHtml, twoDecimals } from '../lib/indicators'
 import { ALIGN_LABELS, TOUCH_LABELS, TOUCH_TONE } from '../lib/ma'
+import { useActivePlans } from '../lib/plans'
+import AddPlanDialog from './AddPlanDialog.vue'
 import AppShell from './AppShell.vue'
 import Badge from './ui/Badge.vue'
 import Button from './ui/Button.vue'
@@ -66,6 +68,11 @@ const chartEl = ref(null)
 const maSnapshot = ref(null)
 const maLoading = ref(false)
 const maError = ref('')
+
+// 「加入计划」入口：已有未结束计划的标的置为不可用并提示「已有计划」
+const { activePlans, loadActivePlans } = useActivePlans()
+const planDialogOpen = ref(false)
+const hasActivePlan = computed(() => activePlans.value.has(code.value))
 
 let chart = null
 
@@ -250,6 +257,15 @@ async function loadMaPositions() {
   }
 }
 
+function openPlanDialog() {
+  if (isIndex.value || hasActivePlan.value) return
+  planDialogOpen.value = true
+}
+
+function onPlanCreated(plan) {
+  router.push(`/plans/${plan.id}`)
+}
+
 const maItem = computed(() => maSnapshot.value?.items?.[0] ?? null)
 const alignLabel = computed(() => ALIGN_LABELS[maItem.value?.alignment] ?? '')
 
@@ -322,11 +338,15 @@ function onResize() {
 }
 
 watch([range, adjust, code], load)
-watch(code, loadMaPositions)
+watch(code, () => {
+  loadMaPositions()
+  loadActivePlans()
+})
 
 onMounted(() => {
   load()
   loadMaPositions()
+  loadActivePlans()
   window.addEventListener('resize', onResize)
 })
 
@@ -380,6 +400,15 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <Button
+            v-if="data && !isIndex"
+            size="sm"
+            :disabled="hasActivePlan"
+            :title="hasActivePlan ? '该标的已有未结束计划' : ''"
+            @click="openPlanDialog"
+          >
+            {{ hasActivePlan ? '已有计划' : '加入计划' }}
+          </Button>
           <div v-if="!isIndex" class="flex items-center gap-1 rounded-lg border p-0.5">
             <button
               v-for="item in ADJUSTS"
@@ -502,5 +531,13 @@ onBeforeUnmount(() => {
       <span>{{ data.adjustNote }}</span>
       <span>副图为展示指标，不参与规则求值 · 仅为数据分析，不构成投资建议</span>
     </div>
+
+    <AddPlanDialog
+      :open="planDialogOpen"
+      :code="code"
+      :name="data?.name || ''"
+      @close="planDialogOpen = false"
+      @created="onPlanCreated"
+    />
   </AppShell>
 </template>

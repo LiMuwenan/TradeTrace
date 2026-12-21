@@ -9,6 +9,7 @@ import {
 } from '../api/client'
 import { formatAmount, formatPercent, formatPrice, formatTurn, quoteClass } from '../lib/format'
 import { glossaryTerms, loadGlossaryTerms } from '../lib/glossary'
+import { SCREEN_PRESET_TEMPLATE, useActivePlans } from '../lib/plans'
 import { useRowExpansion } from '../lib/rowExpansion'
 import { SCOPE_PAGE_SCREEN } from '../lib/screeningScope'
 import {
@@ -19,6 +20,7 @@ import {
   presetExplainState,
 } from '../lib/screeningPresets'
 import { cn } from '../lib/utils'
+import AddPlanDialog from './AddPlanDialog.vue'
 import AppShell from './AppShell.vue'
 import Button from './ui/Button.vue'
 import Card from './ui/Card.vue'
@@ -54,6 +56,11 @@ const addingCode = ref('')
 const addNotice = ref('')
 const addError = ref('')
 const watchlistError = ref('')
+// 已有未结束计划的标的：入口按钮置灰并提示「已有计划」
+const { activePlans, loadActivePlans } = useActivePlans()
+const planDialogOpen = ref(false)
+const planTarget = ref(null)
+const planDialogInitialTemplate = ref('')
 let urlReady = false
 let applyingQuery = false
 
@@ -384,7 +391,21 @@ function applyPresetDefaults(preset) {
 
 async function refresh() {
   // 手动刷新要连方案说明一起取新的，不吃缓存
-  if (await loadPresets(true)) await run()
+  if (await loadPresets(true)) {
+    loadActivePlans()
+    await run()
+  }
+}
+
+function openPlanDialog(item) {
+  if (activePlans.value.has(item.code)) return
+  planTarget.value = { code: item.code, name: item.name || '' }
+  planDialogInitialTemplate.value = SCREEN_PRESET_TEMPLATE[presetId.value] || ''
+  planDialogOpen.value = true
+}
+
+function onPlanCreated(plan) {
+  router.push(`/plans/${plan.id}`)
 }
 
 async function run() {
@@ -507,6 +528,7 @@ async function initialize() {
     loadWatchlist(),
     loadPresets(),
     loadGlossaryTerms(),
+    loadActivePlans(),
   ])
   if (!presetsLoaded) return
   await startFromQuery()
@@ -707,7 +729,7 @@ onMounted(initialize)
         </button>
       </div>
       <div class="max-h-[calc(100vh-20rem)] overflow-auto">
-        <table class="w-full min-w-[1120px] text-sm">
+        <table class="w-full min-w-[1240px] text-sm">
           <!-- 表头一律不换行：列一多，`最新价` / `行业 PE 百分位` 会被拆成两行，读起来像两个词 -->
           <thead class="sticky top-0 z-10 whitespace-nowrap border-b bg-secondary text-xs text-muted-foreground">
             <tr>
@@ -752,6 +774,7 @@ onMounted(initialize)
               <th class="px-4 py-2.5 text-left font-medium">命中依据</th>
               <th class="hidden px-4 py-2.5 text-right font-medium lg:table-cell">数据日期</th>
               <th class="px-2 py-2.5 text-center font-medium" title="展开这一行的判定明细">为什么</th>
+              <th class="px-4 py-2.5 text-right font-medium">加入计划</th>
               <th class="px-4 py-2.5 text-right font-medium">加入自选</th>
             </tr>
           </thead>
@@ -797,6 +820,17 @@ onMounted(initialize)
                   <Button
                     variant="outline"
                     size="sm"
+                    :disabled="activePlans.has(item.code)"
+                    :title="activePlans.has(item.code) ? '该标的已有未结束计划' : ''"
+                    @click.stop="openPlanDialog(item)"
+                  >
+                    {{ activePlans.has(item.code) ? '已有计划' : '加入计划' }}
+                  </Button>
+                </td>
+                <td class="px-4 py-3 text-right">
+                  <Button
+                    variant="outline"
+                    size="sm"
                     :disabled="watchlistStatus.has(item.code) || addingCode !== ''"
                     @click.stop="addStock(item.code)"
                   >
@@ -805,7 +839,7 @@ onMounted(initialize)
                 </td>
               </tr>
               <tr v-if="isWhyOpen(item.code)" class="border-b bg-secondary/30">
-                <td colspan="11" class="whitespace-normal px-4 py-3">
+                <td colspan="12" class="whitespace-normal px-4 py-3">
                   <WhyDetail :items="item.why" />
                 </td>
               </tr>
@@ -822,5 +856,14 @@ onMounted(initialize)
     <p class="mt-4 rounded-lg bg-secondary/50 px-3 py-2 text-xs text-muted-foreground">
       按条件筛出的结果，不构成投资建议；收盘数据，次日才可执行。
     </p>
+
+    <AddPlanDialog
+      :open="planDialogOpen"
+      :code="planTarget?.code || ''"
+      :name="planTarget?.name || ''"
+      :initial-template="planDialogInitialTemplate"
+      @close="planDialogOpen = false"
+      @created="onPlanCreated"
+    />
   </AppShell>
 </template>

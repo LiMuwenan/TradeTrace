@@ -12,6 +12,8 @@ import GlossaryPage from './components/GlossaryPage.vue'
 import ReportsPage from './components/ReportsPage.vue'
 import ReportDetailPage from './components/ReportDetailPage.vue'
 import PipelineRunsPage from './components/PipelineRunsPage.vue'
+import PlansPage from './components/PlansPage.vue'
+import PlanDetailPage from './components/PlanDetailPage.vue'
 
 // 图表库体积大，详情页按需加载，不拖慢首屏
 const StockDetailPage = () => import('./components/StockDetailPage.vue')
@@ -26,6 +28,8 @@ const routes = [
   { path: '/alerts/:id(\\d+)', name: 'alert-detail', component: AlertDetailPage, props: true },
   { path: '/rules', name: 'rules', component: RulesPage },
   { path: '/screen', name: 'screen', component: ScreeningPage },
+  { path: '/plans', name: 'plans', component: PlansPage },
+  { path: '/plans/:id(\\d+)', name: 'plan-detail', component: PlanDetailPage, props: true },
   { path: '/ma', name: 'ma-positions', component: MaPositionsPage },
   { path: '/industry', name: 'industry-heat', component: IndustryHeatPage },
   // 二级下钻（03 号票）：独立路由而不是就地展开，这样「半导体今天怎么样」能刷新、能分享
