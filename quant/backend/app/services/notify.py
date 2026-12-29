@@ -80,14 +80,6 @@ class AlertNotifier:
         return self._config().configured
 
     def send(self, alert: dict) -> PushOutcome:
-        if alert.get("kind") == "plan":
-            return self._deliver(
-                self._config(),
-                plan_alert_payload(alert),
-                event_id=None,
-                trade_date=str(alert.get("tradeDate") or ""),
-                plan_event_id=alert.get("id"),
-            )
         return self._deliver(
             self._config(),
             _alert_payload(alert),
@@ -146,20 +138,12 @@ class AlertNotifier:
         event_id: int | None,
         trade_date: str,
         message_name: str | None = None,
-        plan_event_id: int | None = None,
     ) -> PushOutcome:
         errors: list[str] = []
         if config.ntfy_ready:
             try:
                 self._ntfy_sender(config, payload)
-                self._log(
-                    trade_date,
-                    event_id,
-                    "ntfy",
-                    notify_store.RESULT_OK,
-                    message_name,
-                    plan_event_id=plan_event_id,
-                )
+                self._log(trade_date, event_id, "ntfy", notify_store.RESULT_OK, message_name)
                 return PushOutcome(ok=True, channel="ntfy")
             except Exception as exc:  # 网络、超时、鉴权失败一律降级
                 logger.warning("ntfy 推送失败，尝试邮件兜底：%s", exc)
@@ -170,12 +154,7 @@ class AlertNotifier:
                 self._email_sender(config, payload)
                 result = notify_store.RESULT_FALLBACK if errors else notify_store.RESULT_OK
                 self._log(
-                    trade_date,
-                    event_id,
-                    "email",
-                    result,
-                    _detail(message_name, "；".join(errors)),
-                    plan_event_id=plan_event_id,
+                    trade_date, event_id, "email", result, _detail(message_name, "；".join(errors))
                 )
                 return PushOutcome(ok=True, channel="email")
             except Exception as exc:
@@ -184,12 +163,7 @@ class AlertNotifier:
 
         detail = "；".join(errors) or "未配置任何通知通道"
         self._log(
-            trade_date,
-            event_id,
-            None,
-            notify_store.RESULT_FAILED,
-            _detail(message_name, detail),
-            plan_event_id=plan_event_id,
+            trade_date, event_id, None, notify_store.RESULT_FAILED, _detail(message_name, detail)
         )
         return PushOutcome(ok=False, error=detail)
 
@@ -207,8 +181,6 @@ class AlertNotifier:
         channel: str | None,
         result: str,
         detail: str | None,
-        *,
-        plan_event_id: int | None = None,
     ) -> None:
         try:
             conn = connect(self.settings.meta_dir, self.settings.timezone)
@@ -216,7 +188,6 @@ class AlertNotifier:
                 notify_store.log_attempt(
                     conn,
                     event_id=event_id,
-                    plan_event_id=plan_event_id,
                     trade_date=trade_date,
                     channel=channel,
                     result=result,
@@ -296,126 +267,6 @@ def _alert_payload(alert: dict) -> dict:
     return {"subject": alert_title(alert), "text": alert_text(alert)}
 
 
-# --- 计划提醒正文（06 号票：与规则预警共用通道与投递日志，文案自成一体） ------
-
-
-def plan_alert_title(alert: dict) -> str:
-    action = str(alert.get("action") or "")
-    label = "离场提醒" if action == "exit" else ("卖出提醒" if action == "sell" else "入场提醒")
-    name = str(alert.get("name") or "").strip()
-    head = f"{alert.get('code', '')} {name}".strip()
-    return f"{head} {label}".strip()
-
-
-def plan_alert_text(alert: dict) -> str:
-    """计划逐条提醒正文：动作、标的、模板、依据/条件与价位、数据日期、免责声明。"""
-    action = str(alert.get("action") or "")
-    payload = alert.get("payload") or {}
-    conditions = payload.get("conditions") or []
-    lines = [plan_alert_title(alert), ""]
-    template_label = alert.get("templateLabel") or alert.get("template")
-    if template_label:
-        lines.append(f"模板：{template_label}")
-
-    if action in ("exit", "sell"):
-        lines.append("离场条件：" if action == "exit" else "卖出条件：")
-        if conditions:
-            for condition in conditions:
-                text = _plan_condition_text(condition)
-                price = condition.get("price") if isinstance(condition, dict) else None
-                if price is not None and _number(price) not in text:
-                    text += f"（价位 {_number(price)}）"
-                lines.append(f"- {text}")
-        else:
-            lines.append("- 无")
-        if payload.get("entryDate"):
-            lines.append(f"入场日：{payload['entryDate']}")
-    else:
-        if conditions:
-            lines.append(
-                "触发依据：" + "；".join(_plan_condition_text(item) for item in conditions)
-            )
-
-    summary = str(payload.get("summary") or "").strip()
-    if summary and alert.get("template") == "grid":
-        lines.append(f"摘要：{summary}")
-
-    levels = _plan_levels(payload)
-    if levels:
-        lines.append(f"关键价位：{' / '.join(levels)}（后复权）")
-    lines.append(f"数据日期：{alert.get('tradeDate') or '—'}")
-    holdings_as_of = payload.get("holdingsAsOf")
-    if holdings_as_of:
-        suffix = "（陈旧）" if payload.get("holdingsStale") else ""
-        lines.append(f"持仓数据截至 {holdings_as_of}{suffix}")
-    lines.append("")
-    lines.append(DISCLAIMER)
-    return "\n".join(lines)
-
-
-def _plan_condition_text(condition: object) -> str:
-    if not isinstance(condition, dict):
-        return str(condition)
-    label = str(condition.get("label") or "")
-    detail = str(condition.get("detail") or "")
-    if detail and detail not in label:
-        return f"{label}（{detail}）" if label else detail
-    return label
-
-
-def _plan_levels(payload: dict) -> list[str]:
-    grid_levels = payload.get("levels")
-    if isinstance(grid_levels, list) and grid_levels:
-        formatted = [
-            _grid_level_text(level)
-            for level in grid_levels
-            if isinstance(level, dict)
-        ]
-        formatted = [text for text in formatted if text]
-        if formatted:
-            return formatted
-    items: list[tuple[str, str]] = [
-        ("entryRef", "入场参考"),
-        ("initialStop", "初始止损"),
-        ("trailingLine", "移动止盈线"),
-        ("targetPrice", "+1R 目标"),
-    ]
-    levels: list[str] = []
-    for key, label in items:
-        value = payload.get(key)
-        if value is not None:
-            levels.append(f"{label} {_number(value)}")
-    return levels
-
-
-def _grid_level_text(level: dict) -> str:
-    label = level.get("label") or level.get("name")
-    if not label:
-        index = level.get("index")
-        label = f"第 {int(index) + 1} 档" if isinstance(index, int) else "档位"
-    parts = [str(label)]
-    if level.get("price") is not None:
-        parts.append(_grid_number(level.get("price")))
-    if level.get("shares") is not None:
-        parts.append(f"{level['shares']} 股")
-    return " ".join(parts)
-
-
-def _grid_number(value: object) -> str:
-    """网格后复权价可能不是整分：保留有效小数位，避免把 10.376 四舍五入成 10.38。"""
-    if value is None:
-        return "—"
-    try:
-        text = f"{float(value):.4f}".rstrip("0").rstrip(".")
-    except (TypeError, ValueError):
-        return str(value)
-    return text or "0"
-
-
-def plan_alert_payload(alert: dict) -> dict:
-    return {"subject": plan_alert_title(alert), "text": plan_alert_text(alert)}
-
-
 def _detail(message_name: str | None, text: str | None) -> str | None:
     """投递记录的错误摘要前缀上消息名，才能在日志里看出是哪一条出的问题。"""
     if not message_name:
@@ -460,11 +311,7 @@ def report_messages(report: dict) -> list[dict]:
     呈现与切分只在这里拼一次，测试也断言这里，避免第二套渲染路径漂移。
     """
     messages: list[dict] = []
-    if (
-        (report.get("triggers") or [])
-        or (report.get("nearMisses") or [])
-        or (report.get("planAlerts") or [])
-    ):
+    if (report.get("triggers") or []) or (report.get("nearMisses") or []):
         messages += _pack(
             MESSAGE_ACTION, action_subject(report), _header(report), _action_sections(report)
         )
@@ -489,10 +336,9 @@ def report_messages(report: dict) -> list[dict]:
 
 def _count_summary(report: dict) -> str:
     """行动条被跳过时，「今天有没有事」仍要读得到，所以观察条首行给出计数。"""
-    plan_alerts = len(report.get("planAlerts") or [])
     triggers = len(report.get("triggers") or [])
     near = len(report.get("nearMisses") or [])
-    return f"计划 {plan_alerts} / 触发 {triggers} / 接近 {near}"
+    return f"触发 {triggers} / 接近 {near}"
 
 
 def _header(report: dict, extra: str | None = None) -> str:
@@ -501,147 +347,20 @@ def _header(report: dict, extra: str | None = None) -> str:
 
 
 def _action_sections(report: dict) -> list[list[str]]:
-    plan_alerts = report.get("planAlerts") or []
     triggers = report.get("triggers") or []
     near = report.get("nearMisses") or []
     return [
-        _plan_alerts_section(plan_alerts),
         [f"触发（{len(triggers)} 条）", *_report_items(triggers)],
         [f"接近阈值（{len(near)} 条）", *_report_items(near)],
     ]
 
 
-def _plan_alerts_section(items: list[dict]) -> list[str]:
-    """行动条顶部的独立计划段：计划提醒不混进规则触发，也不设「接近阈值」段。"""
-    title = f"计划提醒（{len(items)} 条）"
-    if not items:
-        return [title, "- 无"]
-    lines = [f"- {_plan_alert_line(item)}" for item in items[:REPORT_MAX_ITEMS]]
-    if len(items) > REPORT_MAX_ITEMS:
-        lines.append(f"- 另有 {len(items) - REPORT_MAX_ITEMS} 条，见 Web 日报")
-    return [title, *lines]
-
-
-def _plan_alert_line(item: dict) -> str:
-    """`入场提醒 · sh.600519 贵州茅台 · 趋势突破 · 触发依据：... · 关键价位 ...（后复权）`。"""
-    action = str(item.get("action") or "")
-    label = (
-        "离场提醒"
-        if action == "exit"
-        else ("卖出提醒" if action == "sell" else "入场提醒")
-    )
-    head = f"{item.get('code', '')} {item.get('name') or ''}".strip()
-    parts = [label, head]
-    template_label = item.get("templateLabel") or item.get("template")
-    if template_label:
-        parts.append(str(template_label))
-    basis = _plan_alert_summary(item)
-    if basis:
-        parts.append(f"触发依据：{basis}")
-    levels = _plan_alert_levels(item)
-    if levels:
-        suffix = f"（{item['priceBasis']}）" if item.get("priceBasis") else ""
-        parts.append(f"关键价位 {' / '.join(levels)}{suffix}")
-    as_of = item.get("holdingsAsOf")
-    if as_of:
-        stale = "（陈旧）" if item.get("holdingsStale") else ""
-        parts.append(f"持仓数据截至 {as_of}{stale}")
-    return " · ".join(parts)
-
-
-def _plan_alert_summary(item: dict) -> str:
-    summary = str(item.get("summary") or "").strip()
-    if summary:
-        return summary
-    labels = [
-        str(condition.get("label") or "")
-        for condition in item.get("conditions") or []
-        if isinstance(condition, dict)
-    ]
-    return "；".join(label for label in labels if label)
-
-
-def _plan_alert_levels(item: dict) -> list[str]:
-    grid_levels = [_grid_level_text(level) for level in item.get("levels") or []]
-    if grid_levels:
-        return grid_levels
-    return _plan_levels(item)
-
-
-def _grid_level_text(level: dict) -> str:
-    label = level.get("label") or level.get("name")
-    if not label:
-        index = level.get("index")
-        label = f"第 {int(index) + 1} 档" if isinstance(index, int) else "档位"
-    parts = [str(label)]
-    if level.get("price") is not None:
-        parts.append(_grid_number(level.get("price")))
-    if level.get("shares") is not None:
-        parts.append(f"{level['shares']} 股")
-    return " ".join(parts)
-
-
 def _watch_sections(report: dict) -> list[list[str]]:
     summary = report.get("watchlistSummary") or {}
-    sections = [_ma_section(report.get("maPositions") or {})]
-    holding = _holding_plans_section(report.get("holdingPlans") or [])
-    if holding:
-        sections.append(holding)
-    sections.append(_summary_block(summary))
-    return sections
-
-
-def _holding_plans_section(items: list[dict]) -> list[str] | None:
-    """观察条的「持有中计划」段：无持有中计划时整段省略，位置在均线到线之后。"""
-    if not items:
-        return None
-    lines = [f"持有中计划（{len(items)} 条）"]
-    lines += [f"- {_holding_plan_line(item)}" for item in items[:REPORT_MAX_ITEMS]]
-    if len(items) > REPORT_MAX_ITEMS:
-        lines.append(f"- 另有 {len(items) - REPORT_MAX_ITEMS} 条，见 Web")
-    return lines
-
-
-def _holding_plan_line(item: dict) -> str:
-    head = f"{item.get('code', '')} {item.get('name') or ''}".strip()
-    parts = [head, f"入场 {item.get('entryDate') or '—'}"]
-    synced = bool(item.get("holdingsSynced"))
-    cost = item.get("cost")
-    parts.append(f"成本 {_number(cost)}" if synced and cost is not None else "成本 —")
-    close = item.get("latestClose")
-    if close is None:
-        parts.append("最新收盘 —")
-    else:
-        suffix = f"（{item['priceBasis']}）" if item.get("priceBasis") else ""
-        parts.append(f"最新收盘 {_number(close)}{suffix}")
-    distances: list[str] = []
-    if item.get("stopDistancePct") is not None:
-        distances.append(f"距止损 {_signed_pct(item['stopDistancePct'])}")
-    if item.get("targetDistancePct") is not None:
-        distances.append(f"距止盈 {_signed_pct(item['targetDistancePct'])}")
-    if distances:
-        parts.append(" / ".join(distances))
-    parts.append(
-        "已触发离场（待确认）" if item.get("exitTriggered") else "离场条件未触发"
-    )
-    if not synced:
-        parts.append("尚未同步持仓")
-    else:
-        if item.get("holdingsStale"):
-            as_of = item.get("holdingsAsOf")
-            parts.append(
-                f"持仓数据截至 {as_of}（陈旧）" if as_of else "持仓数据陈旧"
-            )
-        if not item.get("inSnapshot"):
-            parts.append("快照中未找到该持仓")
-    return " · ".join(parts)
-
-
-def _signed_pct(value: object) -> str:
-    try:
-        return f"{float(value):+.2f}%"
-    except (TypeError, ValueError):
-        return str(value)
+    return [
+        _ma_section(report.get("maPositions") or {}),
+        _summary_block(summary),
+    ]
 
 
 def _summary_block(summary: dict) -> list[str]:

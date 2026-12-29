@@ -108,7 +108,6 @@ def evaluate_day(
     *,
     code: str | None = None,
     notifier: Notifier | None = None,
-    attempted_keys: set[tuple[str, int]] | None = None,
 ) -> dict:
     """对指定交易日求值，落库后同步推送待投递的预警。"""
     notifier = notifier or NullNotifier()
@@ -163,9 +162,7 @@ def evaluate_day(
                     entered += 1 if event == "enter" else 0
                     exited += 1 if event == "exit" else 0
 
-        push = _push_pending(
-            conn, settings, trade_date, notifier, attempted_keys=attempted_keys
-        )
+        push = _push_pending(conn, settings, trade_date, notifier)
         return {
             "tradeDate": trade_date,
             "evaluated": evaluated,
@@ -177,19 +174,11 @@ def evaluate_day(
         conn.close()
 
 
-def _push_pending(
-    conn,
-    settings: Settings,
-    trade_date: str,
-    notifier: Notifier,
-    *,
-    attempted_keys: set[tuple[str, int]] | None = None,
-) -> dict:
+def _push_pending(conn, settings: Settings, trade_date: str, notifier: Notifier) -> dict:
     """把当日待投递的预警交给通知通道。失败只记录，不影响求值结果（ADR 0008）。
 
-    每日上限按交易日计「尝试投递的条数」（ADR 0009），与计划提醒共用同一份额度：
-    `attempted_keys` 是 `(来源, 事件 id)` 集合；流水线先推计划、再把同一个集合传进来，
-    超限的行不标记 `pushed_at`，仍留在库里由 07 的列表展示。
+    每日上限按交易日计「尝试投递的条数」（ADR 0009）：超限的行不标记 `pushed_at`，
+    仍留在库里由 07 的列表展示。
     """
     pending = rule_store.pending_alerts(conn, trade_date)
     if not notifier.configured:
@@ -197,11 +186,7 @@ def _push_pending(
                 "reason": "通知通道尚未配置"}
 
     limit = notify_store.load_config(conn).effective_limit()
-    used = (
-        attempted_keys
-        if attempted_keys is not None
-        else notify_store.attempted_keys(conn, trade_date)
-    )
+    used = notify_store.attempted_ids(conn, trade_date)
     names = StockNameCache(settings.meta_dir).names()
 
     succeeded = 0
@@ -209,11 +194,10 @@ def _push_pending(
     skipped = 0
     for row in pending:
         alert = _alert_payload(row, names)
-        key = ("rule", int(alert["id"]))
-        if limit is not None and key not in used and len(used) >= limit:
+        if limit is not None and alert["id"] not in used and len(used) >= limit:
             skipped += 1
             continue
-        used.add(key)
+        used.add(alert["id"])
         try:
             outcome = notifier.send(alert)
         except Exception as exc:  # 通知实现的任何异常都不得反向影响求值

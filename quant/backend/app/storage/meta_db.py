@@ -121,18 +121,15 @@ CREATE TABLE IF NOT EXISTS notification_config (
     updated_at    TEXT    NOT NULL
 );
 
--- 投递记录：每次尝试一行。event_id / plan_event_id 分别指向规则事件与计划事件，
--- 二者互斥且都可为空（都为空表示设置页测试通知或日报，不占每日额度）
+-- 投递记录：每次尝试一行。event_id 为空表示设置页的测试通知，不占每日额度
 CREATE TABLE IF NOT EXISTS notification_log (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id      INTEGER REFERENCES rule_state_event(id),
-    plan_event_id INTEGER REFERENCES plan_event(id),
-    trade_date    TEXT    NOT NULL,
-    channel       TEXT,
-    result        TEXT    NOT NULL CHECK (result IN ('ok', 'fallback', 'failed')),
-    detail        TEXT,
-    attempted_at  TEXT    NOT NULL,
-    CHECK (event_id IS NULL OR plan_event_id IS NULL)
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id     INTEGER REFERENCES rule_state_event(id),
+    trade_date   TEXT    NOT NULL,
+    channel      TEXT,
+    result       TEXT    NOT NULL CHECK (result IN ('ok', 'fallback', 'failed')),
+    detail       TEXT,
+    attempted_at TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notify_log_date
     ON notification_log (trade_date, event_id);
@@ -179,74 +176,6 @@ CREATE TABLE IF NOT EXISTS pipeline_cursor (
     last_success_date TEXT,
     updated_at        TEXT    NOT NULL
 );
-
--- 持仓快照（协议 v1）：只保留当前生效的一份，单事务整份替换，不留历史。
--- skipped / unmapped 存 JSON：前者供幂等与陈旧响应回放，后者只作提示、不存为持仓行。
-CREATE TABLE IF NOT EXISTS holding_snapshot (
-    id             INTEGER PRIMARY KEY CHECK (id = 1),
-    snapshot_id    TEXT    NOT NULL,
-    generated_at   TEXT    NOT NULL,
-    stored_at      TEXT    NOT NULL,
-    data_revision  INTEGER NOT NULL,
-    row_count      INTEGER NOT NULL,
-    code_count     INTEGER NOT NULL,
-    account_count  INTEGER NOT NULL,
-    skipped        TEXT    NOT NULL DEFAULT '[]',
-    unmapped       TEXT    NOT NULL DEFAULT '[]'
-);
-
--- 持仓明细：按 (accountId, code) 存一行；code 为归一后的 sh./sz./bj. 形式
-CREATE TABLE IF NOT EXISTS holding_row (
-    account_id        TEXT    NOT NULL,
-    code              TEXT    NOT NULL,
-    account_name      TEXT    NOT NULL,
-    name              TEXT    NOT NULL,
-    shares            INTEGER NOT NULL,
-    avg_cost          REAL    NOT NULL,
-    cycle_cost        REAL    NOT NULL,
-    cycle_start_date  TEXT    NOT NULL,
-    PRIMARY KEY (account_id, code)
-);
-
--- 交易计划主表（06 / 07 / 08 / 09 号票按本表演进；独立于 alert_rule / rule_state_event）。
--- 状态单调：pending → holding → exited，pending → invalidated；exited / invalidated 为终态。
--- 同一标的同时只允许一张未结束计划，由下方部分唯一索引兜底。
-CREATE TABLE IF NOT EXISTS trade_plan (
-    id               INTEGER PRIMARY KEY AUTOINCREMENT,
-    code             TEXT    NOT NULL,
-    template         TEXT    NOT NULL,
-    params           TEXT    NOT NULL,
-    status           TEXT    NOT NULL CHECK (status IN ('pending', 'holding', 'exited', 'invalidated')),
-    status_reason    TEXT,
-    created_date     TEXT    NOT NULL,
-    entry_date       TEXT,
-    entry_source     TEXT    CHECK (entry_source IS NULL OR entry_source IN ('snapshot', 'manual')),
-    entry_edge_state TEXT    NOT NULL DEFAULT 'armed' CHECK (entry_edge_state IN ('armed', 'triggered')),
-    was_held         INTEGER,
-    plan_capital     REAL,
-    grid             TEXT,
-    created_at       TEXT    NOT NULL,
-    updated_at       TEXT    NOT NULL,
-    ended_at         TEXT
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_trade_plan_active_code
-    ON trade_plan (code) WHERE status IN ('pending', 'holding');
-
--- 计划事件：入场/离场提醒（06）、确认/自动收口（04/07）、到期失效/取消、格位修正（09）。
--- 唯一键保证同一交易日重跑幂等；event_type 不设 CHECK，后续票新增事件类型不必改表。
-CREATE TABLE IF NOT EXISTS plan_event (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    plan_id      INTEGER NOT NULL REFERENCES trade_plan(id),
-    trade_date   TEXT    NOT NULL,
-    event_type   TEXT    NOT NULL,
-    payload      TEXT    NOT NULL DEFAULT '{}',
-    pushed_at    TEXT,
-    push_channel TEXT,
-    created_at   TEXT    NOT NULL,
-    UNIQUE (plan_id, trade_date, event_type)
-);
-CREATE INDEX IF NOT EXISTS idx_plan_event_date
-    ON plan_event (trade_date);
 """
 
 
@@ -295,27 +224,9 @@ def _ensure_schema(path: Path, *, force: bool = False) -> None:
         try:
             _retry_locked(lambda: conn.execute("PRAGMA journal_mode=WAL"))
             _retry_locked(lambda: conn.executescript(SCHEMA))
-            _retry_locked(lambda: _migrate_notification_log(conn))
         finally:
             conn.close()
         _INITIALIZED.add(key)
-
-
-def _migrate_notification_log(conn: sqlite3.Connection) -> None:
-    """旧库升级：给 `notification_log` 补 `plan_event_id`，旧行仍是规则来源。
-
-    旧表没有新列时只做 ADD COLUMN，不改任何旧数据；新列与 `event_id` 互斥由应用层
-    与（新库的）CHECK 约束共同保证，旧库无法后加表级 CHECK。
-    """
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(notification_log)")}
-    if "plan_event_id" not in columns:
-        conn.execute(
-            "ALTER TABLE notification_log ADD COLUMN plan_event_id INTEGER REFERENCES plan_event(id)"
-        )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_notify_log_plan_date "
-        "ON notification_log (trade_date, plan_event_id)"
-    )
 
 
 def _retry_locked(action, attempts: int = 5, delay: float = 0.2):

@@ -1,7 +1,7 @@
 ---
 id: 08
 title: everything 持仓与成本口径现状
-status: done
+status: todo
 type: research
 blocked_by: []
 ---
@@ -20,17 +20,3 @@ blocked_by: []
 - 有没有现成的对外接口或可直接复用的查询函数。
 
 产出写到 `.scratch/trade-plan/research/everything-holdings.md`，由本票链接，供 04 号票使用。
-
-## Resolution（2026-12-20）
-
-调研产物：[everything-holdings.md](research/everything-holdings.md)
-
-要点：
-
-- 持仓不存储，由 `transactions` 流水的 `shares` 累加推导；建仓周期 0→正开始、回 0 重置；做T不切分周期、不影响持仓股数与周期成本。
-- 持仓成本 `avgCost = |当前周期累计费用 ÷ 持有股数|`，净现金流口径，含手续费，卖出盈利会拉低票面成本；不是加权买入均价。
-- 同一代码可挂多个账户、各自独立周期与成本；代码是 6 位裸码（可能空串），与 quant 的 `sh.600519` 格式需归一；软删除墓碑需过滤。
-- `everything` 是纯客户端：本地 SQLite 唯一真相源、坚果云整库同步、无对外 HTTP 服务；现有跨项目通道是它 `GET` quant。同步只能由 `everything` 主动 `POST` 推送。
-- 无现成对外接口或导出；`stockCycleSummary` 是 app 内纯 TS 函数，不返回周期起始日。
-- **口径已确认（2026-12-20 用户确认，以代码为准）**：股息计入当期累计费用、参与持仓成本摊薄（与股票软件一致）；清仓后当期累计归零，全部股息留在清仓收益里。原文档里「不参与当前周期摊薄」的表述已校正。
-- 对 04 的建议：由 `everything` 算好按代码聚合的持仓快照推送，quant 只消费不重算。
