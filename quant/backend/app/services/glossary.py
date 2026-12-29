@@ -211,6 +211,54 @@ GLOSSARY_ITEMS: tuple[dict, ...] = (
         "不是自选，不是持仓，也不是历史结果库。",
         "related": ("命中", "筛选"),
     },
+    {
+        "term": "因子",
+        "anchor": "factor",
+        "group": GROUP_MEASURE,
+        "definition": "某一天全市场每只票一个可横向比较并排序的数值，用于多因子选股打分。"
+        "不是技术指标（单只票自身的时序读数），也不是筛选方案（阈值条件集合）。",
+        "related": ("技术指标", "因子库", "因子得分"),
+    },
+    {
+        "term": "技术指标",
+        "anchor": "technical-indicator",
+        "group": GROUP_MEASURE,
+        "definition": "在单只股票自身的日线序列上计算的读数，如均线、MACD、KDJ、布林带，用于看这只票的状态与构造条件。"
+        "不是因子——未做横截面归一化的指标不能直接跨股票比较打分。",
+        "related": ("因子", "量比", "因子库"),
+    },
+    {
+        "term": "因子库",
+        "anchor": "factor-library",
+        "group": GROUP_MEASURE,
+        "definition": "系统内置的因子清单：按统一口径计算的基础因子与指标衍生因子，定义在代码常量里、查询时现算。"
+        "不是自定义表达式编辑器，也不是筛选方案列表。",
+        "related": ("因子", "技术指标"),
+    },
+    {
+        "term": "因子方向",
+        "anchor": "factor-direction",
+        "group": GROUP_MEASURE,
+        "definition": "因子值与选股优先级的对应：+1 表示值越大越优先，−1 表示值越小越优先；"
+        "技术指标类因子的方向由单因子检验的 IC 符号给出观察方向。不是买卖信号，也不代表收益承诺。",
+        "related": ("因子", "因子得分", "RankIC"),
+    },
+    {
+        "term": "因子得分",
+        "anchor": "factor-score",
+        "group": GROUP_MEASURE,
+        "definition": "把因子原始值放到当日全市场横截面转成 0~1 的位次，乘方向后用于多因子合成。"
+        "不是分位（取前若干比例的截断线），也不是百分位（0–100 整数位次）。",
+        "related": ("因子", "分位", "百分位"),
+    },
+    {
+        "term": "RankIC",
+        "anchor": "rank-ic",
+        "group": GROUP_MEASURE,
+        "definition": "某日全市场因子秩与未来 N 个交易日收益秩的相关系数（Spearman），衡量因子横向区分收益的能力，"
+        "检验时看其均值与稳定性。不是胜率，也不是回测收益率。",
+        "related": ("因子", "因子方向"),
+    },
 )
 
 
