@@ -12,12 +12,13 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
-from app.api import alerts, data, glossary, health, industries, industry_import, ma_positions, pipeline, reports, rules, screenings, settings as settings_api, stocks, strategies, watchlist
+from app.api import alerts, backtests, data, glossary, health, industries, industry_import, ma_positions, pipeline, reports, rules, screenings, settings as settings_api, stocks, strategies, watchlist
 from app.config import PROJECT_ROOT, Settings, load_settings
 from app.schemas import fail
 from app.services import pipeline as pipeline_service
 from app.services.notify import AlertNotifier, Notifier
 from app.services.scheduler import DailyScheduler
+from app.storage import backtest_store
 from app.storage.sources import BaostockIndexFetcher
 from app.storage.stock_names import BaostockNameProvider, StockNameCache
 from app.storage.strategy_store import ensure_builtin_strategy
@@ -38,6 +39,8 @@ def create_app(
     settings = settings or load_settings()
     _ensure_dirs_writable(settings)
     pipeline_service.recover_interrupted_runs(settings)
+    # 回测运行记录恢复：残留 running 的任务在重启后没有线程接管，统一标为失败
+    backtest_store.recover_interrupted_runs(settings.meta_dir, timezone=settings.timezone)
     # 内置基准策略种子：幂等，已存在不覆盖、不重复插入版本
     ensure_builtin_strategy(settings.meta_dir, timezone=settings.timezone)
 
@@ -104,6 +107,7 @@ def create_app(
     app.include_router(glossary.router, prefix=API_PREFIX)
     app.include_router(screenings.router, prefix=API_PREFIX)
     app.include_router(strategies.router, prefix=API_PREFIX)
+    app.include_router(backtests.router, prefix=API_PREFIX)
     app.include_router(alerts.router, prefix=API_PREFIX)
     app.include_router(reports.router, prefix=API_PREFIX)
     app.include_router(pipeline.router, prefix=API_PREFIX)
