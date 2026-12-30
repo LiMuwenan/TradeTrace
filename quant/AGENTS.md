@@ -9,13 +9,13 @@ A 股量化数据分析与预警平台。**只读行情，不接交易**：不�
 ## 技术栈
 
 - 后端：Python 3.11+、FastAPI、uvicorn；配置用 TOML + 标准库 `tomllib`
-- 前端：Vue 3 + Vite 6；Tailwind CSS 3 + shadcn 风格组件栈（`class-variance-authority`、`clsx`、`tailwind-merge`、`lucide-vue-next`、`reka-ui`）；图表用 `echarts`，只在个股详情页按需加载（路由懒加载，不进首屏包）
+- 前端：Vue 3 + Vite 6；Tailwind CSS 3 + shadcn 风格组件栈（`class-variance-authority`、`clsx`、`tailwind-merge`、`lucide-vue-next`、`reka-ui`）；图表用 `echarts`，只在个股详情页与策略回测页按需加载（路由懒加载，不进首屏包）
 - 移动端（后续）：Expo/RN
 - 查询层：DuckDB 直读 Parquet（不引入独立数据库服务）；用户记录落 `meta.db`（SQLite，标准库 `sqlite3`），两者职责不同
 
 ## Web 页面风格
 
-Web 端为浅色的现代 SaaS 风格。落地页 `LandingPage` 与控制台 `Dashboard` 之外，另有规则、股票筛选、均线位置、行业温度、术语表、个股详情、日报、预警列表、预警详情、运行记录、通知设置十一页；页面切换由 `vue-router` 负责（`web/src/router.js`），路由为 `/`、`/dashboard`、`/rules`、`/screen`、`/ma`、`/industry`、`/glossary`、`/stocks/:code`、`/reports`、`/reports/:date`、`/alerts`、`/alerts/:id`、`/pipeline`、`/settings/notification`。新增页面必须沿用以下约定。
+Web 端为浅色的现代 SaaS 风格。落地页 `LandingPage` 与控制台 `Dashboard` 之外，另有规则、股票筛选、策略回测、均线位置、行业温度、术语表、个股详情、日报、预警列表、预警详情、运行记录、通知设置十二页；页面切换由 `vue-router` 负责（`web/src/router.js`），路由为 `/`、`/dashboard`、`/rules`、`/screen`、`/backtest`、`/ma`、`/industry`、`/glossary`、`/stocks/:code`、`/reports`、`/reports/:date`、`/alerts`、`/alerts/:id`、`/pipeline`、`/settings/notification`。新增页面必须沿用以下约定。
 
 > **2026-11-26 变更**：原约定为「由 `App.vue` 的 `view` 状态切换，不引入 vue-router」。改为路由的原因是预警详情必须能刷新保持、能直接开链接，`ref` 切视图做不到这两点（见 `.scratch/quant-p0/07-alert-list.md`）。视觉与结构约定不变，新增页面仍需沿用控制台的左侧分组侧栏 + 顶栏结构（预警三页通过 `web/src/components/AppShell.vue` 复用）。
 
@@ -41,7 +41,7 @@ backend/app/services/ 业务逻辑（取数、规则求值、通知、日报、�
 backend/app/storage/  Parquet 读写与分区
 backend/tests/        与 app 平行的测试
 web/src/api/          接口封装，页面不直接写 fetch
-web/src/router.js     路由表：/、/dashboard、/rules、/screen、/ma、/industry、/glossary、/stocks/:code、/reports、/reports/:date、/alerts、/alerts/:id、/pipeline、/settings/notification
+web/src/router.js     路由表：/、/dashboard、/rules、/screen、/backtest、/ma、/industry、/glossary、/stocks/:code、/reports、/reports/:date、/alerts、/alerts/:id、/pipeline、/settings/notification
 web/src/components/ui/ shadcn 风格基础组件（Button / Card 系列 / Input / Badge）
 web/src/lib/utils.js  cn()：clsx + tailwind-merge 的 class 合并
 web/tailwind.config.js 语义色 token 映射（见「Web 页面风格」）
