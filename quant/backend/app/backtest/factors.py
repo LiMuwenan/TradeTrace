@@ -7,8 +7,9 @@
 口径（spec §5）：
 
 - 跨日价格序列用输入的 `adjClose` 复权序列；缺 `adjClose` 列时按 `close × back_factor` 派生。
-  `range_pos_60` 与 KDJ 的区间高低点用同一 `back_factor` 换算（`adjLow = low × back_factor`、
-  `adjHigh = high × back_factor`）。
+  `range_pos_60` 与 KDJ 的区间高低点与 `adjClose` 用同一复权比例：优先使用显式
+  `adjHigh/adjLow` 列，其次按 `adjClose / close` 比例换算原始 `high/low`，再退回
+  `high/low × back_factor`。
 - 窗口按输入行情的交易日序列（`date` 去重升序）取前 N 个交易日；计算当日必须
   `tradestatus == 1`、非 ST（`isST != 1`）且输入历史里已累计 ≥60 根 K 线，否则当日因子值为空。
 - 窗口内停牌/缺失日不计入分母（波动率与换手/成交额至少 15 个有效日；窗口 <15 日时按窗口长度）；
@@ -219,10 +220,13 @@ _FACTOR_REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "boll_bandwidth": (),
     "rsi_14": (),
     "macd_hist_ratio": ("close",),
-    "kdj_k": ("high", "low", "back_factor"),
+    "kdj_k": (),
     "ma_pos": (),
-    "range_pos_60": ("high", "low", "back_factor"),
+    "range_pos_60": (),
 }
+
+# 需要与 adjClose 同口径复权高低点的因子
+_ADJ_HIGH_LOW_FACTORS = frozenset({"kdj_k", "range_pos_60"})
 
 # 需要复权价序列（adjClose 或 close × back_factor）的因子
 _ADJ_FACTORS = frozenset(
@@ -253,6 +257,8 @@ _ARRAY_COLUMNS = (
     "psTTM",
     "back_factor",
     "adjClose",
+    "adjHigh",
+    "adjLow",
     "tradestatus",
     "isST",
 )
@@ -348,7 +354,9 @@ def normalize_factor_configs(factor_configs: Sequence[Mapping[str, Any]]) -> lis
                 f"因子「{spec['name']}」({factor_id}) 为观察方向，权重 > 0 时该因子需指定方向（+1 或 -1）"
             )
 
-        params_raw = raw.get("params") or {}
+        params_raw = raw.get("params")
+        if params_raw is None:
+            params_raw = {}
         if not isinstance(params_raw, Mapping):
             raise ValueError(f"因子「{spec['name']}」({factor_id}) 的 params 必须为对象")
         params = resolve_factor_params(factor_id, params_raw)
@@ -505,10 +513,11 @@ def _compute_boll_pct_b(ctx: dict[str, Any], params: dict[str, int | float]) -> 
 
 def _compute_boll_bandwidth(ctx: dict[str, Any], params: dict[str, int | float]) -> np.ndarray:
     boll = _boll_arrays(ctx, params)
+    adj = ctx["adj"]
     mid = boll["mid"]
     span = boll["upper"] - boll["lower"]
     out = np.full(mid.size, np.nan)
-    ok = np.isfinite(mid) & np.isfinite(span) & (mid != 0)
+    ok = np.isfinite(adj) & np.isfinite(mid) & np.isfinite(span) & (mid != 0)
     out[ok] = span[ok] / mid[ok]
     return out
 
@@ -530,7 +539,7 @@ def _compute_macd_hist_ratio(ctx: dict[str, Any], params: dict[str, int | float]
     )
     hist = np.asarray(result["hist"], dtype=float)
     out = np.full(adj.size, np.nan)
-    ok = np.isfinite(hist) & np.isfinite(close) & (close > 0)
+    ok = np.isfinite(adj) & np.isfinite(hist) & np.isfinite(close) & (close > 0)
     out[ok] = hist[ok] / close[ok]
     return out
 
@@ -567,8 +576,9 @@ def _compute_range_pos(ctx: dict[str, Any], window: int) -> np.ndarray:
     adj = ctx["adj"]
     adj_low = ctx["adj_low"]
     adj_high = ctx["adj_high"]
-    lowest = pd.Series(adj_low).rolling(window, min_periods=window).min().to_numpy(dtype=float)
-    highest = pd.Series(adj_high).rolling(window, min_periods=window).max().to_numpy(dtype=float)
+    # 窗口内停牌/缺失日不参与高低点比较（不计入分母概念），不因一天缺行整段变空
+    lowest = pd.Series(adj_low).rolling(window, min_periods=1).min().to_numpy(dtype=float)
+    highest = pd.Series(adj_high).rolling(window, min_periods=1).max().to_numpy(dtype=float)
     span = highest - lowest
     out = np.full(adj.size, np.nan)
     ok = np.isfinite(adj) & np.isfinite(span) & (span > 0)
@@ -656,15 +666,25 @@ def compute_factor_values(
         )
         if not has_adj:
             raise ValueError("因子计算缺少复权价：需要 adjClose 列，或同时提供 close 与 back_factor 列")
+    columns = set(frame.columns)
     required: list[str] = []
     for factor_id in unique_ids:
         for column in _FACTOR_REQUIRED_COLUMNS[factor_id]:
-            if column not in frame.columns and column not in required:
+            if column not in columns and column not in required:
                 required.append(column)
+    if any(factor_id in _ADJ_HIGH_LOW_FACTORS for factor_id in unique_ids):
+        has_explicit_hl = {"adjHigh", "adjLow"} <= columns
+        if not has_explicit_hl:
+            for column in ("high", "low"):
+                if column not in columns and column not in required:
+                    required.append(column)
+            has_scale = "back_factor" in columns or {"adjClose", "close"} <= columns
+            if "high" in columns and "low" in columns and not has_scale and "back_factor" not in required:
+                required.append("back_factor")
     if required:
         raise ValueError(f"因子计算缺少必需列：{'、'.join(required)}")
 
-    overrides = params or {}
+    overrides = {} if params is None else params
     if not isinstance(overrides, Mapping):
         raise ValueError("params 必须为 {因子 id: 参数} 映射")
     for factor_id in overrides:
@@ -714,6 +734,8 @@ def compute_factor_values(
                 needed_columns.add("adjClose")
             else:
                 needed_columns.update(("close", "back_factor"))
+        if factor_id in _ADJ_HIGH_LOW_FACTORS:
+            needed_columns.update(("adjHigh", "adjLow", "high", "low", "close", "back_factor", "adjClose"))
     numeric_columns: dict[str, np.ndarray] = {}
     for column in _ARRAY_COLUMNS:
         if column in needed_columns and column in available:
@@ -774,9 +796,26 @@ def compute_factor_values(
         for name in ("close", "high", "low", "volume", "amount", "turn", "peTTM", "pbMRQ", "psTTM", "back_factor"):
             if name in arrays:
                 ctx[name] = arrays[name]
-        if "high" in arrays and "low" in arrays and "back_factor" in arrays:
-            ctx["adj_high"] = arrays["high"] * arrays["back_factor"]
-            ctx["adj_low"] = arrays["low"] * arrays["back_factor"]
+        if "adjHigh" in arrays and "adjLow" in arrays:
+            ctx["adj_high"] = arrays["adjHigh"]
+            ctx["adj_low"] = arrays["adjLow"]
+        elif "high" in arrays and "low" in arrays:
+            if "adjClose" in arrays and "close" in arrays:
+                # 与 adjClose 同一复权比例（对齐后复权因子），原始 back_factor 仅作缺价兜底
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    scale = arrays["adjClose"] / arrays["close"]
+                invalid = ~np.isfinite(scale)
+                if "back_factor" in arrays:
+                    scale = np.where(invalid, arrays["back_factor"], scale)
+                    invalid = ~np.isfinite(scale)
+                if invalid.any():
+                    scale = np.where(invalid, np.nan, scale)
+            elif "back_factor" in arrays:
+                scale = arrays["back_factor"]
+            else:  # pragma: no cover - 入口已校验列
+                scale = np.full(size, np.nan)
+            ctx["adj_high"] = arrays["high"] * scale
+            ctx["adj_low"] = arrays["low"] * scale
 
         for factor_id in unique_ids:
             values = _compute_factor(factor_id, ctx, resolved[factor_id])
@@ -803,7 +842,10 @@ def _to_float_array(values: pd.Series | Mapping[Any, Any] | Sequence[Any]) -> tu
     try:
         data = np.array(source.to_numpy(), dtype=float, copy=True)
     except (TypeError, ValueError):
-        data = pd.to_numeric(source, errors="coerce").to_numpy(dtype=float)
+        numeric = pd.to_numeric(source, errors="coerce").to_numpy(dtype=float)
+        data = np.array(numeric, dtype=float, copy=True)
+    if not data.flags.writeable:  # pandas 3 的 to_numpy 可能返回只读视图
+        data = data.copy()
     data[~np.isfinite(data)] = np.nan
     return data, source.index
 

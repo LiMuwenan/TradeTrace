@@ -730,3 +730,99 @@ def test_compute_strategy_scores_only_outputs_codes_present_on_signal_date():
         signal_dates=[dates[-1]],
     )
     assert set(result["code"]) == {"sh.600001", "sh.600002", "sh.600004"}
+
+
+# ---------------------------------------------------------------------------
+# 审计补充：复权高低点同口径、缺失行窗口、缺失复权价、非数值输入容错
+# ---------------------------------------------------------------------------
+
+
+def test_kdj_and_range_pos_align_high_low_with_adj_close():
+    """adjHigh/adjLow 必须与 adjClose 同一复权比例，而不是沿用原始 back_factor。"""
+    closes = [10.0] * 70
+    frame = make_frame(closes, highs=[11.0] * 70, lows=[9.0] * 70, back_factor=1.0)
+    # adjClose 用对齐后 2 倍复权（如收益链重算结果），原始 back_factor 仍是 1；
+    # 无 adjHigh/adjLow 列时按 adjClose/close 的同比例换算高低点。
+    aligned = frame.assign(adjClose=frame["close"] * 2.0).drop(columns=["back_factor"])
+    result = factors.compute_factor_values(aligned, ["range_pos_60", "kdj_k"])
+    # adjLow=18、adjHigh=22、adjClose=20 → 区间位置 (20−18)/(22−18)=0.5；KDJ RSV=50 恒为 50
+    assert result["range_pos_60"].iloc[-1] == pytest.approx(0.5)
+    assert result["kdj_k"].iloc[-1] == pytest.approx(50.0)
+
+    # 显式传入对齐后的 adjHigh/adjLow 时优先使用，且不再需要原始 high/low 列
+    explicit = frame.assign(
+        adjClose=frame["close"] * 2.0,
+        adjHigh=frame["high"] * 2.0,
+        adjLow=frame["low"] * 2.0,
+        back_factor=1.0,
+    ).drop(columns=["high", "low"])
+    explicit_result = factors.compute_factor_values(explicit, ["range_pos_60", "kdj_k"])
+    assert explicit_result["range_pos_60"].iloc[-1] == pytest.approx(0.5)
+    assert explicit_result["kdj_k"].iloc[-1] == pytest.approx(50.0)
+
+
+def test_range_pos_skips_missing_rows_inside_window():
+    """窗口内缺失（停牌/无行）日不计入高低点分母，不因一天缺行整段变空。"""
+    dates = trade_dates(70)
+    target = make_frame([10.0] * 70, highs=[11.0] * 70, lows=[9.0] * 70, dates=dates)
+    gapped = target.drop(index=[65]).reset_index(drop=True)  # 该日期在另一只票上仍存在
+    other = make_frame([20.0] * 70, code="sh.600001", dates=dates)
+    frame = pd.concat([gapped, other], ignore_index=True)
+    result = factors.compute_factor_values(frame, ["range_pos_60"])
+    last = result[(result["date"] == dates[-1]) & (result["code"] == "sh.600000")]
+    assert len(last) == 1
+    assert last["range_pos_60"].iloc[0] == pytest.approx(0.5)
+
+
+def test_macd_hist_ratio_and_boll_bandwidth_are_null_when_current_adj_close_missing():
+    closes = [10.0 + 0.1 * (index % 3) for index in range(70)]
+    frame = make_frame(closes)
+    frame.loc[frame.index[-1], "adjClose"] = np.nan  # 当日有交易但复权价缺失
+    result = factors.compute_factor_values(
+        frame, ["macd_hist_ratio", "boll_bandwidth", "boll_pct_b", "range_pos_60"]
+    )
+    for factor_id in ("macd_hist_ratio", "boll_bandwidth", "boll_pct_b", "range_pos_60"):
+        assert pd.isna(result[factor_id].iloc[-1]), factor_id
+    assert np.isfinite(result["macd_hist_ratio"].iloc[-2])
+
+
+def test_cross_section_accepts_numeric_strings_and_nullable_na():
+    values = pd.Series([1.0, "2", None, "bad", 3.0], dtype=object)
+    winsorized = factors.winsorize_cross_section(values)
+    assert winsorized.iloc[0] == pytest.approx(1.0)
+    assert winsorized.iloc[1] == pytest.approx(2.0)
+    assert pd.isna(winsorized.iloc[2]) and pd.isna(winsorized.iloc[3])
+    assert winsorized.iloc[4] == pytest.approx(3.0)
+
+    scores = factors.preprocess_cross_section(values, 1)
+    assert pd.isna(scores.iloc[2]) and pd.isna(scores.iloc[3])
+    assert scores.iloc[0] == pytest.approx(0.0)
+    assert scores.iloc[1] == pytest.approx(0.5)
+    assert scores.iloc[4] == pytest.approx(1.0)
+
+    nullable = pd.Series([2.0, pd.NA, 1.0], dtype="Float64")
+    nullable_scores = factors.preprocess_cross_section(nullable, -1).tolist()
+    assert nullable_scores[0] == pytest.approx(0.0)
+    assert pd.isna(nullable_scores[1])
+    assert nullable_scores[2] == pytest.approx(1.0)
+
+
+def test_observation_factor_with_zero_weight_is_allowed_and_not_scored():
+    frame = make_frame([10.0 + 0.1 * index for index in range(65)])
+    last_date = frame["date"].iloc[-1]
+    result = factors.compute_strategy_scores(
+        frame,
+        [{"id": "reversal_20", "weight": 1, "direction": -1}, {"id": "rsi_14", "weight": 0}],
+        signal_dates=[last_date],
+    )
+    assert np.isfinite(result["rsi_14_raw"].iloc[0])
+    assert pd.isna(result["rsi_14_score"].iloc[0])
+    assert result["score"].iloc[0] == pytest.approx(0.5)  # 仅反转参与，单样本 0.5
+
+
+def test_non_mapping_params_are_rejected_even_when_empty():
+    frame = make_frame([10.0 + 0.1 * index for index in range(65)])
+    with pytest.raises(ValueError):
+        factors.compute_factor_values(frame, ["reversal_20"], params=[])
+    with pytest.raises(ValueError):
+        factors.normalize_factor_configs([{"id": "reversal_20", "weight": 1, "params": []}])
