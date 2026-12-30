@@ -30,9 +30,9 @@ import numpy as np
 import pandas as pd
 
 from app.services import indicators
+from app.services.thresholds import MIN_HISTORY_BARS
 
-# 计算当日库内最少 K 线根数
-MIN_HISTORY_BARS = 60
+# 计算当日库内最少 K 线根数：来自 app.services.thresholds（与筛选硬过滤同源）
 # 波动率 / 换手 / 成交额在窗口内至少需要的有效交易日数
 MIN_VALID_DAYS = 15
 # 缩尾门槛：有效样本数少于此值时跳过分位缩尾

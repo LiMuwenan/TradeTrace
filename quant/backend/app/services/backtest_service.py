@@ -45,6 +45,7 @@ from app.backtest.factors import FACTOR_REGISTRY
 from app.backtest.strategy_config import HARD_FILTER_DEFAULTS, validate_strategy_config
 from app.backtest.targets import build_target_portfolio
 from app.services import index_quotes
+from app.services.thresholds import MIN_HISTORY_BARS
 from app.storage import backtest_store
 from app.storage.code_alias import ensure_code_aliases, load_alias_map
 from app.storage.index_catalog import load_catalog
@@ -100,8 +101,8 @@ PARAM_RANGES: dict[str, tuple[float, float]] = {
 
 # 预热窗口：策略最大 lookback 之外再向前多取的库内交易日数（spec §11）
 WARMUP_EXTRA_DAYS = 10
-# 默认最小预热窗口（S1 内置策略最大窗口 60）
-MIN_LOOKBACK_DAYS = 60
+# 默认最小预热窗口（S1 内置策略最大窗口 60，与因子历史门槛同源）
+MIN_LOOKBACK_DAYS = MIN_HISTORY_BARS
 # 基准补拉：起始日期向前多拉的自然日缓冲（保证区间起点有前值可填充）
 BENCHMARK_BUFFER_DAYS = 30
 

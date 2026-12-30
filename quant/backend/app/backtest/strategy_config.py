@@ -28,6 +28,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.backtest.factors import normalize_factor_configs
+from app.services.thresholds import MIN_AMOUNT, MIN_BARS, MIN_CLOSE
 
 SCHEMA_VERSION = 1
 
@@ -41,12 +42,13 @@ REBALANCE_N_MIN, REBALANCE_N_MAX = 1, 120
 DEFAULT_TOPN = 20
 DEFAULT_REBALANCE_N = 20
 
-# 硬过滤默认参数（spec §5：type="all" 的缺省口径）
+# 硬过滤默认参数（spec §5：type="all" 的缺省口径）；阈值常量来自 app.services.thresholds，
+# 与筛选硬过滤、因子历史门槛同源；数值保持既有整数写法（50000000 / 2 / 60）
 HARD_FILTER_DEFAULTS: dict[str, Any] = {
     "enabled": True,
-    "minAmount": 50_000_000,
-    "minClose": 2,
-    "minBars": 60,
+    "minAmount": int(MIN_AMOUNT),
+    "minClose": int(MIN_CLOSE),
+    "minBars": MIN_BARS,
     "excludeST": True,
 }
 

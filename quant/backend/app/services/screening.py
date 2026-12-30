@@ -20,6 +20,7 @@ import pandas as pd
 from app.config import Settings
 from app.services import industry, industry_valuation, why
 from app.services.limit_rules import LIMIT_BJ, LIMIT_GROWTH, LIMIT_MAIN, LIMIT_TOLERANCE
+from app.services.thresholds import MIN_AMOUNT, MIN_BARS, MIN_CLOSE
 from app.services.signals import (
     TOUCH_CROSS_DOWN,
     TOUCH_CROSS_UP,
@@ -51,11 +52,8 @@ SIDE_TOUCH_TYPES = {
 }
 
 
-# 硬过滤的门槛必须先于 PRESETS 定义：方案说明里的数值直接取这些常量，
-# 改阈值只改一处，说明不会留下旧数字（04 号票）。
-MIN_BARS = 60
-MIN_AMOUNT = 50_000_000.0
-MIN_CLOSE = 2.0
+# 硬过滤门槛常量来自 app.services.thresholds（筛选 / 因子内核 / 策略配置同源），
+# 方案说明里的数值直接取这些常量，改阈值只改一处，说明不会留下旧数字（04 号票）。
 MAX_ITEMS = 100
 # 量比的分母窗口：当日成交量 ÷ 前 N 日均量（不含当日）。方案说明里的「前 5 日均量」
 # 必须由它拼，07 号票的断言拿这一处当唯一来源。
