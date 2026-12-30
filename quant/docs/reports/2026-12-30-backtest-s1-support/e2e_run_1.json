@@ -1,0 +1,230 @@
+{
+ "strategy": {
+  "id": 1,
+  "name": "内置基准：反转动量价值",
+  "versionId": 1,
+  "versionNo": 1
+ },
+ "runId": 1,
+ "elapsedMs": 115648,
+ "wallSeconds": 116.161,
+ "startDate": "2016-01-01",
+ "endDate": "2026-12-29",
+ "benchmark": "sh.000300",
+ "params": {
+  "initialCapital": 100000,
+  "commissionBp": 0.8,
+  "minCommission": 0,
+  "transferFeeBp": 0,
+  "stampDutySellBp": 5,
+  "slippageBp": 10,
+  "volumeParticipationCap": 0.1,
+  "riskFreeRate": 0,
+  "splitRatio": 0.7,
+  "executionPrice": "open"
+ },
+ "boundaries": {
+  "universeScope": "沪深 A 股（不含北交所），非官方指数成分股 point-in-time 名单",
+  "delistedCoverage": "退市股票按日横截面数据保留至退市日；退市股名称可能缺失，以代码展示",
+  "mergedClusterCount": 4,
+  "mergedAliases": [
+   {
+    "aliasCode": "sh.600849",
+    "masterCode": "sh.601607"
+   },
+   {
+    "aliasCode": "sz.000022",
+    "masterCode": "sz.001872"
+   },
+   {
+    "aliasCode": "sz.000043",
+    "masterCode": "sz.001914"
+   },
+   {
+    "aliasCode": "sz.300114",
+    "masterCode": "sz.302132"
+   }
+  ],
+  "industryPitNote": "未使用行业归属做历史因子或过滤条件",
+  "adjustmentNote": "跨日收益基于 preclose 收益链；分红送转按再投资近似，忽略红利差别化税；费用按真实成交价计",
+  "benchmarkNote": "基准为价格指数，不含成分股分红再投",
+  "benchmarkMissing": false,
+  "benchmarkMissingReason": null,
+  "rangeAndGaps": {
+   "startDate": "2016-01-04",
+   "endDate": "2026-12-29",
+   "tradingDays": 2670,
+   "unexecutedSignalsCount": 0,
+   "suspectedGaps": [
+    {
+     "fromDate": "2023-09-28",
+     "toDate": "2023-10-09"
+    },
+    {
+     "fromDate": "2026-02-13",
+     "toDate": "2026-02-24"
+    }
+   ],
+   "note": "若存在未补齐断档请以缺失列表为准"
+  },
+  "disclaimer": "历史回测不代表未来收益，不构成投资建议；信号日收盘计算、次日才可执行"
+ },
+ "full": {
+  "startDate": "2016-01-04",
+  "endDate": "2026-12-29",
+  "tradingDays": 2670,
+  "totalReturn": -0.457516,
+  "cagr": -0.05435801489828762,
+  "benchmarkReturn": 0.12768312854238,
+  "excessReturn": -0.58519912854238,
+  "maxDrawdown": 0.5336250220736132,
+  "maxDrawdownPeakDate": "2019-04-10",
+  "maxDrawdownTroughDate": "2026-11-25",
+  "annualizedVolatility": 0.24693675133345935,
+  "sharpeRatio": -0.10230006295124859,
+  "calmarRatio": -0.10186556598687566,
+  "annualTurnover": 8.978367132413853,
+  "avgTurnoverPerRebalance": 0.6918794805918086,
+  "rebalanceExecutions": 142,
+  "filledOrders": 4691,
+  "partialOrders": 0,
+  "rejectedOrders": 343,
+  "cashResidualEvents": 292,
+  "winRate": 0.43348720100713384,
+  "profitLossRatio": 1.187771895598802,
+  "avgHoldingDays": 25.808224926563156,
+  "closedLotCount": 2383,
+  "openPositionCount": 35,
+  "avgCashRatio": 0.20919960386215866,
+  "lowSampleWarning": false
+ },
+ "inSample": {
+  "startDate": "2016-01-04",
+  "endDate": "2023-09-06",
+  "tradingDays": 1869,
+  "totalReturn": -0.1246559,
+  "cagr": -0.017231155618468663,
+  "benchmarkReturn": 0.09886300808344378,
+  "excessReturn": -0.2235189080834438,
+  "maxDrawdown": 0.31683868101314144,
+  "maxDrawdownPeakDate": "2017-04-11",
+  "maxDrawdownTroughDate": "2018-10-18",
+  "annualizedVolatility": 0.24802832998066932,
+  "sharpeRatio": 0.05465305330559822,
+  "calmarRatio": -0.05438463373022933,
+  "annualTurnover": 9.431743456409684,
+  "avgTurnoverPerRebalance": 0.7153030563232308,
+  "rebalanceExecutions": 101,
+  "filledOrders": 3445,
+  "partialOrders": 0,
+  "rejectedOrders": 169,
+  "cashResidualEvents": 121,
+  "winRate": 0.4534019439679817,
+  "profitLossRatio": 1.1669434380256685,
+  "avgHoldingDays": 24.30817610062893,
+  "closedLotCount": 1749,
+  "openPositionCount": 36,
+  "avgCashRatio": 0.1664438893412684,
+  "lowSampleWarning": false
+ },
+ "outOfSample": {
+  "startDate": "2023-09-07",
+  "endDate": "2026-12-29",
+  "tradingDays": 801,
+  "totalReturn": -0.37576930790969065,
+  "cagr": -0.13372019856955208,
+  "benchmarkReturn": 0.040849655291023905,
+  "excessReturn": -0.41661896320071456,
+  "maxDrawdown": 0.40204959802656187,
+  "maxDrawdownPeakDate": "2023-09-11",
+  "maxDrawdownTroughDate": "2026-11-25",
+  "annualizedVolatility": 0.24455261523208155,
+  "sharpeRatio": -0.4650783734222636,
+  "calmarRatio": -0.33259627475294157,
+  "annualTurnover": 7.920489043090245,
+  "avgTurnoverPerRebalance": 0.6341775013509883,
+  "rebalanceExecutions": 41,
+  "filledOrders": 1246,
+  "partialOrders": 0,
+  "rejectedOrders": 174,
+  "cashResidualEvents": 171,
+  "winRate": 0.38524590163934425,
+  "profitLossRatio": 1.291849548329064,
+  "avgHoldingDays": 21.222950819672132,
+  "closedLotCount": 610,
+  "openPositionCount": 17,
+  "avgCashRatio": 0.308962937744236,
+  "lowSampleWarning": false
+ },
+ "grossFull": {
+  "startDate": "2016-01-04",
+  "endDate": "2026-12-29",
+  "tradingDays": 2670,
+  "totalReturn": -0.2697164,
+  "cagr": -0.028315958158228294,
+  "benchmarkReturn": 0.12768312854238,
+  "excessReturn": -0.39739952854238,
+  "maxDrawdown": 0.48446484812138896,
+  "maxDrawdownPeakDate": "2019-04-10",
+  "maxDrawdownTroughDate": "2024-02-07",
+  "annualizedVolatility": 0.25459055492992244,
+  "sharpeRatio": 0.015050023107185471,
+  "calmarRatio": -0.05844791065446582,
+  "annualTurnover": 9.23761100478621,
+  "avgTurnoverPerRebalance": 0.7118570013501264,
+  "rebalanceExecutions": 142,
+  "filledOrders": 4790,
+  "partialOrders": 0,
+  "rejectedOrders": 289,
+  "cashResidualEvents": 238,
+  "winRate": 0.43929450369155043,
+  "profitLossRatio": 1.2000736700993349,
+  "avgHoldingDays": 25.710008203445447,
+  "closedLotCount": 2438,
+  "openPositionCount": 36,
+  "avgCashRatio": 0.18817495675976487,
+  "lowSampleWarning": false
+ },
+ "navCheck": {
+  "length": 2670,
+  "first": {
+   "date": "2016-01-04",
+   "nav": 1.0,
+   "benchmarkNav": 1.0,
+   "grossNav": 1.0,
+   "totalValue": 100000.0,
+   "cashRatio": 1.0
+  },
+  "last": {
+   "date": "2026-12-29",
+   "nav": 0.542484,
+   "benchmarkNav": 1.12768312854238,
+   "grossNav": 0.7302836,
+   "totalValue": 54248.4,
+   "cashRatio": 0.33439511580065034
+  },
+  "benchmarkNonNull": 2670
+ },
+ "indexCheck": {
+  "indexFile": "G:\\各种资料\\量化数据\\data\\market\\index\\sh.000300.parquet",
+  "firstClose": 3469.066,
+  "lastClose": 3912.0072,
+  "rawReturn": 0.12768312854238006
+ },
+ "orders": {
+  "total": 5034,
+  "byStatus": {
+   "filled": 4691,
+   "rejected": 343
+  },
+  "reasonCounts": {
+   "filled|None": 4691,
+   "rejected|lot_rounding": 287,
+   "rejected|suspended": 47,
+   "rejected|insufficient_cash": 5,
+   "rejected|limit_down": 3,
+   "rejected|limit_up": 1
+  }
+ },
+ "listTotal": 1
+}

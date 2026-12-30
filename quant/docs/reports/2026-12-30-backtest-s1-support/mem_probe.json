@@ -1,0 +1,16 @@
+{
+ "returncode": 0,
+ "parentObservedPeakSampledMB": 8.9,
+ "parentObservedMaxWorkingSetMB": 8.9,
+ "childPayload": {
+  "kind": "cold",
+  "runId": 10,
+  "status": "done",
+  "error": null,
+  "inProcessWallSeconds": 112.575,
+  "elapsedMs": 112283,
+  "importAndSetupSeconds": 0.59,
+  "peakWorkingSetMB": 9915.2
+ },
+ "stderrTail": ""
+}

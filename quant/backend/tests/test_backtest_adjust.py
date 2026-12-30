@@ -94,6 +94,29 @@ def test_first_row_invalid_still_uses_first_row_factor_as_anchor_and_stays_flat(
     )
 
 
+def test_non_ex_right_days_keep_factor_bit_identical():
+    """非除权日（preclose == 上一行 close）因子沿用上一行，不因复权价往返除法产生末位漂移。
+
+    因子末位漂移在超大累计因子（如早年数据导致 1e80 级）上会被放大成 1e64 的绝对差，
+    让下游「复权因子有变化即除权日」的判定（绝对差 > 1e-9）每天误报。
+    """
+    frame = make_series(
+        [
+            ("2020-01-02", 1.005, 1.0, 1, 1.0),
+            ("2020-01-03", 1.011, 1.005, 1, 1.0),
+            ("2020-01-06", 1.017, 1.011, 1, 1.0),
+            ("2020-01-07", 1.013, 1.017, 1, 1.0),
+        ]
+    )
+
+    aligned = align_back_factor(frame)
+    factor = aligned.frame["back_factor_aligned"].to_numpy(dtype=float)
+
+    assert factor[1] == factor[0]
+    assert factor[2] == factor[1]
+    assert factor[3] == factor[2]
+
+
 def test_suspended_rows_keep_factor_flat():
     """tradestatus != 1：无论 preclose 写什么，m=1，复权价与因子都平盘延续。"""
     frame = make_series(

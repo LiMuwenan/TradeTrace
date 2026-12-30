@@ -1,0 +1,53 @@
+         270495141 function calls (269957251 primitive calls) in 171.418 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1215 to 45 due to restriction <45>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000  178.874  178.874 F:\Project\TradeTrace-wt\t09\quant\backend\app\services\backtest_service.py:367(submit_backtest)
+        1    0.000    0.000  176.868  176.868 F:\Project\TradeTrace-wt\t09\quant\backend\app\services\backtest_service.py:229(_submit)
+        1    0.000    0.000  176.868  176.868 F:\Project\TradeTrace-wt\t09\quant\docs\reports\2026-12-30-backtest-s1-support\profile_run.py:33(<lambda>)
+        1    0.006    0.006  176.868  176.868 F:\Project\TradeTrace-wt\t09\quant\backend\app\services\backtest_service.py:389(job)
+        1    0.974    0.974  176.862  176.862 F:\Project\TradeTrace-wt\t09\quant\backend\app\services\backtest_service.py:405(_execute_run)
+        1    0.539    0.539  175.518  175.518 F:\Project\TradeTrace-wt\t09\quant\backend\app\services\backtest_service.py:802(_compute_run)
+        1   13.081   13.081  110.002  110.002 F:\Project\TradeTrace-wt\t09\quant\backend\app\services\backtest_service.py:625(_build_bars)
+  3903330   18.419    0.000   77.534    0.000 F:\Project\TradeTrace-wt\t09\quant\backend\app\backtest\engine.py:175(__post_init__)
+ 35129970   45.583    0.000   54.141    0.000 F:\Project\TradeTrace-wt\t09\quant\backend\app\backtest\engine.py:73(_dec_opt)
+        1    0.469    0.469   29.199   29.199 F:\Project\TradeTrace-wt\t09\quant\backend\app\storage\parquet_store.py:158(merged_range_frame)
+        1    0.202    0.202   18.768   18.768 F:\Project\TradeTrace-wt\t09\quant\backend\app\services\backtest_service.py:605(_align_frame)
+        1    0.033    0.033   18.577   18.577 F:\Project\TradeTrace-wt\t09\quant\backend\app\storage\parquet_store.py:121(range_frame)
+        1    0.607    0.607   15.390   15.390 F:\Project\TradeTrace-wt\t09\quant\backend\app\backtest\targets.py:283(build_target_portfolio)
+        4   11.643    2.911   13.494    3.373 F:\Project\TradeTrace-wt\t09\quant\backend\app\storage\parquet_store.py:489(_query)
+        2    0.000    0.000   11.454    5.727 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\series.py:5018(map)
+        2    0.122    0.061   11.454    5.727 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\base.py:1052(_map_values)
+        2    0.160    0.080   11.332    5.666 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\arrays\base.py:2986(map)
+        2    3.309    1.655   10.226    5.113 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\algorithms.py:1929(map_array)
+  8973516   10.184    0.000   10.184    0.000 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\arrays\arrow\array.py:1148(__iter__)
+        2    0.944    0.472    7.919    3.959 F:\Project\TradeTrace-wt\t09\quant\backend\app\backtest\factors.py:628(compute_factor_values)
+     5480    0.080    0.000    7.743    0.001 F:\Project\TradeTrace-wt\t09\quant\backend\app\backtest\adjust.py:167(align_back_factor)
+79790442/79708042    7.142    0.000    7.428    0.000 {built-in method builtins.isinstance}
+  3903330    2.416    0.000    7.111    0.000 F:\Project\TradeTrace-wt\t09\quant\backend\app\backtest\engine.py:86(_flag)
+     5485    0.086    0.000    6.004    0.001 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\frame.py:9086(sort_values)
+        1    0.003    0.003    5.919    5.919 F:\Project\TradeTrace-wt\t09\quant\backend\app\storage\parquet_store.py:527(_normalize_series)
+       26    0.059    0.002    5.711    0.220 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\algorithms.py:837(factorize)
+        1    0.402    0.402    5.184    5.184 F:\Project\TradeTrace-wt\t09\quant\backend\app\backtest\factors.py:942(compute_strategy_scores)
+    27404    0.117    0.000    4.770    0.000 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\frame.py:4540(__setitem__)
+    27570    4.039    0.000    4.207    0.000 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\arrays\arrow\array.py:2371(to_numpy)
+    60999    0.188    0.000    4.125    0.000 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\frame.py:4283(__getitem__)
+    27404    0.061    0.000    4.043    0.000 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\frame.py:4871(_set_item)
+       22    3.495    0.159    3.757    0.171 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\arrays\arrow\array.py:2046(factorize)
+    27404    0.107    0.000    3.469    0.000 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\frame.py:4855(_set_item_mgr)
+        4    1.122    0.281    3.135    0.784 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\frame.py:8918(duplicated)
+ 11564989    1.698    0.000    3.101    0.000 F:\Project\TradeTrace-wt\t09\quant\backend\app\storage\parquet_store.py:530(<lambda>)
+ 11564989    1.695    0.000    2.999    0.000 F:\Project\TradeTrace-wt\t09\quant\backend\app\storage\parquet_store.py:187(<lambda>)
+    16471    0.028    0.000    2.994    0.000 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\generic.py:6800(copy)
+ 24742089    2.966    0.000    2.966    0.000 {method 'get' of 'dict' objects}
+       66    0.009    0.000    2.944    0.045 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\array_algos\take.py:60(take_nd)
+    16471    0.067    0.000    2.860    0.000 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\internals\managers.py:743(copy)
+    17665    0.065    0.000    2.837    0.000 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\base.py:601(to_numpy)
+       14    0.001    0.000    2.785    0.199 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\internals\managers.py:817(reindex_indexer)
+       49    0.001    0.000    2.783    0.057 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\internals\blocks.py:1054(take_nd)
+        4    0.884    0.221    2.770    0.693 F:\Project\TradeTrace\quant\backend\.venv\Lib\site-packages\pandas\core\sorting.py:308(lexsort_indexer)
+ 35159863    2.605    0.000    2.605    0.000 {method 'is_finite' of 'decimal.Decimal' objects}
+
+

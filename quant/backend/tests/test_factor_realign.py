@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -12,11 +13,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from datetime import date, timedelta
 
 from app import realign_back_factor as cli
 from app.backtest.adjust import compute_adj_close
 from app.services import factor_realign as realign_module
-from app.services.factor_realign import RealignError, parse_years, realign_back_factors
+from app.services.factor_realign import (
+    RealignError,
+    format_report as format_realign_report,
+    parse_years,
+    realign_back_factors,
+)
 from app.storage.parquet_store import ParquetStore
 from app.storage.schema import STORE_COLUMNS
 
@@ -99,6 +106,13 @@ def _write_market(parquet_dir: Path) -> None:
     store = ParquetStore(parquet_dir)
     for rows in _rows().values():
         store.merge(pd.DataFrame(rows, columns=STORE_COLUMNS))
+
+
+def _next_weekday(day: date) -> date:
+    following = day + timedelta(days=1)
+    while following.weekday() >= 5:
+        following += timedelta(days=1)
+    return following
 
 
 def _sha(path: Path) -> str:
@@ -290,6 +304,54 @@ def test_second_apply_is_idempotent(tmp_path):
         )
 
 
+def test_apply_handles_large_accumulated_factor_magnitudes_with_relative_invariant(tmp_path):
+    """早年异常比值（如 1991 年 100 倍跳变）累计出 1e16 级因子时，写后校验按相对误差通过。
+
+    绝对容差 1e-9 在 1e17 量级的复权价上小于一个 float64 ulp（约 16），会把正确结果误判为失败。
+    """
+    parquet_dir = tmp_path / "market"
+    rows = [_bar("sh.600602", "2020-01-02", 10.0, 10.0, back_factor=1.0)]
+    price = 10.0
+    day = date(2020, 1, 2)
+    for _ in range(20):
+        day = _next_weekday(day)
+        previous, price = price, round(price * 37.3, 2)
+        rows.append(_bar("sh.600602", day.isoformat(), price, previous, back_factor=1.0))
+    # 换个基准重挂（preclose 与上一行 close 脱钩）：adjClose 停在约 2.7e32，
+    # 因子 = adjClose / close 跳到约 2.6e31，一个 float64 ulp 远大于 1e-9
+    day = _next_weekday(day)
+    rows.append(_bar("sh.600602", day.isoformat(), 10.37, 10.37, back_factor=1.0))
+    # 次日为非除权日（preclose == 上一行 close）
+    day = _next_weekday(day)
+    rows.append(_bar("sh.600602", day.isoformat(), 10.5, 10.37, back_factor=1.0))
+    ParquetStore(parquet_dir).merge(pd.DataFrame(rows, columns=STORE_COLUMNS))
+    backup_root = tmp_path / "backup"
+
+    report = realign_back_factors(parquet_dir, backup_dir=backup_root, apply=True)
+
+    assert report.applied is True
+    assert report.post_check_rows == len(rows)
+    written = pd.read_parquet(parquet_dir / "2020.parquet").sort_values("date")
+    factor = written["back_factor"].to_numpy(dtype=float)
+    close = written["close"].to_numpy(dtype=float)
+    assert factor[-2] > 1e30
+    # 非除权日（preclose == 上一行 close）因子逐位沿用上一行，不漂移
+    assert factor[-1] == factor[-2]
+    # 恒等式按相对误差成立：|close × factor − adjClose| ≤ 1e-9 × adjClose
+    adj = np.empty(len(rows))
+    adj[0] = 10.0
+    preclose = written["preclose"].to_numpy(dtype=float)
+    for index in range(1, len(rows)):
+        adj[index] = adj[index - 1] * (close[index] / preclose[index])
+    assert np.max(np.abs(close * factor - adj)) > 1e-9  # 旧绝对容差下会误判失败
+    np.testing.assert_allclose(close * factor, adj, rtol=1e-9, atol=0)
+
+    # 报告里超大因子用紧凑格式打印，不把几十位小数铺满表格
+    text = format_realign_report(report)
+    anomaly_lines = [line for line in text.splitlines() if "sh.600602" in line]
+    assert anomaly_lines and max(len(line) for line in anomaly_lines) < 200
+
+
 def test_apply_aborts_without_writes_when_backup_hash_mismatches(tmp_path, monkeypatch):
     parquet_dir = tmp_path / "market"
     _write_market(parquet_dir)
@@ -422,6 +484,58 @@ def test_cli_apply_year_range_only_rewrites_selected_year(tmp_path, capsys):
     np.testing.assert_allclose(
         sz["back_factor"].to_numpy(dtype=float), 1.0, rtol=0, atol=1e-9
     )
+
+
+def test_cli_apply_with_meta_dir_refreshes_code_aliases(tmp_path, capsys):
+    """带 `--meta-dir` 的 --apply 写盘成功后自动刷新 code_alias（manual 4 对落库）。"""
+    parquet_dir = tmp_path / "market"
+    _write_market(parquet_dir)
+    backup_root = tmp_path / "backup"
+    meta_dir = tmp_path / "meta"
+
+    code = cli.main(
+        [
+            "--parquet-dir",
+            str(parquet_dir),
+            "--backup-dir",
+            str(backup_root),
+            "--meta-dir",
+            str(meta_dir),
+            "--apply",
+        ]
+    )
+
+    assert code == 0
+    output = capsys.readouterr().out
+    assert "代码映射已刷新" in output
+    conn = sqlite3.connect(meta_dir / "meta.db")
+    try:
+        manual = dict(
+            conn.execute(
+                "SELECT alias_code, master_code FROM code_alias WHERE source = 'manual'"
+            ).fetchall()
+        )
+    finally:
+        conn.close()
+    assert manual == {
+        "sz.300114": "sz.302132",
+        "sz.000043": "sz.001914",
+        "sz.000022": "sz.001872",
+        "sh.600849": "sh.601607",
+    }
+
+
+def test_cli_apply_without_meta_dir_does_not_touch_meta_db(tmp_path):
+    parquet_dir = tmp_path / "market"
+    _write_market(parquet_dir)
+    backup_root = tmp_path / "backup"
+
+    code = cli.main(
+        ["--parquet-dir", str(parquet_dir), "--backup-dir", str(backup_root), "--apply"]
+    )
+
+    assert code == 0
+    assert not (tmp_path / "meta").exists()
 
 
 def test_cli_runs_as_module_and_defaults_to_dry_run(tmp_path):
