@@ -13,7 +13,9 @@
 - `apply=True`：写盘前先把所有目标年份文件整年复制到备份根目录下的时间戳子目录，
   逐文件核对备份 SHA-256 与原件一致（不一致立即中止、不写任何原文件）；随后逐年份
   用临时文件 + `os.replace` 原子替换，保持年份文件名、行数、schema 与全部非因子列不变；
-  写后重读取验证不变量，失败报错并带备份位置；
+  写后重读取验证不变量（`close × back_factor == adjClose` 按相对误差 ≤ 1e-9 判定，
+  因为早年异常比值累计出的超大复权价上一个 float64 ulp 已远大于绝对 1e-9），
+  失败报错并带备份位置；
 - 写盘完成后可调用 `after_apply` 回调（预留用于触发换码代码映射刷新，避免工具直接
   import 存储层映射模块造成循环依赖；回调异常记入报告，不掩盖已完成的写盘）。
 
@@ -253,16 +255,16 @@ def format_report(report: RealignReport) -> str:
         lines.append("  （无）")
     else:
         lines.append(
-            f"  {'日期':<12}{'代码':<12}{'收盘':>10}{'昨收':>10}{'旧因子':>10}{'新因子':>10}"
-            f"{'改前收益%':>12}{'改后收益%':>12}{'pctChg':>10}{'偏差pp':>11}"
+            f"  {'日期':<12}{'代码':<12}{'收盘':>10}{'昨收':>10}{'旧因子':>12}{'新因子':>12}"
+            f"{'改前收益%':>12}{'改后收益%':>12}{'pctChg':>10}{'偏差pp':>12}"
         )
         for sample in report.top_anomalies:
             lines.append(
                 f"  {sample.date:<12}{sample.code:<12}{_fmt(sample.close, '.4f'):>10}"
-                f"{_fmt(sample.preclose, '.4f'):>10}{_fmt(sample.old_factor, '.4f'):>10}"
-                f"{_fmt(sample.new_factor, '.4f'):>10}{_fmt(sample.old_return_pct, '.2f'):>12}"
+                f"{_fmt(sample.preclose, '.4f'):>10}{_fmt_factor(sample.old_factor):>12}"
+                f"{_fmt_factor(sample.new_factor):>12}{_fmt(sample.old_return_pct, '.2f'):>12}"
                 f"{_fmt(sample.new_return_pct, '.2f'):>12}{_fmt(sample.pct_chg, '.4f'):>10}"
-                f"{_fmt(sample.deviation_pp_before, '.2f'):>11}"
+                f"{_fmt(sample.deviation_pp_before, '.2f'):>12}"
             )
 
     lines.append("")
@@ -270,7 +272,7 @@ def format_report(report: RealignReport) -> str:
         lines.append(f"备份目录：{report.backup_dir}")
         lines.append(
             f"写后校验：通过（{report.post_check_rows} 个有效价格行满足 close×back_factor == adjClose，"
-            f"误差 < {INVARIANT_TOLERANCE:g}）"
+            f"相对误差 < {INVARIANT_TOLERANCE:g}）"
         )
     else:
         lines.append("本次为 dry-run：未创建备份、未写入任何文件；确认对账结果后加 --apply 才会备份并原子替换。")
@@ -533,12 +535,19 @@ def _verify_written(plans: list[_YearPlan]) -> int:
         close = _numeric_column(table, "close")
         valid = np.isfinite(close) & (close > 0) & np.isfinite(plan.expected_adj)
         if valid.any():
-            residual = np.abs(close[valid] * stored_factor[valid] - plan.expected_adj[valid])
-            if float(residual.max()) > INVARIANT_TOLERANCE:
-                bad = int((residual > INVARIANT_TOLERANCE).sum())
+            if not np.isfinite(stored_factor[valid]).all():
+                raise RealignError(
+                    f"写后校验失败：{plan.path.name} 存在非有限 back_factor（NaN/Inf）"
+                )
+            # 恒等式按「相对误差」判定：早年异常比值累计出 1e30 以上复权价时，
+            # 一个 float64 ulp 已远大于 1e-9 的绝对容差，绝对判定会把正确结果误判为失败
+            scale = np.maximum(1.0, np.abs(plan.expected_adj[valid]))
+            relative = np.abs(close[valid] * stored_factor[valid] - plan.expected_adj[valid]) / scale
+            if float(relative.max()) > INVARIANT_TOLERANCE:
+                bad = int((relative > INVARIANT_TOLERANCE).sum())
                 raise RealignError(
                     f"写后校验失败：{plan.path.name} 有 {bad} 行 close×back_factor 与 adjClose "
-                    f"误差超过 {INVARIANT_TOLERANCE:g}（最大 {float(residual.max()):.3e}）"
+                    f"误差超过相对容差 {INVARIANT_TOLERANCE:g}（最大相对误差 {float(relative.max()):.3e}）"
                 )
         verified += int(valid.sum())
     return verified
@@ -582,6 +591,14 @@ def _round(value: float | None) -> float | None:
 
 def _fmt(value: float | None, spec: str) -> str:
     return "-" if value is None else format(float(value), spec)
+
+
+def _fmt_factor(value: float | None) -> str:
+    """因子值列：常规值保留 4 位小数，早年异常累计出的超大因子用科学计数法（避免打印几十位数字）。"""
+    if value is None:
+        return "-"
+    number = float(value)
+    return f"{number:.4e}" if abs(number) >= 1e6 else f"{number:.4f}"
 
 
 def _year_span(years: list[int]) -> str:

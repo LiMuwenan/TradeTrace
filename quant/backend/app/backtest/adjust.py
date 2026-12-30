@@ -13,7 +13,9 @@
   - 因此任意两交易日 `adjClose` 之比只由区间内逐日 `close / preclose` 复利决定，
     不受原始 `back_factor` 跳变（换码拼接、缺因子事件）影响。
 - 对齐后复权因子 `back_factor_aligned_t = adjClose_t / close_t`（`close_t` 非空且 `> 0`），
-  恒等式 `close_t × back_factor_aligned_t == adjClose_t`（误差 < `INVARIANT_TOLERANCE`）；
+  恒等式 `close_t × back_factor_aligned_t == adjClose_t`（绝对/相对误差 < `INVARIANT_TOLERANCE`）；
+  非除权日（`preclose_t ==` 上一行 `close`）因子数学上不变，直接沿用上一行因子，
+  避免 `adjClose / close` 往返除法的末位漂移（超大累计因子上漂移会被放大）；
   `close` 为空或 `<= 0` 的异常行沿用前一行有效因子（此前无有效因子时用 `bf_0`），
   并计入 `anomalous_rows`。
 
@@ -53,6 +55,8 @@ class AdjustChain:
         self.anchor_factor = anchor if math.isfinite(anchor) and anchor > 0 else 1.0
         self._adj: float | None = None
         self._factor: float | None = None
+        # 上一行原始收盘价：用于识别非除权日（preclose == 上一行 close）
+        self._last_close: float | None = None
 
     def advance(
         self,
@@ -112,17 +116,30 @@ class AdjustChain:
         baseline = self._factor if self._factor is not None else self.anchor_factor
         if valid_pos.size == 0:
             factors = np.full(n, baseline, dtype=float)
+            self._factor = float(factors[-1])
+            self._last_close = _finite_or_none(close_arr[-1])
             return adj, factors, n
 
         computed = np.full(n, np.nan, dtype=float)
         computed[price_ok] = adj[price_ok] / close_arr[price_ok]
-        index = np.where(price_ok, np.arange(n), 0)
+        # 非除权日（preclose == 上一行 close）因子数学上不变，直接沿用上一行因子，
+        # 避免 `adj / close` 往返除法的末位漂移；在超大累计因子（1e80 级）上该漂移会被
+        # 放大成 1e64 的绝对差，干扰下游「因子有变化即除权日」的判定。
+        prev_close = np.empty(n, dtype=float)
+        prev_close[0] = self._last_close if self._last_close is not None else np.nan
+        prev_close[1:] = close_arr[:-1]
+        carry = valid & price_ok & np.isfinite(prev_close) & (preclose_arr == prev_close)
+        raw = np.where(carry, np.nan, computed)
+        index = np.where(np.isfinite(raw), np.arange(n), -1)
         np.maximum.accumulate(index, out=index)
-        factors = computed[index]
-        first = int(valid_pos[0])
-        if first > 0:
-            factors[:first] = baseline
+        factors = np.full(n, baseline, dtype=float)
+        filled = index >= 0
+        factors[filled] = raw[index[filled]]
+        if not filled.all():
+            # 段首连续无效行沿用上一段末尾因子（无上一段时为锚点因子）
+            factors[~filled] = baseline
         self._factor = float(factors[-1])
+        self._last_close = _finite_or_none(close_arr[-1])
         return adj, factors, int(n - valid_pos.size)
 
 
@@ -197,3 +214,8 @@ def _numeric(column: pd.Series) -> np.ndarray:
 def _float_array(values: np.ndarray | pd.Series) -> np.ndarray:
     array = np.asarray(values, dtype=float)
     return array.reshape(-1)
+
+
+def _finite_or_none(value: float) -> float | None:
+    number = float(value)
+    return number if math.isfinite(number) else None
