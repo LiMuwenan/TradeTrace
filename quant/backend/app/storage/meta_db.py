@@ -186,6 +186,32 @@ CREATE TABLE IF NOT EXISTS code_alias (
     updated_at  TEXT NOT NULL,
     CHECK (alias_code <> master_code)
 );
+
+-- 策略：S1 只有内置基准策略；enabled / notify_enabled 预留给 S4，本期恒为 0。
+CREATE TABLE IF NOT EXISTS strategy (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT    NOT NULL,
+    builtin           INTEGER NOT NULL DEFAULT 0,
+    status            TEXT    NOT NULL DEFAULT 'draft',
+    active_version_id INTEGER,
+    enabled           INTEGER NOT NULL DEFAULT 0,
+    notify_enabled    INTEGER NOT NULL DEFAULT 0,
+    created_at        TEXT    NOT NULL,
+    updated_at        TEXT    NOT NULL
+);
+
+-- 策略版本：配置快照不可变，历史版本不提供更新/删除接口。
+CREATE TABLE IF NOT EXISTS strategy_version (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    strategy_id INTEGER NOT NULL REFERENCES strategy(id),
+    version_no  INTEGER NOT NULL,
+    config_json TEXT    NOT NULL,
+    note        TEXT,
+    created_at  TEXT    NOT NULL,
+    UNIQUE (strategy_id, version_no)
+);
+CREATE INDEX IF NOT EXISTS idx_strategy_version_strategy
+    ON strategy_version (strategy_id);
 """
 
 
