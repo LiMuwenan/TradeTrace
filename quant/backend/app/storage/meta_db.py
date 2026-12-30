@@ -176,6 +176,16 @@ CREATE TABLE IF NOT EXISTS pipeline_cursor (
     last_success_date TEXT,
     updated_at        TEXT    NOT NULL
 );
+
+-- 换码代码映射：同一公司换码后的平行历史代码归并到主代码（回测数据底座）。
+-- alias_code 与 master_code 不允许相同；source 区分人工清单与自动识别。
+CREATE TABLE IF NOT EXISTS code_alias (
+    alias_code  TEXT PRIMARY KEY,
+    master_code TEXT NOT NULL,
+    source      TEXT NOT NULL CHECK (source IN ('manual', 'auto')),
+    updated_at  TEXT NOT NULL,
+    CHECK (alias_code <> master_code)
+);
 """
 
 
