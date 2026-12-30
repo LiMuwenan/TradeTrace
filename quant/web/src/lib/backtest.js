@@ -366,10 +366,8 @@ export function formatShares(value) {
   return Math.round(Number(value)).toLocaleString('zh-CN')
 }
 
-export function formatWeight(value) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—'
-  return `${(Number(value) * 100).toFixed(2)}%`
-}
+/** 目标权重与比率类小数同口径格式化（保留独立导出名供页面语义化调用）。 */
+export const formatWeight = formatPct
 
 export function formatMoney(value) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—'
