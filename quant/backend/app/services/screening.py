@@ -19,6 +19,7 @@ import pandas as pd
 
 from app.config import Settings
 from app.services import industry, industry_valuation, why
+from app.services.limit_rules import LIMIT_BJ, LIMIT_GROWTH, LIMIT_MAIN, LIMIT_TOLERANCE
 from app.services.signals import (
     TOUCH_CROSS_DOWN,
     TOUCH_CROSS_UP,
@@ -62,11 +63,7 @@ VOLUME_AVG_WINDOW = 5
 VOLUME_WINDOW = 20
 VOLUME_MAX_POSITION = 0.3
 VOLUME_MIN_TURN = 2.0
-# 涨跌停按板块限幅判断，容差留给「刚好贴板」的四舍五入
-LIMIT_TOLERANCE = 0.05
-LIMIT_MAIN = 10.0
-LIMIT_GROWTH = 20.0
-LIMIT_BJ = 30.0
+# 涨跌停按板块限幅判断的常量集中在 limit_rules，回测撮合同源引用（05 号票）
 VALUE_MIN_PE = 3.0
 VALUE_SHELL_QUANTILE = 0.3
 VALUE_PCT_OPTIONS = (20, 30)
