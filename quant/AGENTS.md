@@ -38,6 +38,7 @@ Web 端为浅色的现代 SaaS 风格。落地页 `LandingPage` 与控制台 `Da
 ```
 backend/app/api/      路由，统一前缀 /api/v1
 backend/app/services/ 业务逻辑（取数、规则求值、通知、日报、流水线、定时器）
+backend/app/backtest/ 回测纯计算模块（strategy_config / factors / adjust / targets / engine / analytics；只接收 DataFrame 与内存结构，不读库、不触网）
 backend/app/storage/  Parquet 读写与分区
 backend/tests/        与 app 平行的测试
 web/src/api/          接口封装，页面不直接写 fetch
@@ -59,7 +60,7 @@ data/market/index/<code>.parquet  指数日线：一只一文件、10 列、无�
 data/market/store_state.json      因子基准与最近一次导入结果
 data/meta/stock_names.json        代码 → 名称缓存（来自数据源证券清单，只含股票）
 data/meta/index_catalog.json      指数清单：代码 → 名称（种子 8 条，可追加）
-data/meta/meta.db                 用户记录库（SQLite，标准库 sqlite3）：watchlist 自选清单（用户数据，不可从行情重建；条目带 kind=stock|index）、alert_rule 规则定义、rule_state_event 触发态变更记录（预警即其中 event='enter' 且 replayed=0 的行）、notification_config 通知配置、notification_log 投递记录、daily_report 日报快照、pipeline_run / pipeline_stage 运行与阶段记录、pipeline_cursor 增量游标、industry_node / stock_industry / industry_import 行业分类快照与导入审计
+data/meta/meta.db                 用户记录库（SQLite，标准库 sqlite3）：watchlist 自选清单（用户数据，不可从行情重建；条目带 kind=stock|index）、alert_rule 规则定义、rule_state_event 触发态变更记录（预警即其中 event='enter' 且 replayed=0 的行）、notification_config 通知配置、notification_log 投递记录、daily_report 日报快照、pipeline_run / pipeline_stage 运行与阶段记录、pipeline_cursor 增量游标、industry_node / stock_industry / industry_import 行业分类快照与导入审计、code_alias 换码代码映射、strategy / strategy_version 策略与不可变版本快照、backtest_run / backtest_daily / backtest_order 回测运行记录、逐日净值与订单明细
 ```
 
 `meta.db` 只存用户记录，不存行情；行情仍在 Parquet。它是嵌入式单文件库，不是独立数据库服务。注意与 `lianghua/data/meta.db` 同名但**完全无关**，禁止跨项目读写（见仓库根 `AGENTS.md`）。
