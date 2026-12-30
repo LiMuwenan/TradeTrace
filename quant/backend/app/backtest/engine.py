@@ -210,12 +210,18 @@ class Holding:
 
 @dataclass
 class Portfolio:
-    """账户状态：现金、持仓、ST 强平集合与最近有效收盘价缓存。"""
+    """账户状态：现金、持仓、ST 强平集合、退市后禁买集合与最近有效收盘价缓存。
+
+    ``forced_exit_codes`` 是仍持仓、必须强制清仓的 ST 标的；
+    ``reentry_blocked_codes`` 是已强平退出但退出当日仍为 ST 的标的：在某个交易日收盘
+    观察到不再 ST 之前禁止任何调仓买单买回（spec §7.6）。
+    """
 
     cash: Decimal = Decimal("100000")
     holdings: dict[str, Holding] = field(default_factory=dict)
     forced_exit_codes: set[str] = field(default_factory=set)
     last_close: dict[str, Decimal] = field(default_factory=dict)
+    reentry_blocked_codes: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self.cash = _dec(self.cash)
@@ -717,8 +723,15 @@ def execute_day(
             )
         )
 
-    # 清掉已不在持仓里的强平标记（卖光即移出集合）
+    # 清掉已不在持仓里的强平标记（卖光即移出集合）；卖光当日仍为 ST 的标的进入禁买集合，
+    # 直到某个收盘观察到不再 ST 才解除（spec §7.6：彻底退出且不再 ST 后，下一调仓信号日才可入选）
     portfolio.forced_exit_codes.intersection_update(portfolio.holdings)
+    for code in sorted(forced_at_open):
+        if code in portfolio.holdings:
+            continue
+        bar = bars.get(code, {}).get(trade_date)
+        if bar is None or bar.is_st:
+            portfolio.reentry_blocked_codes.add(code)
 
     # d) 买单：按目标权重缺口计划 → 现金不足一次性缩放 → 整手取整 → 可成交性 → 成交
     if norm_target is not None:
@@ -731,7 +744,7 @@ def execute_day(
         planned: list[tuple[str, Decimal, Decimal, Decimal]] = []
         for code in sorted(norm_target):
             weight = norm_target[code]
-            if weight <= 0 or code in forced_at_open:
+            if weight <= 0 or code in forced_at_open or code in portfolio.reentry_blocked_codes:
                 continue
             base = _reference_price(code, trade_date, bars, portfolio, params)
             if base is None or base <= 0:
@@ -803,6 +816,11 @@ def execute_day(
         bar = bars.get(code, {}).get(trade_date)
         if bar is not None and bar.is_st:
             portfolio.forced_exit_codes.add(code)
+    # 已强平退出且曾仍为 ST 的标的：观察到某个收盘不再 ST 后解除禁买
+    for code in sorted(portfolio.reentry_blocked_codes):
+        bar = bars.get(code, {}).get(trade_date)
+        if bar is not None and not bar.is_st:
+            portfolio.reentry_blocked_codes.discard(code)
 
     # 当日买入部分次日才可卖：收盘后把次日开盘可卖股数更新为当日收盘持仓股数
     for holding in portfolio.holdings.values():

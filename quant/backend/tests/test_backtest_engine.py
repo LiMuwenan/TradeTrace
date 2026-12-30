@@ -23,6 +23,7 @@ D1 = "2026-01-06"
 D2 = "2026-01-07"
 D3 = "2026-01-08"
 D4 = "2026-01-09"
+D5 = "2026-01-12"
 
 SH = "sh.600000"
 SZ = "sz.000001"
@@ -845,7 +846,8 @@ def test_st_forced_exit_defers_on_limit_down_blocks_buyback_and_reenters_later()
             # D2 开盘跌停：强平卖单被拒，继续留在集合
             D2: {SH: bar(9.0, 9.0, preclose=10, is_st=1), other: bar(10, 10, preclose=10)},
             # D3 非跌停：强平成交；当天恰逢正常调仓信号仍含 SH，但被压制为 0、不得买回
-            D3: {SH: bar(9.0, 9.0, preclose=9.0, is_st=1), other: bar(10, 10, preclose=10)},
+            # D3 已不再是 ST：彻底退出且重新非 ST 后，D3 收盘的调仓信号才允许重新入选
+            D3: {SH: bar(9.0, 9.0, preclose=9.0, is_st=0), other: bar(10, 10, preclose=10)},
             # D4 SH 已退出且不再 ST：后续正常调仓信号才允许重新买入
             D4: {SH: bar(9.0, 9.0, preclose=9.0, is_st=0), other: bar(10, 10, preclose=10)},
         }
@@ -912,6 +914,47 @@ def test_st_forced_exit_defers_on_limit_down_blocks_buyback_and_reenters_later()
     assert sh_buy[0].created_date == D3
     assert sh_buy[0].status == "filled"
     assert sh_buy[0].target_weight == Decimal("0.5")
+
+
+def test_st_forced_exit_blocks_reentry_while_still_st_and_allows_after_st_lifted():
+    dates = [D0, D1, D2, D3, D4, D5]
+    bars = make_bars(
+        {
+            D0: {SH: bar(10, 10, preclose=10)},
+            # D1 收盘变 ST：触发强制清仓集合
+            D1: {SH: bar(10, 10, preclose=10, is_st=1)},
+            # D2 强平成交；当日仍 ST → 彻底退出后继续禁止买回
+            D2: {SH: bar(10, 10, preclose=10, is_st=1)},
+            # D3 仍 ST：D2 收盘的调仓信号不得买回
+            D3: {SH: bar(10, 10, preclose=10, is_st=1)},
+            # D4 ST 解除（D4 收盘才观察到非 ST）：D3 收盘的信号仍不得买回
+            D4: {SH: bar(10, 10, preclose=10, is_st=0)},
+            # D5 才允许按 D4 收盘的调仓信号重新买入
+            D5: {SH: bar(10, 10, preclose=10, is_st=0)},
+        }
+    )
+    params = zero_cost_params(initial_capital=Decimal("100000"))
+    targets = {
+        D0: {SH: 1.0},
+        D2: {SH: 1.0},
+        D3: {SH: 1.0},
+        D4: {SH: 1.0},
+    }
+
+    result = run_backtest(dates, bars, targets, params)
+
+    buys = [o for o in result.orders if o.code == SH and o.side == "buy"]
+    sells = [o for o in result.orders if o.code == SH and o.side == "sell"]
+    assert [(o.executed_date, o.status, o.force_sell) for o in sells] == [
+        (D2, "filled", True),
+    ]
+    assert [(o.executed_date, o.status, o.force_sell) for o in buys] == [
+        (D1, "filled", False),
+        (D5, "filled", False),
+    ]
+    assert buys[1].created_date == D4
+    # D3（仍 ST）与 D4（尚未观察到非 ST 收盘）都没有买回 SH 的委托
+    assert all(o.executed_date not in (D3, D4) for o in buys)
 
 
 def test_st_forced_exit_retries_every_day_until_cleared():
