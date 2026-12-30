@@ -42,3 +42,18 @@ vectorbt 走矩阵计算，需引入 numba 编译链；对「部分成交、未�
 - 交易成本、撮合与指标全部自己维护：好处是口径 100% 可控、与 05 硬约束和单测精确对齐；代价是必须用「除权净值不变性」「手算合成行情」等强测试防自身 bug。
 - 与 `screening` 分离成两个模块：因子打分与筛选硬过滤的阈值口径若有共用，应放在共享的纯计算/配置处，避免两处各写一套。
 - 需要显式处理 `lianghua`（pandas 3.1.1）与 `.venv`（pytest）的环境差异，实现时把测试依赖装齐或在统一环境跑 pytest。
+
+## 实施记录 / 修订（2026-12-30，S1 交付后复盘）
+
+实际落地的模块布局如下（四个职责不变，文件名与拆分按实现收敛，不改名代码）：
+
+| ADR 原定模块 | 职责 | 实际实现 |
+|---|---|---|
+| `target.py` | 目标生成（策略配置 + 信号日横截面 → 目标持仓表） | `quant/backend/app/backtest/targets.py`（含策略配置校验 `strategy_config.py` 与因子/预处理内核 `factors.py`） |
+| `broker.py` | 撮合经纪（可成交性、费用、滑点、订单状态机） | 与账户账本合并为 `quant/backend/app/backtest/engine.py`（单日执行循环里先卖后买、逐笔留痕，撮合与账本状态同处一个纯函数入口 `execute_day` / `run_backtest`） |
+| `ledger.py` | 账户账本（双轨股数、现金、逐日收盘快照） | 同上，合并于 `engine.py`（`Holding` / `Portfolio` / `DailySnapshot`） |
+| `analytics.py` | 分析统计（分段指标、FIFO 胜率、无成本对照） | `quant/backend/app/backtest/analytics.py` |
+
+另有两个支撑纯计算模块：`quant/backend/app/backtest/adjust.py`（`preclose` 收益链与对齐 `back_factor` 重算）与 `quant/backend/app/backtest/strategy_config.py`（策略配置校验与默认值）。
+
+「共用阈值」约束落地为纯常量模块 `quant/backend/app/services/thresholds.py`：`screening.py`、`backtest/factors.py`、`backtest/strategy_config.py` 共同引用 `MIN_BARS=60`、`MIN_AMOUNT=50_000_000`、`MIN_CLOSE=2` 与 `MIN_HISTORY_BARS`；涨跌停限幅与容差仍由 `quant/backend/app/services/limit_rules.py` 统一提供。
