@@ -1,0 +1,73 @@
+{
+ "cold": [
+  {
+   "kind": "cold",
+   "runId": 4,
+   "status": "done",
+   "error": null,
+   "inProcessWallSeconds": 112.646,
+   "elapsedMs": 112361,
+   "importAndSetupSeconds": 0.568,
+   "peakWorkingSetMB": null,
+   "totalProcessWallSeconds": 113.483,
+   "coldIndex": 1
+  },
+  {
+   "kind": "cold",
+   "runId": 5,
+   "status": "done",
+   "error": null,
+   "inProcessWallSeconds": 112.916,
+   "elapsedMs": 112620,
+   "importAndSetupSeconds": 0.652,
+   "peakWorkingSetMB": null,
+   "totalProcessWallSeconds": 113.825,
+   "coldIndex": 2
+  },
+  {
+   "kind": "cold",
+   "runId": 6,
+   "status": "done",
+   "error": null,
+   "inProcessWallSeconds": 112.156,
+   "elapsedMs": 111853,
+   "importAndSetupSeconds": 0.607,
+   "peakWorkingSetMB": null,
+   "totalProcessWallSeconds": 113.023,
+   "coldIndex": 3
+  }
+ ],
+ "warm": {
+  "totalProcessWallSeconds": 336.269,
+  "importAndSetupSeconds": 336.025,
+  "runs": [
+   {
+    "kind": "warm",
+    "runId": 7,
+    "status": "done",
+    "error": null,
+    "inProcessWallSeconds": 112.657,
+    "elapsedMs": 112364,
+    "peakWorkingSetMB": null
+   },
+   {
+    "kind": "warm",
+    "runId": 8,
+    "status": "done",
+    "error": null,
+    "inProcessWallSeconds": 110.507,
+    "elapsedMs": 110170,
+    "peakWorkingSetMB": null
+   },
+   {
+    "kind": "warm",
+    "runId": 9,
+    "status": "done",
+    "error": null,
+    "inProcessWallSeconds": 112.125,
+    "elapsedMs": 111847,
+    "peakWorkingSetMB": null
+   }
+  ]
+ }
+}

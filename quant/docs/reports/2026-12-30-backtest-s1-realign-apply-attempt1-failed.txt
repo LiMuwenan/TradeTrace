@@ -1,0 +1,1 @@
+失败：写后校验失败：1991.parquet 有 40 行 close×back_factor 与 adjClose 误差超过 1e-09（最大 1.004e+59）；备份位于：G:\各种资料\量化数据\data\backup\back_factor_realign_20261230\back_factor_realign_20261230-151326

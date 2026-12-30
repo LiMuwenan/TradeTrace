@@ -1,0 +1,7 @@
+暖缓存进程峰值内存（外部观测，PowerShell Get-Process PeakWorkingSet64）
+- 采集对象：bench_warm.py 子进程（同一进程内连续跑 3 次回测，对应 runId 7 / 8 / 9）
+- PID：25456（启动时间 2026-12-30 16:27:51，进程总墙钟 336.269s）
+- 采样命令：powershell -NoProfile -Command "(Get-Process -Id 25456).PeakWorkingSet64"
+- 采样结果：10415333376 字节 = 9,932.8 MiB ≈ 9.70 GiB（11 次采样峰值稳定在该值）
+- 冷进程对照（runId 10，mem_probe.json）：子进程自报 PeakWorkingSetSize = 9,915.2 MiB
+- Python 层 tracemalloc 峰值（runId 2，受 tracemalloc 开销影响耗时不作参考）：8,944,003,606 字节 ≈ 8.33 GiB
