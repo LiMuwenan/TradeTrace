@@ -9,9 +9,10 @@
 - 信号日 t 收盘算出的目标只在 t 之后第一个库内交易日 t+1 执行，绝不当日收盘成交；
 - 每日先卖后买；买单按目标市值缺口计划，现金不足时一次性按比例缩放，缩放后整手向下取整，
   某只票未买成/少买的剩余现金当日不再挪用给其他票；
-- 双轨股数：``shares`` 与 ``shares_adj`` 每日开盘前同步按 ``bf_t / bf_{t-1}`` 比例缩放
-  （现金分红送转按再投资近似，两轨始终同步，保证除权日总权益无假跳空、成交仍按真实价计），
-  收盘市值 ``MV = shares_adj × close``；买入同时加 ``q``，卖出同时减 ``q``；
+- 双轨股数（spec §7.1）：除权日只把复权股数 ``shares_adj`` 按 ``bf_t / bf_{t-1}`` 缩放
+  （现金分红送转按再投资近似），名义股数 ``shares``（含 ``sellable_shares``）保持当日真实
+  成交股数不变，用于整手/参与率/T+1 检查；收盘市值 ``MV = shares_adj × close``；
+  买入同时加 ``q``，卖出同时减 ``q``，名义股数归零即清仓（剩余复权份额残差随持仓了结）；
 - 金额、价格、费用全部用 ``Decimal``，费用各项分别四舍五入到 0.01 元（HALF_UP）再相加。
 """
 from __future__ import annotations
@@ -188,9 +189,9 @@ class DailyBar:
 class Holding:
     """单个标的的持仓状态。
 
-    ``shares`` 与 ``shares_adj`` 为双轨股数：买入/卖出同步增减，除权日同步按复权因子比例缩放
-    （现金分红送转按再投资近似），两者保持 1:1；``shares`` 用于整手与容量约束，
-    ``shares_adj`` 用于收盘市值估值。
+    ``shares`` 为名义股数（真实成交股数，除权日不缩放，用于整手/参与率/T+1 检查），
+    ``shares_adj`` 为复权等效股数（除权日按 back_factor 比值缩放，用于收盘市值估值）：
+    买入/卖出时两者同步增/减 ``q``（spec §7.1）。
     ``sellable_shares`` 为当日开盘前已持有的可卖股数（T+1）：引擎在收盘后把它更新为
     当日收盘持仓股数（即次日开盘可卖）；显式给 0 表示当日买入股数尚不可卖，None 视为
     开盘全部持仓可卖（低层调用兼容口径）。
@@ -637,7 +638,8 @@ def execute_day(
     normal_created_date = signal_date if signal_date is not None else (prev_trade_date or trade_date)
     forced_created_date = prev_trade_date or trade_date
 
-    # a) 开盘前按复权因子比值同步缩放双轨股数（除权/分红日总权益不跳空）
+    # a) 开盘前按复权因子比值缩放复权股数（除权/分红日总权益不跳空）；
+    #    名义股数与可卖股数保持真实股数口径，不随除权缩放（spec §7.1）
     for code in sorted(portfolio.holdings):
         holding = portfolio.holdings[code]
         bar = bars.get(code, {}).get(trade_date)
@@ -649,10 +651,7 @@ def execute_day(
             continue
         if back_factor != holding.last_back_factor:
             ratio_den = holding.last_back_factor
-            holding.shares = holding.shares * back_factor / ratio_den
             holding.shares_adj = holding.shares_adj * back_factor / ratio_den
-            if holding.sellable_shares is not None:
-                holding.sellable_shares = holding.sellable_shares * back_factor / ratio_den
             holding.last_back_factor = back_factor
 
     # 低层调用兼容：未显式给出 sellable_shares 时，视为开盘前全部持仓可卖

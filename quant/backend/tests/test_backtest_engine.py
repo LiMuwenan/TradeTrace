@@ -764,6 +764,9 @@ def test_slippage_price_is_clamped_to_daily_high_and_low():
 
 
 def test_ten_for_ten_bonus_share_day_has_no_fake_jump():
+    """10 送 10 除权日：按 spec §7.1 只缩放复权股数 ``shares_adj``，名义股数 ``shares`` 保持
+    真实成交股数 5000 股不变；估值用 ``shares_adj`` 保证权益无假跳空；卖光（按名义股数委托）
+    必须把持仓清空。"""
     dates = [D0, D1, D2, D3, D4]
     bars = make_bars(
         {
@@ -776,15 +779,19 @@ def test_ten_for_ten_bonus_share_day_has_no_fake_jump():
         }
     )
     params = zero_cost_params(initial_capital=Decimal("100000"))
-    targets = {D0: {SH: 1.0}, D2: {SH: 1.0}}
+    # D3 收盘信号清仓：验证 10 送 10 之后「卖光」仍能把持仓清空
+    targets = {D0: {SH: 1.0}, D2: {SH: 1.0}, D3: {}}
 
     result = run_backtest(dates, bars, targets, params)
 
-    s1, s2, s3 = result.snapshots[1], result.snapshots[2], result.snapshots[3]
+    s1, s2, s3, s4 = result.snapshots[1], result.snapshots[2], result.snapshots[3], result.snapshots[4]
     assert s1.total_value == Decimal("100000")
-    # 送转后股数翻倍，真实价格减半，总权益不变
-    assert s2.positions[0].shares == Decimal("10000")
+    assert s1.positions[0].shares == Decimal("5000")
+    # 除权日只缩放复权股数 shares_adj（5000 × 2 = 10000），名义股数 shares 保持 5000 不变；
+    # 收盘市值按 shares_adj × close 计，10 送 10 后真实价格减半，总权益不变
+    assert s2.positions[0].shares == Decimal("5000")
     assert s2.positions[0].price == Decimal("10")
+    assert s2.positions[0].market_value == Decimal("100000")
     assert s2.total_value == Decimal("100000")
     ret_bonus = s2.total_value / s1.total_value - 1
     assert abs(ret_bonus - (Decimal("10") / Decimal("10") - 1)) < Decimal("1e-9")
@@ -792,11 +799,24 @@ def test_ten_for_ten_bonus_share_day_has_no_fake_jump():
     ret_next = s3.total_value / s2.total_value - 1
     assert abs(ret_next - (Decimal("10.5") / Decimal("10") - 1)) < Decimal("1e-9")
     assert s3.total_value == Decimal("105000")
-    # 除权日没有触发任何交易
-    assert [o.executed_date for o in result.orders] == [D1]
+    # 卖出按名义股数（5000 股）成交，卖光后持仓清空
+    sell = result.orders[-1]
+    assert sell.executed_date == D4
+    assert sell.side == "sell"
+    assert sell.requested_shares == Decimal("5000")
+    assert sell.filled_shares == Decimal("5000")
+    assert sell.price == Decimal("10.5")
+    assert sell.gross_amount == Decimal("52500")
+    assert s4.positions == ()
+    assert s4.cash == Decimal("52500")
+    # 除权日与送转后的调仓日都没有触发交易，仅有 D1 建仓与 D4 清仓
+    assert [o.executed_date for o in result.orders] == [D1, D4]
 
 
 def test_cash_dividend_equivalent_jump_keeps_return_chain_and_trades_use_real_prices():
+    """现金分红等价跳变：按 spec §7.1 只缩放复权股数 ``shares_adj``（10000→12500），
+    名义股数 ``shares`` 保持 10000 股；除权日收益仍等于 ``close/preclose − 1``；之后卖出按
+    真实价与名义股数成交，卖光即清仓（复权份额残差随持仓了结）。"""
     dates = [D0, D1, D2, D3]
     bars = make_bars(
         {
@@ -815,19 +835,23 @@ def test_cash_dividend_equivalent_jump_keeps_return_chain_and_trades_use_real_pr
     s1, s2, s3 = result.snapshots[1], result.snapshots[2], result.snapshots[3]
     assert s1.positions[0].shares == Decimal("10000")
     assert s1.total_value == Decimal("100000")
-    # 复权份额按 1.25 缩放，收盘市值按 preclose 链增长 10%，无假跳空
+    # 除权日只缩放 shares_adj（10000 × 1.25 = 12500 等效股数），名义股数保持 10000；
+    # 收盘市值按 shares_adj × close 计，按 preclose 链增长 10%，无假跳空
+    assert s2.positions[0].shares == Decimal("10000")
+    assert s2.positions[0].market_value == Decimal("110000")
     assert s2.total_value == Decimal("110000")
     ret_dividend = s2.total_value / s1.total_value - 1
     assert abs(ret_dividend - (Decimal("8.8") / Decimal("8") - 1)) < Decimal("1e-9")
-    # 除权后卖出仍按真实价格与当日股数成交
+    # 除权后卖出仍按真实价格与名义股数成交，卖光后持仓清空
     sell = result.orders[-1]
     assert sell.executed_date == D3
     assert sell.side == "sell"
-    assert sell.filled_shares == Decimal("12500")
+    assert sell.filled_shares == Decimal("10000")
     assert sell.price == Decimal("11")
-    assert sell.gross_amount == Decimal("137500")
-    assert s3.cash == Decimal("137500")
-    assert s3.total_value == Decimal("137500")
+    assert sell.gross_amount == Decimal("110000")
+    assert s3.cash == Decimal("110000")
+    assert s3.total_value == Decimal("110000")
+    assert s3.positions == ()
 
 
 # ---------------------------------------------------------------------------
