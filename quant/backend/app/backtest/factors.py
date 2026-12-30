@@ -943,12 +943,17 @@ def compute_strategy_scores(
     frame: pd.DataFrame,
     factor_configs: Sequence[Mapping[str, Any]],
     signal_dates: Iterable[Any] | None = None,
+    candidates: Mapping[str, Iterable[str]] | None = None,
 ) -> pd.DataFrame:
     """批量入口：窗口行情 + 策略因子配置 → 各信号日各标的的原始值、得分与综合得分。
 
     返回长表，列为 `date`、`code`、`score`（综合得分 S），之后按配置顺序每个因子一对
     `{factor_id}_raw`（原始因子值）与 `{factor_id}_score`（方向调整后的 0~1 位次得分）。
     输出行 = `frame` 中日期属于信号日的每一行；`signal_dates` 省略时对 `frame` 所有日期求值。
+
+    `candidates` 可选：`{信号日: 候选代码集合}`。提供时每个信号日只在当日候选池内做
+    缩尾、位次得分与综合得分合成（候选池外标的的得分列为 NaN，原始值仍保留）；
+    不提供时按输入横截面全部标的打分（全市场口径）。
     """
     configs = normalize_factor_configs(factor_configs)
     factor_ids = [config["id"] for config in configs]
@@ -968,8 +973,18 @@ def compute_strategy_scores(
     score_arrays = {factor_id: np.full(total, np.nan) for factor_id in factor_ids}
     composite_values = np.full(total, np.nan)
 
-    for positions in raw.groupby("date", sort=False).indices.values():
-        positions = np.asarray(positions)
+    for date_key, group_positions in raw.groupby("date", sort=False).indices.items():
+        positions = np.asarray(group_positions)
+        if candidates is not None:
+            allowed = {str(code) for code in candidates.get(str(date_key), ())}
+            in_pool = np.fromiter(
+                (str(code) in allowed for code in codes[positions]),
+                dtype=bool,
+                count=positions.size,
+            )
+            positions = positions[in_pool]
+        if positions.size == 0:
+            continue
         code_index = pd.Index(codes[positions])
         for config in configs:
             factor_id = config["id"]

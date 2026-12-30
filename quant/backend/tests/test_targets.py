@@ -586,6 +586,55 @@ def test_tie_break_uses_amount_mean_20_desc_then_code_asc():
     assert sum(weights.values()) == pytest.approx(1.0, abs=1e-9)
 
 
+def test_factor_scores_are_computed_within_filtered_candidate_pool():
+    """spec §5：先硬过滤与过滤条件筛出候选池，再在候选池内做缩尾/位次得分与加权合成 S。"""
+    dates = trade_dates(65)
+    frame = concat_frames(
+        [
+            # A 反转原始值最低（方向 −1 本应得分最高），但 peTTM 不满足过滤条件
+            stock_frame("sh.600001", growth_closes(-0.03), dates, pe=100.0),
+            stock_frame("sh.600002", growth_closes(-0.02), dates, pe=4.0),
+            stock_frame("sh.600003", growth_closes(-0.01), dates, pe=4.0),
+            stock_frame("sh.600004", growth_closes(0.0), dates, pe=4.0),
+        ]
+    )
+    config = strategy_config(
+        filters=[{"field": "peTTM", "op": "lte", "value": 5}],
+        portfolio={"topN": 5, "weightMethod": "score", "maxWeight": None},
+    )
+    weights = build_target_portfolio(frame, config, trading_dates=[dates[-1]])[dates[-1]]
+
+    # 候选池只剩 B/C/D：反转得分（方向 −1）为 [1, 0.5, 0]，平移 0.01 后按占比分配
+    shifted = {"sh.600002": 1.01, "sh.600003": 0.51, "sh.600004": 0.01}
+    total = sum(shifted.values())
+    assert set(weights) == set(shifted)
+    assert list(weights) == list(shifted)
+    for code, value in shifted.items():
+        assert weights[code] == pytest.approx(value / total, rel=1e-9)
+
+
+def test_hard_filter_exclusion_reshapes_rank_scores_before_weighting():
+    """硬过滤先于因子打分：被硬过滤剔除的标的不能占据位次或影响候选池的得分。"""
+    dates = trade_dates(65)
+    frame = concat_frames(
+        [
+            stock_frame("sh.600001", growth_closes(-0.03), dates, amount=10_000_000.0),
+            stock_frame("sh.600002", growth_closes(-0.02), dates, amount=100_000_000.0),
+            stock_frame("sh.600003", growth_closes(-0.01), dates, amount=100_000_000.0),
+        ]
+    )
+    config = strategy_config(
+        portfolio={"topN": 5, "weightMethod": "score", "maxWeight": None}
+    )
+    weights = build_target_portfolio(frame, config, trading_dates=[dates[-1]])[dates[-1]]
+
+    shifted = {"sh.600002": 1.01, "sh.600003": 0.01}
+    total = sum(shifted.values())
+    assert list(weights) == list(shifted)
+    for code, value in shifted.items():
+        assert weights[code] == pytest.approx(value / total, rel=1e-9)
+
+
 # ---------------------------------------------------------------------------
 # 权重分配：equal / score / maxWeight 封顶与留现金
 # ---------------------------------------------------------------------------

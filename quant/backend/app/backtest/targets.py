@@ -21,9 +21,10 @@
   `universe.type == "watchlist"` 时候选仅限调用方传入的 `watchlist` 代码集合。
 - **过滤条件**：全部条件 AND；算子 `gt` 严格大于、`lt` 严格小于、`gte` / `lte`
   含等号、`between` 为闭区间 `[value, max]`；信号日字段为空则不通过。
-- **因子得分与综合得分 S**：复用因子内核 `compute_strategy_scores`，在输入 `frame`
-  当日横截面（全市场口径）内做缩尾、位次得分与加权合成；硬过滤与过滤条件只决定
-  候选池，不改变横截面得分。综合得分为空（当日停牌/ST/历史不足等）的标的不参与排序。
+- **打分顺序（spec §5）**：先在信号日应用 universe（`all` / `watchlist`）、硬过滤与
+  全部过滤条件筛出候选池，再只在候选池内做因子缩尾、位次得分与加权合成 S
+  （复用因子内核 `compute_strategy_scores` 的 `candidates` 口径）；候选池外标的不参与
+  排名、也不影响池内缩尾分位。综合得分为空（当日停牌/ST/历史不足等）的标的不参与排序。
 - **Top N 与 tie-break**：按综合得分 `S` 降序取前 `topN`；并列时按 20 日均成交额
   （复用因子内核 `amount_mean_20` 的窗口口径）降序，再按主代码字典序升序。
 - **权重分配**：`equal` 等权；`score` 按综合得分占比（若存在非正值则整体平移使
@@ -342,17 +343,22 @@ def build_target_portfolio(
     bars_sorted = sorted_rows.groupby("code", sort=False).cumcount().to_numpy() + 1
     bars = pd.Series(bars_sorted, index=sort_order).reindex(working.index)
 
-    computed = compute_strategy_scores(working, normalized["factors"], signal_dates=signals)
-    scores_by_date = _group_values(computed, "score")
-    amount_means = compute_factor_values(working, ["amount_mean_20"], dates=signals)
-    amounts_by_date = _group_values(amount_means, "amount_mean_20")
-
     watchlist_codes = {str(code) for code in (watchlist or ())}
     eligible_rows = _eligible_signal_rows(working, bars, normalized, signals, watchlist_codes)
     eligible_by_date: dict[str, list[str]] = {}
     if not eligible_rows.empty:
         for day, group in eligible_rows.groupby("date", sort=False):
             eligible_by_date[str(day)] = group["code"].astype(str).tolist()
+
+    computed = compute_strategy_scores(
+        working,
+        normalized["factors"],
+        signal_dates=signals,
+        candidates=eligible_by_date,
+    )
+    scores_by_date = _group_values(computed, "score")
+    amount_means = compute_factor_values(working, ["amount_mean_20"], dates=signals)
+    amounts_by_date = _group_values(amount_means, "amount_mean_20")
 
     portfolio = normalized["portfolio"]
     top_n = int(portfolio["topN"])
