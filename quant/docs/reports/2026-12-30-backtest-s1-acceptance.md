@@ -8,7 +8,7 @@
 
 ## 验收结论
 
-**功能验收通过；性能软目标三项全部未达标（标黄，不阻断交付）。** 逐项证据如下；期间发现并修复了 `back_factor` 重算工具在超大累计复权价上的写后校验误判、非除权日因子末位漂移两处缺陷（见 §3.3、§8）。
+**功能验收通过；性能软目标三项全部未达标（标黄，不阻断交付）。** 逐项证据如下；期间发现并修复了 `back_factor` 重算工具在超大累计复权价上的写后校验误判、非除权日因子末位漂移两处缺陷（见 §3.3、§8）。代码复盘后按修正口径（候选池打分顺序、除权双轨股数、T+1/ST 重入、FIFO 已平仓片段）用真实数据重跑了一次端到端回测（**runId = 11**，见 §5；原 runId = 1 留档仅作历史对照）。
 
 > **免责声明：历史回测不代表未来收益，不构成投资建议。** 本报告所有收益、回撤、换手等数字均为对历史数据的模拟结果。
 
@@ -116,48 +116,50 @@ G:\各种资料\量化数据\data\backup\back_factor_realign_20261230\back_facto
 ```
 cd quant/backend
 F:\Project\TradeTrace\quant\backend\.venv\Scripts\python.exe -m pytest -q
-=> 903 passed, 1 warning in 151.00s
+=> 909 passed, 1 warning in 147.49s
 ```
 
 - 0 失败、0 跳过；唯一 warning 为 `StarletteDeprecationWarning: Using httpx with starlette.testclient is deprecated`（环境既有，与本次改动无关）；
-- 903 项 = 01–08 号票既有 899 项 + 本票新增 4 项（`test_non_ex_right_days_keep_factor_bit_identical`、`test_apply_handles_large_accumulated_factor_magnitudes_with_relative_invariant`、`test_cli_apply_with_meta_dir_refreshes_code_aliases`、`test_cli_apply_without_meta_dir_does_not_touch_meta_db`）。
+- 909 项 = 票 09 基线 903 项（01–08 号票既有 899 项 + 本票新增 4 项：`test_non_ex_right_days_keep_factor_bit_identical`、`test_apply_handles_large_accumulated_factor_magnitudes_with_relative_invariant`、`test_cli_apply_with_meta_dir_refreshes_code_aliases`、`test_cli_apply_without_meta_dir_does_not_touch_meta_db`）+ 复盘修复新增 6 项（`test_forced_exit_sell_is_limited_by_t_plus_one_and_releases_next_day`、`test_execute_day_sets_sellable_shares_to_closing_shares_for_next_day`、`test_st_forced_exit_blocks_reentry_while_still_st_and_allows_after_st_lifted`、`test_factor_scores_are_computed_within_filtered_candidate_pool`、`test_hard_filter_exclusion_reshapes_rank_scores_before_weighting`、`test_partial_close_keeps_lot_open_until_fully_closed_and_aggregates_proceeds`）。
 
 ### 4.2 前端构建
 
 ```
 cd quant/web && npm run build   （worktree 的 node_modules 为指向主仓的未入库 junction）
-=> ✓ built in 6.83s
+=> ✓ built in 7.25s
 ```
 
-产物 chunk（`dist/` 未入库）：
+产物 chunk（`dist/` 未入库，复盘修复后重建）：
 
 | 文件 | 大小 | gzip | 说明 |
 |---|---|---|---|
-| `dist/index.html` | 0.55 kB | 0.40 kB | |
-| `dist/assets/index-DcumvvjH.css` | 26.08 kB | 5.99 kB | |
-| `dist/assets/index-Sq5qYkDY.js` | 397.63 kB | 128.85 kB | 主包（首屏） |
-| `dist/assets/BacktestPage-BGECV-rf.js` | 64.32 kB | 22.04 kB | 回测页异步 chunk（懒加载） |
-| `dist/assets/StockDetailPage-BbX1MLIs.js` | 107.64 kB | 36.93 kB | 个股详情页异步 chunk |
-| `dist/assets/installCanvasRenderer-Aro5IiAh.js` | 531.05 kB | 182.84 kB | ECharts 渲染器异步 chunk |
+| `dist/index.html` | 0.54 kB | 0.40 kB | |
+| `dist/assets/index-BAX4Q0wE.css` | 26.16 kB | 6.02 kB | |
+| `dist/assets/index-DwIG-FNt.js` | 397.43 kB | 128.82 kB | 主包（首屏，未含 ECharts 与回测页） |
+| `dist/assets/BacktestPage-hdn-LVCF.js` | 64.04 kB | 21.93 kB | 回测页异步 chunk（懒加载，仍为独立 chunk） |
+| `dist/assets/StockDetailPage-R5FfW07a.js` | 107.42 kB | 36.79 kB | 个股详情页异步 chunk |
+| `dist/assets/chartColors-CvIHmMay.js` | 531.19 kB | 182.92 kB | ECharts 渲染器共享异步 chunk（两个懒加载页共用 `lib/chartColors` 后 Vite 以该模块命名） |
 
-Vite 对 `installCanvasRenderer`（>500 kB）给出既有体积提示；ECharts 及回测页均不在首屏主包，符合懒加载约定。
+Vite 对 `chartColors`（>500 kB，ECharts 渲染器）给出既有体积提示；ECharts 及回测页均不在首屏主包，符合懒加载约定。
 
 ### 4.3 接缝 1/2/3 覆盖摘要（pytest 收集计数）
 
 | 接缝 | 测试文件（项数） | 合计 |
 |---|---|---|
-| 接缝 1：因子与目标持仓计算内核（含指标与收益链纯函数） | `test_factors.py`(46)、`test_strategy_config.py`(75)、`test_targets.py`(39)、`test_indicators.py`(38)、`test_backtest_adjust.py`(11) | 209 |
-| 接缝 2：回测引擎纯函数（撮合/账本/分析） | `test_backtest_engine.py`(33)、`test_backtest_analytics.py`(24) | 57 |
+| 接缝 1：因子与目标持仓计算内核（含指标与收益链纯函数） | `test_factors.py`(46)、`test_strategy_config.py`(75)、`test_targets.py`(41)、`test_indicators.py`(38)、`test_backtest_adjust.py`(11) | 211 |
+| 接缝 2：回测引擎纯函数（撮合/账本/分析） | `test_backtest_engine.py`(36)、`test_backtest_analytics.py`(25) | 61 |
 | 接缝 3：存储与 HTTP API 集成（含重算工具、换码映射、种子策略、后台执行） | `test_backtests_api.py`(43)、`test_strategies_api.py`(16)、`test_strategy_store.py`(7)、`test_code_alias.py`(16)、`test_range_read.py`(10)、`test_factor_realign.py`(25) | 117 |
 | 其余既有功能（规则、预警、日报、行业、筛选、均线等） | 其余测试文件 | 520 |
-| **总计** | | **903** |
+| **总计** | | **909** |
 
 ## 5. 内置基准策略真实回测（HTTP 端到端）
 
-通过 `TestClient` 加载真实配置的应用（`create_app(load_settings())`，注入的 `index_fetcher` 一旦被调用即抛错，确保不触网），完整走 HTTP 接口：
-`GET /api/v1/strategies` → `GET /api/v1/strategy-versions/1` → `POST /api/v1/backtests` → 轮询 `GET /api/v1/backtests/{id}` → 分页 `GET /api/v1/backtests/{id}/orders`。摘要留档 `2026-12-30-backtest-s1-support/e2e_run_1.json`。
+> **复盘修复后重跑说明**：代码复盘修正了目标生成候选池打分顺序、除权双轨股数、T+1 可卖股数与 ST 强平后重新入选规则、FIFO 已平仓片段口径后，于同日用**完全相同的真实配置与请求参数**重新执行了一次端到端回测。**当前口径以 runId = 11 为准**（摘要留档 `2026-12-30-backtest-s1-support/e2e_run_11.json`）；票 09 首跑的 runId = 1（`e2e_run_1.json`）仅作历史对照，其数字不再代表当前实现。真实 Parquet 的 `back_factor` 对齐重算未重做（§3 的备份路径 `G:\各种资料\量化数据\data\backup\back_factor_realign_20261230\back_factor_realign_20261230-155815` 与 dry-run/apply 对账数字保持不变）。
 
-- **runId = 1**，状态 **`done`**，`error = null`，`elapsedMs = 115,648`（端到端墙钟 116.161s）；
+通过 `TestClient` 加载真实配置的应用（`create_app(load_settings())`，注入的 `index_fetcher` 一旦被调用即抛错，确保不触网），完整走 HTTP 接口：
+`GET /api/v1/strategies` → `GET /api/v1/strategy-versions/1` → `POST /api/v1/backtests` → 轮询 `GET /api/v1/backtests/{id}` → 分页 `GET /api/v1/backtests/{id}/orders`。摘要留档 `2026-12-30-backtest-s1-support/e2e_run_11.json`。
+
+- **runId = 11**，状态 **`done`**，`error = null`，`elapsedMs = 112,547`（端到端墙钟 112.845s）；
 - 策略：`内置基准：反转动量价值` v1（`strategyVersionId=1`：`reversal_20`(w20, −1) + `momentum_60`(w60, +1) + `ep`(+1) 等权；硬过滤 `tradestatus=1`、非 ST、`amount≥5000 万`、`close≥2`、≥60 根 K 线；Top 20 等权；每 20 个交易日调仓）；
 - 请求与生效参数：`startDate=2016-01-01`、`endDate` 缺省取库内最新 `2026-12-29`、`benchmark=sh.000300`、`includeGross=true`、`executionPrice=open`；初始资金 100,000；佣金 0.8bp（最低 0）、过户费 0、卖出印花税 5bp、滑点 10bp、成交量参与率 10%、无风险利率 0、样本内占比 0.7；
 - 区间实际交易日：2016-01-04 ~ 2026-12-29，**2,670** 个交易日；`navSeries` 长度 2,670，逐日 `benchmarkNav` 与 `grossNav` 全非空；`boundaries.rangeAndGaps.unexecutedSignalsCount = 0`；
@@ -167,39 +169,39 @@ Vite 对 `installCanvasRenderer`（>500 kB）给出既有体积提示；ECharts 
 
 | 指标 | 全区间（2016-01-04~2026-12-29，2670 日） | 样本内前 70%（2016-01-04~2023-09-06，1869 日） | 样本外后 30%（2023-09-07~2026-12-29，801 日） | 无成本对照·全区间（含成本 vs 毛） |
 |---|---|---|---|---|
-| 总收益 | **−45.75%** | −12.47% | −37.58% | −26.97%（毛） |
-| 年化收益 CAGR | **−5.44%** | −1.72% | −13.37% | **−2.83%**（毛） |
+| 总收益 | **−57.90%** | −36.82% | −33.13% | −45.51%（毛） |
+| 年化收益 CAGR | **−7.60%** | −5.82% | −11.54% | **−5.40%**（毛） |
 | 基准收益（沪深300） | **+12.77%** | +9.89% | +4.08% | +12.77% |
-| 超额收益 | **−58.52%** | −22.35% | −41.66% | −39.74% |
-| 最大回撤（峰→谷） | **53.36%**（2019-04-10 → 2026-11-25） | 31.68%（2017-04-11 → 2018-10-18） | 40.20%（2023-09-11 → 2026-11-25） | 48.45%（2019-04-10 → 2024-02-07） |
-| 年化波动率 | 24.69% | 24.80% | 24.46% | 25.46% |
-| 夏普比率 | **−0.1023** | 0.0547 | −0.4651 | 0.0151 |
-| 卡玛比率 | −0.1019 | −0.0544 | −0.3326 | −0.0584 |
-| 单边年换手率 | **8.98 倍** | 9.43 倍 | 7.92 倍 | 9.24 倍 |
-| 平均每次调仓换手 | 69.19% | 71.53% | 63.42% | 71.19% |
-| 调仓执行次数 | 142 | 101 | 41 | 142 |
-| 胜率（FIFO 已平仓片段） | **43.35%** | 45.34% | 38.52% | 43.93% |
-| 盈亏比 | 1.1878 | 1.1669 | 1.2918 | 1.2001 |
-| 平均持有天数 | 25.81 | 24.31 | 21.22 | 25.71 |
-| 平均现金占比 | **20.92%** | 16.64% | 30.90% | 18.82% |
-| 已平仓片段 / 未平仓标的 | 2,383 / 35 | 1,749 / 36 | 610 / 17 | 2,438 / 36 |
-| 成交 / 部分成交 / 拒单 | 4,691 / 0 / 343 | 3,445 / 0 / 169 | 1,246 / 0 / 174 | 4,790 / 0 / 289 |
+| 超额收益 | **−70.67%** | −46.71% | −37.22% | −58.28% |
+| 最大回撤（峰→谷） | **62.29%**（2016-01-06 → 2024-09-18） | 44.88%（2016-01-06 → 2022-04-26） | 37.39%（2023-09-07 → 2024-09-18） | 54.55%（2019-04-10 → 2024-02-07） |
+| 年化波动率 | 23.37% | 24.15% | 21.47% | 24.42% |
+| 夏普比率 | **−0.2209** | −0.1269 | −0.4643 | −0.1046 |
+| 卡玛比率 | −0.1220 | −0.1297 | −0.3086 | −0.0989 |
+| 单边年换手率 | **8.32 倍** | 8.98 倍 | 6.78 倍 | 8.70 倍 |
+| 平均每次调仓换手 | 64.56% | 68.76% | 54.32% | 67.51% |
+| 调仓执行次数 | 141 | 100 | 41 | 141 |
+| 胜率（FIFO 已平仓片段） | **43.70%** | 45.19% | 39.81% | 44.19% |
+| 盈亏比 | 1.1525 | 1.1159 | 1.2842 | 1.1608 |
+| 平均持有天数 | 21.63 | 21.70 | 21.39 | 21.61 |
+| 平均现金占比 | **26.13%** | 20.09% | 40.21% | 23.02% |
+| 已平仓片段 / 未平仓标的 | 2,245 / 14 | 1,693 / 17 | 535 / 14 | 2,333 / 14 |
+| 成交 / 部分成交 / 拒单 | 4,455 / 0 / 469 | 3,359 / 0 / 217 | 1,096 / 0 / 252 | 4,610 / 0 / 382 |
 | 低样本告警 | 否 | 否 | 否 | 否 |
 
-### 5.2 拒单 / 部分成交原因分布（全部订单 5,034 笔）
+### 5.2 拒单 / 部分成交原因分布（全部订单 4,924 笔）
 
 | 状态 | 原因码 | 笔数 |
 |---|---|---|
-| filled | — | 4,691 |
+| filled | — | 4,455 |
 | partial | — | 0 |
-| rejected | `lot_rounding`（不足一手） | **287** |
-| rejected | `suspended`（停牌不可交易） | 47 |
-| rejected | `insufficient_cash`（资金不足） | 5 |
-| rejected | `limit_down`（跌停不可卖） | 3 |
-| rejected | `limit_up`（涨停不可买） | 1 |
-| **合计** | | **5,034** |
+| rejected | `lot_rounding`（不足一手） | **412** |
+| rejected | `suspended`（停牌不可交易） | 46 |
+| rejected | `insufficient_cash`（资金不足） | 7 |
+| rejected | `limit_down`（跌停不可卖） | 4 |
+| rejected | `limit_up`（涨停不可买） | 0 |
+| **合计** | | **4,924** |
 
-说明：10 万元本金做 Top 20 等权，单只目标市值约 5,000 元，股价高于 50 元即不足 100 股一手，因此 `lot_rounding` 成为最大拒单来源（287 笔），并推高平均现金占比（20.92%，样本外 30.90%）；这是小资金 + 整手约束的真实体现，不是计算错误。`partial` 为 0 说明区间内没有标的触及 10% 成交量参与率截断。分页接口按 `status=filled/partial/rejected` 过滤的 `total` 与全量逐页汇总一致（26 页，每页 200）。
+说明：10 万元本金做 Top 20 等权，单只目标市值约 5,000 元，股价高于 50 元即不足 100 股一手，因此 `lot_rounding` 成为最大拒单来源（412 笔），并推高平均现金占比（26.13%，样本外 40.21%）；这是小资金 + 整手约束的真实体现，不是计算错误。`partial` 为 0 说明区间内没有标的触及 10% 成交量参与率截断；本轮无 `limit_up` 拒单。分页接口按 `status=filled/partial/rejected` 过滤的 `total` 与全量逐页汇总一致（25 页，每页 200）。
 
 ### 5.3 六项数据边界声明摘录与解释（`data.boundaries`，与 `summary.boundaries` 同步）
 
@@ -213,6 +215,15 @@ Vite 对 `installCanvasRenderer`（>500 kB）给出既有体积提示；ECharts 
 | 6 | `benchmarkNote` / `benchmarkMissing` | 「基准为价格指数，不含成分股分红再投」；`false` | **基准口径**：沪深300 用本地指数收盘点位归一（3469.066 → 3912.0072，+12.77%），是**价格指数**、不含成分股分红再投（全收益指数会更高），因此组合相对基准的超额收益被相对高估了约分红率量级 |
 | — | `rangeAndGaps` | `startDate 2016-01-04`、`endDate 2026-12-29`、`tradingDays 2670`、`unexecutedSignalsCount 0`、`suspectedGaps [2023-09-28→2023-10-09, 2026-02-13→2026-02-24]`、`note「若存在未补齐断档请以缺失列表为准」` | 期末最后一个信号日在区间内都有次日可执行，无未执行期末信号（0）。`suspectedGaps` 两条按界面约定标黄，但核查为**长假规则误报**：2023-09-29 是中秋节（规则只豁免 10-01~10-08 与春节窗口）；2026-02-16 为除夕窗口起点，前两日 02-14/02-15 为周末不在窗口内；两段实际都没有交易日的异常缺失 |
 | — | `disclaimer` | 「历史回测不代表未来收益，不构成投资建议；信号日收盘计算、次日才可执行」 | 页面与接口固定返回的免责声明与前视纪律说明 |
+
+### 5.4 复盘修复后的口径差异说明
+
+重跑结果与 runId = 1 的差异来自复盘修复后的口径变化，而非行情数据变化（行情与 `back_factor` 未改动）：
+
+1. **候选池打分顺序（item 4）**：因子缩尾/位次得分改为只在通过硬过滤与过滤条件的候选池内计算，候选池外标的的排名不再影响入选与权重分配 → 每期目标持仓、成交笔数与换手随之变化（调仓执行 142→141 次，订单 5,034→4,924 笔）；
+2. **除权双轨股数（item 3）**：除权日只缩放复权股数 `shares_adj`，名义股数 `shares` 保持真实成交股数，卖出与整手检查用名义股数、估值用复权股数；卖光时按名义股数成交并清空持仓；
+3. **T+1 与 ST 强平重入（items 1/2）**：`sellable_shares` 显式维护（收盘后更新为次日可卖股数），ST 强平退出后当日仍 ST 则进入禁买集合，直到某个收盘观察到不再 ST 才允许后续调仓信号重新入选；
+4. **FIFO 口径（item 5）**：只有买入批次被全部卖完才记一个已平仓片段，部分卖出累计净回款到同一批次；因此 `closedLotCount`（2,383→2,245）、`avgHoldingDays`（25.81→21.63）与胜率/盈亏比按新口径重算。
 
 ## 6. 性能结论（摘要，详见 `2026-12-30-backtest-s1-perf.md`）
 
@@ -229,7 +240,8 @@ Vite 对 `installCanvasRenderer`（>500 kB）给出既有体积提示；ECharts 
 - **S2（策略拼装 UI）**：策略新建/编辑/复制/保存新版本、多选因子/权重滑杆/自定义过滤编辑、多版本对比回测——**未交付**。本阶段只有内置基准策略只读展示；
 - **S3（因子检验与指标图）**：因子页、RankIC/ICIR/分位检验、个股详情页技术指标叠加/副图——**未交付**。因子与指标只有计算内核与测试；
 - **S4（每日求值与推送）**：`strategy_eval` 每日流水线、自动求值、调仓差分推送、日报策略小节、`enabled`/`notify_enabled` 启用交互——**未交付**（表列已预留，恒为 0）；
-- 同样不在本阶段：从 `everything` 同步持仓、目标持仓 vs 真实持仓差分、HTTP 下单或券商接口、每日推送上限相关改动。
+- 同样不在本阶段：从 `everything` 同步持仓、目标持仓 vs 真实持仓差分、HTTP 下单或券商接口、每日推送上限相关改动；
+- **支撑接口说明**：`GET /api/v1/indices` 是回测页基准下拉的只读支撑接口（08 号票交付，返回 `index_catalog.json` 指数清单），spec §10 的 API 清单未逐项列出，但属于有意保留的配套接口，本次不删除。
 
 ## 8. 改动清单、偏差与风险
 
@@ -248,7 +260,7 @@ Vite 对 `installCanvasRenderer`（>500 kB）给出既有体积提示；ECharts 
 - `quant/docs/reports/2026-12-30-backtest-s1-perf.md`（性能报告）
 - `quant/docs/reports/2026-12-30-backtest-s1-acceptance.md`（本报告）
 - `quant/docs/reports/2026-12-30-backtest-s1-realign-dryrun.txt` / `-realign-apply.txt` / `-realign-apply-attempt1-failed.txt`
-- `quant/docs/reports/2026-12-30-backtest-s1-support/`：`bench_driver.py`、`bench_cold.py`、`bench_warm.py`、`mem_probe.py`、`profile_run.py`、`bench_results.json`、`mem_probe.json`、`profile_summary.json`、`profile_cumulative.txt`、`warm_peak_working_set.txt`、`e2e_run_1.json`
+- `quant/docs/reports/2026-12-30-backtest-s1-support/`：`bench_driver.py`、`bench_cold.py`、`bench_warm.py`、`mem_probe.py`、`profile_run.py`、`bench_results.json`、`mem_probe.json`、`profile_summary.json`、`profile_cumulative.txt`、`warm_peak_working_set.txt`、`e2e_run_1.json`（票 09 首跑历史留档）、`e2e_run_11.json`（复盘修复后重跑）
 
 ### 8.3 偏差与遗留风险
 
@@ -258,4 +270,4 @@ Vite 对 `installCanvasRenderer`（>500 kB）给出既有体积提示；ECharts 
 4. **auto 换码识别在真实库为 0 行**（4 对已知换码全部依赖内置 manual 清单，原因与独立核验见 §3.5），不是功能故障但需知晓「自动识别无法覆盖真实库的换码对」。
 5. **`suspectedGaps` 两条长假误报**（中秋节、除夕前周末）源于 spec 规定的简化节假日窗口，未改规则，仅在本报告说明。
 6. **首次 apply 校验中止**：已从备份原样恢复并复核 37 个文件 SHA-256，修复后重新 apply 与校验通过；两次备份目录内容均为原始文件，回滚用 `G:\各种资料\量化数据\data\backup\back_factor_realign_20261230\back_factor_realign_20261230-155815`。
-7. 真实 `meta.db` 新增 `backtest_run` / `backtest_daily` / `backtest_order` 记录（runId 1–10，均 `done`）与 `code_alias` 4 条 manual 行；未删除任何既有用户数据。
+7. 真实 `meta.db` 新增 `backtest_run` / `backtest_daily` / `backtest_order` 记录（runId 1–11，均 `done`；其中 runId 11 为复盘修复后重跑）与 `code_alias` 4 条 manual 行；未删除任何既有用户数据。
