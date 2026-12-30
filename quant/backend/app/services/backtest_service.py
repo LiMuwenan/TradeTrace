@@ -28,6 +28,7 @@ import logging
 import math
 import numbers
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -113,6 +114,11 @@ _CALC_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_CALCULATIONS)
 
 # 代码映射构建串行化：表为空时同一时刻只允许一个任务做全库扫描
 _ALIAS_ENSURE_LOCK = threading.Lock()
+# 代码映射首次构建写 meta.db 时与其它短写事务并发的重试（Windows + WAL 下可能瞬时 readonly）
+_ALIAS_WRITE_RETRY_ATTEMPTS = 25
+_ALIAS_WRITE_RETRY_BASE_DELAY = 0.02
+_ALIAS_WRITE_RETRY_MAX_DELAY = 0.2
+_TRANSIENT_SQLITE_TOKENS = ("readonly", "locked", "busy")
 # 基准补拉串行化：同一时刻只拉一只指数，避免两个任务同时补同一只时写文件相撞
 _BENCHMARK_FETCH_LOCK = threading.Lock()
 
@@ -767,6 +773,32 @@ def _positions_json(snapshot) -> str:
     )
 
 
+def _ensure_aliases(settings) -> None:
+    """保证 `code_alias` 非空；首次构建写 `meta.db` 时对 SQLite 瞬时锁错误退避重试。
+
+    `code_alias._refresh` 走自己的 `BEGIN IMMEDIATE`，与 API 线程的短写事务（如新提交
+    插入 running 行）并发时，Windows + WAL 下新连接可能瞬时拿到 `attempt to write a
+    readonly database`（`busy_timeout` 不生效，重开连接即可恢复）。`BEGIN IMMEDIATE`
+    失败发生在任何写入之前，整函数重试是安全的；表非空时只读一次直接返回。
+    """
+    last_error: sqlite3.OperationalError | None = None
+    for attempt in range(_ALIAS_WRITE_RETRY_ATTEMPTS):
+        try:
+            ensure_code_aliases(
+                settings.meta_dir, settings.parquet_dir, timezone=settings.timezone
+            )
+            return
+        except sqlite3.OperationalError as exc:
+            if not any(token in str(exc).lower() for token in _TRANSIENT_SQLITE_TOKENS):
+                raise
+            last_error = exc
+            time.sleep(
+                min(_ALIAS_WRITE_RETRY_BASE_DELAY * (attempt + 1), _ALIAS_WRITE_RETRY_MAX_DELAY)
+            )
+    assert last_error is not None
+    raise last_error
+
+
 def _compute_run(
     settings,
     run: Mapping[str, Any],
@@ -781,9 +813,7 @@ def _compute_run(
 
     # 换码映射：为空时自动构建一次（非空不重复全库扫描），并发首建串行化
     with _ALIAS_ENSURE_LOCK:
-        ensure_code_aliases(
-            settings.meta_dir, settings.parquet_dir, timezone=settings.timezone
-        )
+        _ensure_aliases(settings)
     alias_map = load_alias_map(settings.meta_dir, timezone=settings.timezone)
 
     # 预热：额外向前多读 maxLookback + 10 个库内交易日
