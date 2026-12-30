@@ -212,6 +212,70 @@ CREATE TABLE IF NOT EXISTS strategy_version (
 );
 CREATE INDEX IF NOT EXISTS idx_strategy_version_strategy
     ON strategy_version (strategy_id);
+
+-- 回测运行记录（07 号票）：一次回测一行。params_json 保存补齐默认值后的实际运行参数快照，
+-- summary_json 在 done 时写入完整统计与 boundaries；status 只允许 running/done/failed。
+CREATE TABLE IF NOT EXISTS backtest_run (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    strategy_version_id INTEGER NOT NULL REFERENCES strategy_version(id),
+    start_date          TEXT    NOT NULL,
+    end_date            TEXT    NOT NULL,
+    benchmark           TEXT    NOT NULL,
+    params_json         TEXT    NOT NULL,
+    engine_version      TEXT    NOT NULL,
+    include_gross       INTEGER NOT NULL DEFAULT 0,
+    status              TEXT    NOT NULL CHECK (status IN ('running', 'done', 'failed')),
+    summary_json        TEXT,
+    error               TEXT,
+    elapsed_ms          INTEGER,
+    created_at          TEXT    NOT NULL,
+    started_at          TEXT,
+    finished_at         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_backtest_run_status
+    ON backtest_run (status);
+
+-- 逐日净值快照：与 backtest_run 的 done 状态在同一事务里批量写入，done 之前读不到半截数据。
+CREATE TABLE IF NOT EXISTS backtest_daily (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          INTEGER NOT NULL REFERENCES backtest_run(id),
+    trade_date      TEXT    NOT NULL,
+    nav             REAL    NOT NULL,
+    benchmark_nav   REAL,
+    gross_nav       REAL,
+    total_value     REAL    NOT NULL,
+    cash            REAL    NOT NULL,
+    position_count  INTEGER NOT NULL,
+    positions_json  TEXT    NOT NULL,
+    UNIQUE (run_id, trade_date)
+);
+CREATE INDEX IF NOT EXISTS idx_backtest_daily_run
+    ON backtest_daily (run_id);
+
+-- 回测订单明细：每个「信号日 × 执行日 × 标的 × 方向」的主动委托一行。
+CREATE TABLE IF NOT EXISTS backtest_order (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id           INTEGER NOT NULL REFERENCES backtest_run(id),
+    created_date     TEXT    NOT NULL,
+    executed_date    TEXT    NOT NULL,
+    code             TEXT    NOT NULL,
+    side             TEXT    NOT NULL CHECK (side IN ('buy', 'sell')),
+    requested_shares REAL    NOT NULL,
+    filled_shares    REAL    NOT NULL,
+    price            REAL,
+    gross_amount     REAL,
+    commission       REAL    NOT NULL DEFAULT 0,
+    stamp_duty       REAL    NOT NULL DEFAULT 0,
+    transfer_fee     REAL    NOT NULL DEFAULT 0,
+    status           TEXT    NOT NULL CHECK (status IN ('filled', 'partial', 'rejected')),
+    reason           TEXT,
+    target_weight    REAL,
+    force_sell       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_backtest_order_run
+    ON backtest_order (run_id);
+CREATE INDEX IF NOT EXISTS idx_backtest_order_run_status
+    ON backtest_order (run_id, status);
 """
 
 
