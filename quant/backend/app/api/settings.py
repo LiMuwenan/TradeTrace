@@ -28,8 +28,6 @@ class NotificationConfigUpdate(BaseModel):
     smtpUser: str | None = None
     smtpPassword: str | None = None
     smtpStarttls: bool | None = None
-    dailyLimit: int | None = None
-    limitEnabled: bool | None = None
 
 
 @router.get("/settings/notification")

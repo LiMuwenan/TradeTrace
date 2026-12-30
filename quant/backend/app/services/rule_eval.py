@@ -177,27 +177,20 @@ def evaluate_day(
 def _push_pending(conn, settings: Settings, trade_date: str, notifier: Notifier) -> dict:
     """把当日待投递的预警交给通知通道。失败只记录，不影响求值结果（ADR 0008）。
 
-    每日上限按交易日计「尝试投递的条数」（ADR 0009）：超限的行不标记 `pushed_at`，
-    仍留在库里由 07 的列表展示。
+    不设每日推送条数上限（ADR 0024）：所有未推送（`pushed_at` 为空）的预警都尝试投递，
+    已送达的靠 `pending_alerts` 过滤不重复推送，失败的重跑时继续重试。
     """
     pending = rule_store.pending_alerts(conn, trade_date)
     if not notifier.configured:
         return {"attempted": 0, "succeeded": 0, "failed": 0, "skipped": len(pending),
                 "reason": "通知通道尚未配置"}
 
-    limit = notify_store.load_config(conn).effective_limit()
-    used = notify_store.attempted_ids(conn, trade_date)
     names = StockNameCache(settings.meta_dir).names()
 
     succeeded = 0
     failed = 0
-    skipped = 0
     for row in pending:
         alert = _alert_payload(row, names)
-        if limit is not None and alert["id"] not in used and len(used) >= limit:
-            skipped += 1
-            continue
-        used.add(alert["id"])
         try:
             outcome = notifier.send(alert)
         except Exception as exc:  # 通知实现的任何异常都不得反向影响求值
@@ -216,7 +209,7 @@ def _push_pending(conn, settings: Settings, trade_date: str, notifier: Notifier)
         "attempted": succeeded + failed,
         "succeeded": succeeded,
         "failed": failed,
-        "skipped": skipped,
+        "skipped": 0,
     }
 
 

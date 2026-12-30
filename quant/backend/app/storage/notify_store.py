@@ -48,9 +48,6 @@ class NotificationConfig:
         """至少有一个可用通道。两者都没配时求值只落库、不投递。"""
         return self.ntfy_ready or self.email_ready
 
-    def effective_limit(self) -> int | None:
-        """当日允许尝试投递的条数上限；关闭上限时返回 None。"""
-        return self.daily_limit if self.limit_enabled else None
 
 
 def load_config(conn: sqlite3.Connection) -> NotificationConfig:
@@ -137,7 +134,7 @@ def save_config(
 
 
 def attempted_ids(conn: sqlite3.Connection, trade_date: str) -> set[int]:
-    """该交易日已经尝试投递过的预警 id（不含设置页的测试通知）。"""
+    """该交易日已经尝试投递过的预警 id（不含设置页的测试通知）；供用量展示统计。"""
     rows = conn.execute(
         """
         SELECT DISTINCT event_id FROM notification_log
@@ -149,7 +146,7 @@ def attempted_ids(conn: sqlite3.Connection, trade_date: str) -> set[int]:
 
 
 def latest_attempt_date(conn: sqlite3.Connection) -> str | None:
-    """最近一次投递对应的交易日。上限按交易日计，展示用量也要用同一个日期。"""
+    """最近一次投递对应的交易日，用于用量展示按交易日而不是自然日。"""
     row = conn.execute("SELECT MAX(trade_date) FROM notification_log").fetchone()
     return None if row is None or row[0] in (None, "") else str(row[0])
 

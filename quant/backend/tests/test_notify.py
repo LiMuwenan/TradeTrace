@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""通知通道：正文自足、ntfy→邮件降级、投递记录，以及每日上限的计数口径。"""
+"""通知通道：正文自足、ntfy→邮件降级、投递记录，以及无每日上限的投递幂等口径。"""
 from __future__ import annotations
 
 import pytest
@@ -223,7 +223,7 @@ def test_test_notification_does_not_consume_quota(local_settings):
         conn.close()
 
 
-# --- 每日上限 -------------------------------------------------------------
+# --- 推送投递与幂等（ADR 0024：无每日上限） -------------------------------
 
 
 class CountingNotifier:
@@ -259,25 +259,9 @@ def seed_pending(local_settings, count: int, trade_date: str = "2026-06-11") -> 
         conn.close()
 
 
-def test_daily_limit_skips_excess_alerts(local_settings):
-    save_config(local_settings, ntfy_topic="topic", daily_limit=2)
-    seed_pending(local_settings, 5)
-    notifier = CountingNotifier()
-
-    conn = meta_db.connect(local_settings.meta_dir, local_settings.timezone)
-    try:
-        summary = rule_eval._push_pending(conn, local_settings, "2026-06-11", notifier)
-    finally:
-        conn.close()
-
-    assert len(notifier.sent) == 2
-    assert summary["attempted"] == 2
-    assert summary["succeeded"] == 2
-    assert summary["skipped"] == 3
-
-
-def test_limit_disabled_sends_everything(local_settings):
-    save_config(local_settings, ntfy_topic="topic", daily_limit=2, limit_enabled=False)
+def test_no_daily_cap_sends_all_pending_even_with_legacy_limit_row(local_settings):
+    """库中遗留 daily_limit=2 / limit_enabled=1 也不再拦截推送（ADR 0024）。"""
+    save_config(local_settings, ntfy_topic="topic", daily_limit=2, limit_enabled=True)
     seed_pending(local_settings, 5)
     notifier = CountingNotifier()
 
@@ -288,17 +272,22 @@ def test_limit_disabled_sends_everything(local_settings):
         conn.close()
 
     assert len(notifier.sent) == 5
+    assert summary["attempted"] == 5
+    assert summary["succeeded"] == 5
     assert summary["skipped"] == 0
 
 
-def test_rerun_after_partial_failure_does_not_double_count(local_settings):
-    """已尝试过的预警重跑时不再占用新额度（同一交易日、同一条预警）。"""
+def test_rerun_retries_failed_without_cap_and_skips_already_pushed(local_settings):
+    """失败后重跑全部重试且不受条数限制；已成功 pushed_at 的不重复推送。"""
     save_config(local_settings, ntfy_topic="topic", daily_limit=2)
-    seed_pending(local_settings, 3, trade_date="2026-06-11")
+    seed_pending(local_settings, 5, trade_date="2026-06-11")
     conn = meta_db.connect(local_settings.meta_dir, local_settings.timezone)
     try:
-        # 前两条已经尝试过但失败（没有 pushed_at），额度已用满
-        for row in rule_store.pending_alerts(conn, "2026-06-11")[:2]:
+        # 两条已推送成功（有 pushed_at），两条已尝试但失败（无 pushed_at），一条未尝试
+        rows = rule_store.pending_alerts(conn, "2026-06-11")
+        for row in rows[:2]:
+            rule_store.mark_pushed(conn, int(row["id"]), channel="ntfy", timezone=local_settings.timezone)
+        for row in rows[2:4]:
             notify_store.log_attempt(
                 conn,
                 event_id=int(row["id"]),
@@ -313,9 +302,10 @@ def test_rerun_after_partial_failure_does_not_double_count(local_settings):
     finally:
         conn.close()
 
-    # 已尝试过的两条允许重试，第三条因额度已满被跳过
-    assert len(notifier.sent) == 2
-    assert summary["skipped"] == 1
+    # 只剩 3 条未推送的会被投递，无额度截断
+    assert len(notifier.sent) == 3
+    assert summary["attempted"] == 3
+    assert summary["skipped"] == 0
 
 
 # --- 设置接口 -------------------------------------------------------------
@@ -344,7 +334,8 @@ def test_read_config_masks_credentials(local_settings):
     assert data["smtpPasswordConfigured"] is True
     assert data["ntfyTopic"] == "topic-abc"  # 主题名要给手机端订阅用，不能藏
     assert data["configured"] is True
-    assert data["usage"]["limit"] == 50
+    assert "limit" not in data["usage"]
+    assert "dailyLimit" not in data and "limitEnabled" not in data
 
 
 def test_update_saves_and_keeps_untouched_fields(local_settings):
@@ -355,12 +346,26 @@ def test_update_saves_and_keeps_untouched_fields(local_settings):
     )
 
     data = client.put(
-        "/api/v1/settings/notification", json={"dailyLimit": 30}
+        "/api/v1/settings/notification", json={"smtpHost": "smtp.example.com"}
     ).json()["data"]
 
-    assert data["dailyLimit"] == 30
+    assert data["smtpHost"] == "smtp.example.com"
     assert data["ntfyTopic"] == "topic-abc"
     assert data["smtpPasswordConfigured"] is True
+
+
+def test_legacy_daily_limit_fields_are_ignored(local_settings):
+    """旧客户端传 dailyLimit/limitEnabled 不会报错，也不会触发任何限流。"""
+    client = make_client(local_settings)
+    response = client.put(
+        "/api/v1/settings/notification",
+        json={"ntfyTopic": "topic-abc", "dailyLimit": 1, "limitEnabled": True},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert "dailyLimit" not in data and "limitEnabled" not in data
+    assert "limit" not in data["usage"]
 
 
 def test_update_with_empty_string_clears_field(local_settings):
@@ -380,8 +385,6 @@ def test_update_with_empty_string_clears_field(local_settings):
         {"emailTo": "not-an-email"},
         {"smtpPort": 0},
         {"smtpPort": 70000},
-        {"dailyLimit": 0},
-        {"dailyLimit": 1001},
     ],
 )
 def test_invalid_config_is_400(local_settings, payload):
@@ -433,7 +436,7 @@ def test_blank_ntfy_server_falls_back_to_default(local_settings):
 
 
 def test_usage_follows_latest_attempt_date(local_settings):
-    """上限按交易日计，用量展示也要用交易日，而不是打开设置页那天的自然日。"""
+    """用量按交易日展示，用最近投递的交易日而不是打开设置页那天的自然日。"""
     save_config(local_settings, ntfy_topic="topic")
     conn = meta_db.connect(local_settings.meta_dir, local_settings.timezone)
     try:

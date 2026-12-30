@@ -11,9 +11,7 @@ from app.services.notify import AlertNotifier, build_test_alert
 from app.storage import notify_store
 from app.storage.meta_db import connect, now_iso
 
-MAX_DAILY_LIMIT = 1000
-
-# 前端 camelCase → 库字段
+# 前端 camelCase → 库字段（dailyLimit / limitEnabled 已随 ADR 0024 废弃，不再映射）
 FIELD_MAP = {
     "ntfyServer": "ntfy_server",
     "ntfyTopic": "ntfy_topic",
@@ -24,8 +22,6 @@ FIELD_MAP = {
     "smtpUser": "smtp_user",
     "smtpPassword": "smtp_password",
     "smtpStarttls": "smtp_starttls",
-    "dailyLimit": "daily_limit",
-    "limitEnabled": "limit_enabled",
 }
 
 STRING_FIELDS = ("ntfy_server", "ntfy_topic", "ntfy_token", "email_to", "smtp_host", "smtp_user", "smtp_password")
@@ -61,7 +57,7 @@ def update_config(settings: Settings, updates: dict) -> dict:
 
 
 def test_notification(settings: Settings) -> dict:
-    """发一条测试通知，返回实际走的通道与错误摘要。不占每日额度。"""
+    """发一条测试通知，返回实际走的通道与错误摘要（直接投递，不写预警投递日志）。"""
     notifier = AlertNotifier(settings)
     if not notifier.configured:
         return {"ok": False, "channel": None, "error": "尚未配置任何通知通道"}
@@ -128,18 +124,14 @@ def _validate(updates: dict) -> None:
     if port is not None and not 1 <= int(port) <= 65535:
         raise NotifyConfigError(f"SMTP 端口非法：{port}，应在 1-65535 之间")
 
-    limit = updates.get("daily_limit")
-    if limit is not None and not 1 <= int(limit) <= MAX_DAILY_LIMIT:
-        raise NotifyConfigError(f"每日上限应在 1-{MAX_DAILY_LIMIT} 之间，当前为 {limit}")
 
 
 def _usage(conn, settings: Settings, config: notify_store.NotificationConfig) -> dict:
-    """当日用量。上限按交易日计，所以展示的也必须是交易日而不是自然日。"""
+    """投递概览用量。按交易日统计，展示的是最近有投递记录的交易日而不是自然日。"""
     trade_date = notify_store.latest_attempt_date(conn) or now_iso(settings.timezone)[:10]
     return {
         "date": trade_date,
         "attempted": len(notify_store.attempted_ids(conn, trade_date)),
-        "limit": config.effective_limit(),
     }
 
 
@@ -154,8 +146,6 @@ def _public(config: notify_store.NotificationConfig, usage: dict) -> dict:
         "smtpUser": config.smtp_user,
         "smtpPasswordConfigured": bool(config.smtp_password),
         "smtpStarttls": config.smtp_starttls,
-        "dailyLimit": config.daily_limit,
-        "limitEnabled": config.limit_enabled,
         "configured": config.configured,
         "ntfyReady": config.ntfy_ready,
         "emailReady": config.email_ready,

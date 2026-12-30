@@ -29,8 +29,6 @@ const form = reactive({
   smtpUser: '',
   smtpPassword: '',
   smtpStarttls: true,
-  dailyLimit: 50,
-  limitEnabled: true,
 })
 
 const logs = ref([])
@@ -47,8 +45,7 @@ const testResult = ref(null)
 const usage = computed(() => config.value?.usage || null)
 const usageText = computed(() => {
   if (!usage.value) return '—'
-  const limit = usage.value.limit
-  return limit === null ? `${usage.value.attempted} 条（未启用上限）` : `${usage.value.attempted} / ${limit} 条`
+  return `${usage.value.attempted} 条`
 })
 
 function fill(data) {
@@ -59,8 +56,6 @@ function fill(data) {
   form.smtpPort = data.smtpPort ?? ''
   form.smtpUser = data.smtpUser || ''
   form.smtpStarttls = Boolean(data.smtpStarttls)
-  form.dailyLimit = data.dailyLimit ?? 50
-  form.limitEnabled = Boolean(data.limitEnabled)
   // 凭据不回显：输入框留空表示保留原值
   form.ntfyToken = ''
   form.smtpPassword = ''
@@ -103,8 +98,6 @@ function payload() {
     smtpUser: form.smtpUser,
     smtpPort: form.smtpPort === '' ? null : Number(form.smtpPort),
     smtpStarttls: form.smtpStarttls,
-    dailyLimit: Number(form.dailyLimit),
-    limitEnabled: form.limitEnabled,
   }
   if (form.ntfyToken) body.ntfyToken = form.ntfyToken
   if (form.smtpPassword) body.smtpPassword = form.smtpPassword
@@ -304,32 +297,6 @@ onMounted(load)
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>每日推送上限</CardTitle>
-            <CardDescription>按交易日计「尝试投递的条数」：成功、降级、失败都占一次额度。</CardDescription>
-          </CardHeader>
-          <CardContent class="space-y-4">
-            <label class="flex items-center gap-2 text-sm">
-              <input v-model="form.limitEnabled" type="checkbox" class="h-4 w-4 rounded border-input" />
-              启用上限
-            </label>
-            <div class="flex items-end gap-3">
-              <div class="w-32">
-                <label class="mb-1 block text-xs text-muted-foreground" for="daily-limit">每日最多</label>
-                <Input
-                  id="daily-limit"
-                  type="number"
-                  :value="form.dailyLimit"
-                  :disabled="!form.limitEnabled"
-                  @input="form.dailyLimit = $event.target.value"
-                />
-              </div>
-              <p class="pb-2 text-xs text-muted-foreground">超出的预警只入库，不上手机；在预警列表里照常能翻到。</p>
-            </div>
-          </CardContent>
-        </Card>
-
         <div class="flex flex-wrap items-center gap-3">
           <Button :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存设置' }}</Button>
           <Button variant="outline" :disabled="testing" @click="sendTest">
@@ -357,8 +324,8 @@ onMounted(load)
       <div class="space-y-4">
         <Card>
           <CardHeader>
-            <CardTitle>当日用量</CardTitle>
-            <CardDescription>按交易日统计，与上限口径一致。</CardDescription>
+            <CardTitle>投递概览</CardTitle>
+            <CardDescription>按交易日统计已尝试投递的预警条数，不设每日上限。</CardDescription>
           </CardHeader>
           <CardContent class="space-y-2 text-sm">
             <div class="flex items-center justify-between">
