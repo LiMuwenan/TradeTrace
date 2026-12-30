@@ -29,19 +29,19 @@ blocked_by: [01]    # 其他 ticket 的 id，空数组表示无前置
 
 | Skill | 行为 |
 |---|---|
-| `zh-to-spec` | 把访谈结论写成 spec（放在 `<project>/docs/specs/`） |
-| `zh-to-tickets` | 按 spec 拆分，写入 `.scratch/<feature>/` |
-| `zh-implement` | 读取 ticket，只做 `status: todo` 且 `blocked_by` 全部 done 的条目 |
-| `zh-implement-spec` | 把 tickets 当 task graph，在可执行 frontier 上并行 |
+| `to-spec` | 把访谈结论写成 spec（放在 `<project>/docs/specs/`） |
+| `to-tickets` | 按 spec 拆分，写入 `.scratch/<feature>/` |
+| `implement` | 读取 ticket，只做 `status: todo` 且 `blocked_by` 全部 done 的条目 |
+| `implement-spec` | 把 tickets 当 task graph，在可执行 frontier 上并行 |
 
-## 实现票（zh-to-tickets）
+## 实现票（to-tickets）
 
-`zh-to-tickets` 的产物与 wayfinder 的决策票分开存放，避免编号冲突：
+`to-tickets` 的产物与 wayfinder 的决策票分开存放，避免编号冲突：
 
 - 位置：`.scratch/<feature>/issues/<NN>-<slug>.md`，一个 ticket 一个文件。
 - 决策 map 与决策票留在 `.scratch/<feature>/` 根目录；实现票只放 `issues/` 子目录。
 - 每个文件写 `Blocked by`（number/title）与 `Status: ready-for-agent`，验收标准用 checklist。
-- `zh-implement` 按 blockers-first 处理；不要把决策票与实现票混在同一层。
+- `implement` 按 blockers-first 处理；不要把决策票与实现票混在同一层。
 
 ## 规则
 
@@ -51,10 +51,10 @@ blocked_by: [01]    # 其他 ticket 的 id，空数组表示无前置
 
 ## Wayfinding 操作
 
-本仓库没有 GitHub/GitLab 的原生 blocking 与 child issue 关系，`zh-wayfinder` 用 local markdown 表达：
+本仓库没有 GitHub/GitLab 的原生 blocking 与 child issue 关系，`wayfinder` 用 local markdown 表达：
 
 - **map**：`.scratch/<feature>/00-map.md`，frontmatter `type: map`。
 - **child tickets**：同目录 `NN-<slug>.md`，frontmatter `type: grilling|research|prototype|task`，`blocked_by` 表达 blocking。
 - **frontier**：`status: todo` 且 `blocked_by` 全部 `done` 的 ticket；`status: doing` 表示已被某个 session claim。
 - **research 产物**：`.scratch/<feature>/research/<slug>.md`，由 ticket 链接；不推送 branch，也不另建 issue。
-- **map 完成**：所有 ticket 关闭后，交给 `zh-to-spec` 产出 `<project>/docs/specs/`，spec 才是实现入口。
+- **map 完成**：所有 ticket 关闭后，交给 `to-spec` 产出 `<project>/docs/specs/`，spec 才是实现入口。

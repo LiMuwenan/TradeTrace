@@ -25,6 +25,7 @@ blocked_by: []
 - 本仓库 tracker 是 local markdown：map = 本文件；child ticket = 同目录 `NN-*.md`；`blocked_by` 表达 blocking；`status: doing` 即 claim。
 - 每个 session 最多解决一个 ticket（research 除外）；解决后把答案写进 ticket 的 `## Resolution`，`status` 改成 `done`，并在本 map 的 Decisions so far 加一行。
 - research 产物写到 `.scratch/trade-plan/research/`，由 ticket 链接，不推送 branch。
+- 交叉引用（2026-12-30 补）：通用组合回测口径与自研引擎契约已由 `.scratch/quant-platform/` 地图（05、04 票）及 ADR 0022、ADR 0023、ADR 0024 定稿；交易计划回测若需复用撮合内核，可把交易计划规则编译为目标持仓表交给其 L5 引擎（broker/ledger/analytics），不另立成本/涨跌停口径。
 
 ## Decisions so far
 
