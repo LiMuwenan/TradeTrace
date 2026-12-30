@@ -480,51 +480,89 @@ def test_fifo_closed_lots_partial_closes_fees_and_open_positions():
     lot1 = Decimal("10000.00") + Decimal("5")
     lot2 = Decimal("6000.00") + Decimal("3")
     lot_b = Decimal("4000.00") + Decimal("2")
-    lot_c = Decimal("1500.00") + Decimal("1")
     net_sell1 = Decimal("6600.00") - Decimal("6.60")
     net_sell2 = Decimal("11700.00") - Decimal("11.70")
     net_b = Decimal("3600.00") - Decimal("3.60")
-    net_c = Decimal("600.00") - Decimal("0.60")
 
-    f1_buy = lot1 * 600 / 1000
-    f1 = (net_sell1 - f1_buy) / f1_buy
-    f2_buy = lot1 * 400 / 1000
-    f2 = (net_sell2 * 400 / 900 - f2_buy) / f2_buy
-    f3_buy = lot2
-    f3 = (net_sell2 * 500 / 900 - f3_buy) / f3_buy
+    # spec §8：已平仓片段只在买入批次被全部平掉时记录（一笔卖出可部分平掉买入批次，剩余留待后续）
+    # 批次 1（1000 股）：d4 卖 600 未闭合，d6 再卖 400 后全部闭合 → 1 个片段，回款为两次卖单分摊之和
+    f1_proceeds = net_sell1 + net_sell2 * 400 / 900
+    f1 = (f1_proceeds - lot1) / lot1
+    # 批次 2（500 股）：d6 卖单的其余 500 股一次闭合
+    f2 = (net_sell2 * 500 / 900 - lot2) / lot2
+    # B（200 股）：d8 一次闭合 → 亏损片段
     f4 = (net_b - lot_b) / lot_b
-    f5_buy = lot_c * 100 / 300
-    f5 = (net_c - f5_buy) / f5_buy
 
-    # 5 个已平仓片段：批次 1 被两次卖出拆成 600/400 两段，批次 2 整段，B 亏损，C 部分平仓
-    assert full.closed_lot_count == 5
-    assert full.win_rate == pytest.approx(4 / 5)
-    avg_win = (f1 + f2 + f3 + f5) / 4
+    # 3 个已平仓片段：A 批次 1（跨 d4/d6 闭合）、A 批次 2、B；C 只部分卖出 100/300 股不计片段
+    assert full.closed_lot_count == 3
+    assert full.win_rate == pytest.approx(2 / 3)
+    avg_win = (f1 + f2) / 2
     assert full.profit_loss_ratio == pytest.approx(float(avg_win / abs(f4)), rel=1e-9)
-    # 持有交易日：4-1=3，6-1=5，6-2=4，8-3=5，9-7=2
-    assert full.avg_holding_days == pytest.approx((3 + 5 + 4 + 5 + 2) / 5)
+    # 持有交易日按闭合卖单日计：6-1=5（批次 1），6-2=4（批次 2），8-3=5（B）
+    assert full.avg_holding_days == pytest.approx((5 + 4 + 5) / 3)
     # C 还剩 200 股未平仓 → 1 个未平仓标的；A、B 均已清空
     assert full.open_position_count == 1
     # 执行日 = 9 个有订单的日期（含 d5 拒单）
     assert full.rebalance_executions == 9
     assert (full.filled_orders, full.partial_orders, full.rejected_orders) == (7, 1, 1)
 
-    # 样本内 idx0..4（cut=5）：只有 d1 买 A、d4 卖 A 600 → 1 段已平仓；d2、d3 买入批次未平
+    # 样本内 idx0..4（cut=5）：d4 只部分平掉批次 1（600/1000），没有任何批次闭合 → 0 个已平仓片段
     inner = summary.in_sample
-    assert inner.closed_lot_count == 1
-    assert inner.win_rate == 1.0
-    assert inner.profit_loss_ratio is None  # 没有亏损片段
-    assert inner.avg_holding_days == pytest.approx(3.0)
+    assert inner.closed_lot_count == 0
+    assert inner.win_rate is None
+    assert inner.profit_loss_ratio is None
+    assert inner.avg_holding_days is None
     # A（批次1余 400 + 批次2 500）与 B 均未平仓 → 2 个标的
     assert inner.open_position_count == 2
 
-    # 样本外 idx5..9：段内买入只有 C；d6 卖 A、d8 卖 B 没有段内买入批次可配对（忽略）
+    # 样本外 idx5..9：段内买入只有 C，d9 只部分卖出 100/300 股未闭合 → 0 个已平仓片段；
+    # d6 卖 A、d8 卖 B 没有段内买入批次可配对（忽略）
     outer = summary.out_of_sample
-    assert outer.closed_lot_count == 1
-    assert outer.win_rate == 1.0
+    assert outer.closed_lot_count == 0
+    assert outer.win_rate is None
     assert outer.profit_loss_ratio is None
-    assert outer.avg_holding_days == pytest.approx(2.0)
+    assert outer.avg_holding_days is None
     assert outer.open_position_count == 1
+
+
+def test_partial_close_keeps_lot_open_until_fully_closed_and_aggregates_proceeds():
+    dates = make_dates(4)
+    snapshots = [snap(day, "100000", "50000") for day in dates]
+    orders = [
+        # 买入批次：300 股 @10，费用 1 → 总成本 3001
+        make_order(dates[0], SH, "buy", filled=300, price=10, commission=1),
+        # 第一次卖 100 股 @12（盈利）：只部分平掉批次，不产生已平仓片段
+        make_order(
+            dates[1],
+            SH,
+            "sell",
+            filled=100,
+            price=12,
+            gross="1200",
+            commission="0.30",
+            stamp_duty="0.30",
+            status="partial",
+            requested=300,
+        ),
+        # 第二次卖余下 200 股 @8：批次全部闭合，按两次卖单合计净回款算整段盈亏（合计为亏损）
+        make_order(dates[2], SH, "sell", filled=200, price=8, commission="0.50", stamp_duty="0.50"),
+    ]
+
+    partial_only = analyze_backtest(snapshots, orders[:2])
+    assert partial_only.full.closed_lot_count == 0
+    assert partial_only.full.win_rate is None
+    assert partial_only.full.profit_loss_ratio is None
+    assert partial_only.full.avg_holding_days is None
+    assert partial_only.full.open_position_count == 1
+
+    full = analyze_backtest(snapshots, orders).full
+    # 合计净回款 = (1200 − 0.60) + (1600 − 1.00) = 2798.40 < 3001 → 整段亏损
+    assert full.closed_lot_count == 1
+    assert full.win_rate == 0.0
+    assert full.profit_loss_ratio is None
+    # 持有交易日按闭合批次的那笔卖出日（idx2）与买入日（idx0）之差计
+    assert full.avg_holding_days == pytest.approx(2.0)
+    assert full.open_position_count == 0
 
 
 def test_all_closed_lots_losing_gives_zero_win_rate_and_no_profit_loss_ratio():

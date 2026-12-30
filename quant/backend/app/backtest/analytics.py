@@ -28,13 +28,15 @@
   执行日为全区间首日时取初始本金 ``C0``；``年换手率 = Σ(单边成交额 / 调仓前总权益) × 244 / max(m, 1)``，
   平均每次调仓换手率 = 上述比值之和 / 调仓执行次数（无执行日时为 ``None``）。
 - 胜率、盈亏比、平均持有天数：按标的把段内买入成交建成 FIFO 批次，卖出成交按 FIFO
-  与买入批次配对，**每一段配对（买入批次被部分或全部卖出）记一个已平仓片段**；
-  买入费用按配对股数占比分摊进成本，卖出费用按配对股数占比从回款扣减；片段收益率 =
-  ``(卖出净回款 − 分摊买入成本) / 分摊买入成本``；持有天数 = 卖出执行日与买入执行日之间的
-  库内交易日序号差（即快照索引差）。胜率 = 盈利片段数（利润 > 0）/ 已平仓片段数；
-  盈亏比 = 平均盈利片段收益率 / |平均亏损片段收益率|（无盈利或无亏损片段为 ``None``）；
-  平均持有天数 = 已平仓片段持有天数均值；无已平仓片段时胜率、盈亏比、平均持有天数均为 ``None``。
-  未平仓持仓数 ``open_position_count`` = 段末仍有未配对买入批次的标的数量；
+  与买入批次配对；**只有买入批次被全部卖完（全部闭合）时才记一个已平仓片段**，卖出只
+  部分匹配时减少该批次剩余股数并累计净回款、不单独记片段；买入费用随批次全额计入成本，
+  卖出费用按配对股数占比（等价于按成交额比例）从回款扣减；片段收益率 =
+  ``(该批次累计卖出净回款 − 买入批次总成本) / 买入批次总成本``；持有天数 = 闭合该批次的
+  卖出执行日与对应买入执行日之间的库内交易日序号差（即快照索引差）。胜率 = 盈利片段数
+  （利润 > 0）/ 已平仓片段数；盈亏比 = 平均盈利片段收益率 / |平均亏损片段收益率|
+  （无盈利或无亏损片段为 ``None``）；平均持有天数 = 已平仓片段持有天数均值；无已平仓片段时
+  胜率、盈亏比、平均持有天数均为 ``None``。
+  未平仓持仓数 ``open_position_count`` = 段末仍有未配对/未闭合买入批次的标的数量；
   段内卖出的股数超过段内买入批次的部分（对应段前持仓）不参与配对。
 - 平均现金占比 = ``mean(cash_t / E_t)``（小数）；``cash_residual_events`` = 段内
   ``status='rejected'`` 且原因为 ``lot_rounding`` 或 ``insufficient_cash`` 的订单数；
@@ -234,17 +236,18 @@ _EMPTY_SEGMENT = SegmentStats(
 
 @dataclass
 class _BuyLot:
-    """FIFO 买入批次：原始股数、含买入费用的总成本与买入执行日在快照中的序号。"""
+    """FIFO 买入批次：原始股数、含买入费用的总成本、买入执行日序号与累计卖出净回款。"""
 
     filled_shares: Decimal
     total_cost: Decimal
     buy_index: int
     remaining: Decimal
+    net_proceeds: Decimal = _ZERO
 
 
 @dataclass(frozen=True)
 class _Fragment:
-    """一个已平仓片段：FIFO 配对的一段卖出与买入批次切片。"""
+    """一个已平仓片段：FIFO 买入批次被全部卖完后的整段盈亏。"""
 
     profit: Decimal
     return_rate: Decimal
@@ -343,16 +346,21 @@ def _fragment_metrics(
             while remaining > 0 and queue:
                 lot = queue[0]
                 matched = remaining if remaining < lot.remaining else lot.remaining
-                buy_cost = lot.total_cost * matched / lot.filled_shares
-                proceeds = net_total * matched / quantity
-                profit = proceeds - buy_cost
-                rate = profit / buy_cost if buy_cost > 0 else _ZERO
-                fragments.append(
-                    _Fragment(profit=profit, return_rate=rate, holding_days=exec_index - lot.buy_index)
-                )
+                # 费用按配对股数占比分摊（单笔卖单同一成交价，等价于按成交额比例分摊）
+                lot.net_proceeds += net_total * matched / quantity
                 lot.remaining -= matched
                 remaining -= matched
                 if lot.remaining <= 0:
+                    # 只有买入批次被全部卖完（闭合）才记为已平仓片段
+                    profit = lot.net_proceeds - lot.total_cost
+                    rate = profit / lot.total_cost if lot.total_cost > 0 else _ZERO
+                    fragments.append(
+                        _Fragment(
+                            profit=profit,
+                            return_rate=rate,
+                            holding_days=exec_index - lot.buy_index,
+                        )
+                    )
                     queue.popleft()
     open_positions = sum(1 for queue in lots_by_code.values() if queue)
     return fragments, open_positions
