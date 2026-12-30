@@ -509,6 +509,63 @@ def test_t_plus_one_partial_sell_fills_sellable_part_and_marks_partial():
     assert snap.positions[0].shares == Decimal("600")
 
 
+def test_forced_exit_sell_is_limited_by_t_plus_one_and_releases_next_day():
+    # 模拟当日已买入 600 股（当日不可卖）：开盘前可卖仅 400 股
+    bars_d1 = make_bars({D1: {SH: bar(10, 10, preclose=10)}})
+    bars_d2 = make_bars({D2: {SH: bar(10, 10, preclose=10)}})
+    params = zero_cost_params()
+    portfolio = Portfolio(
+        cash=Decimal("0"),
+        holdings={
+            SH: Holding(
+                shares=Decimal("1000"),
+                shares_adj=Decimal("1000"),
+                sellable_shares=Decimal("400"),
+            )
+        },
+        forced_exit_codes={SH},
+    )
+
+    orders, _ = execute_day(
+        trade_date=D1, bars=bars_d1, portfolio=portfolio, params=params, prev_trade_date=D0
+    )
+    assert len(orders) == 1
+    assert orders[0].force_sell is True
+    assert orders[0].side == "sell"
+    assert orders[0].status == "partial"
+    assert orders[0].reason == "t_plus_one"
+    assert orders[0].filled_shares == Decimal("400")
+    assert portfolio.holdings[SH].shares == Decimal("600")
+    # 收盘后：当日买入/未卖出的 600 股在下一交易日开盘转为可卖
+    assert portfolio.holdings[SH].sellable_shares == Decimal("600")
+
+    orders, snap = execute_day(
+        trade_date=D2, bars=bars_d2, portfolio=portfolio, params=params, prev_trade_date=D1
+    )
+    assert orders[0].status == "filled"
+    assert orders[0].filled_shares == Decimal("600")
+    assert snap.positions == ()
+
+
+def test_execute_day_sets_sellable_shares_to_closing_shares_for_next_day():
+    bars_d1 = make_bars({D1: {SH: bar(10, 10, preclose=10)}})
+    portfolio = Portfolio(cash=Decimal("100000"))
+
+    execute_day(
+        trade_date=D1,
+        bars=bars_d1,
+        portfolio=portfolio,
+        params=zero_cost_params(),
+        target={SH: 1.0},
+        signal_date=D0,
+    )
+
+    holding = portfolio.holdings[SH]
+    assert holding.shares == Decimal("10000")
+    # 不再用 None 表示「全部可卖」，显式维护为收盘股数（次日开盘可卖）
+    assert holding.sellable_shares == Decimal("10000")
+
+
 def test_buy_capacity_truncates_to_lots_and_marks_partial():
     bars = make_bars(
         {

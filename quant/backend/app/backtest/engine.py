@@ -191,8 +191,9 @@ class Holding:
     ``shares`` 与 ``shares_adj`` 为双轨股数：买入/卖出同步增减，除权日同步按复权因子比例缩放
     （现金分红送转按再投资近似），两者保持 1:1；``shares`` 用于整手与容量约束，
     ``shares_adj`` 用于收盘市值估值。
-    ``sellable_shares`` 只在单日执行内部使用：None 表示当日开盘持有的全部股数均可卖；
-    显式给值用于表达「当日买入不可卖」（T+1）。
+    ``sellable_shares`` 为当日开盘前已持有的可卖股数（T+1）：引擎在收盘后把它更新为
+    当日收盘持仓股数（即次日开盘可卖）；显式给 0 表示当日买入股数尚不可卖，None 视为
+    开盘全部持仓可卖（低层调用兼容口径）。
     """
 
     shares: Decimal
@@ -494,6 +495,8 @@ def _execute_sell(
 
     holding.shares -= qty
     holding.shares_adj -= qty
+    if holding.sellable_shares is not None:
+        holding.sellable_shares = max(_ZERO, holding.sellable_shares - qty)
     portfolio.cash += turnover - commission - stamp - transfer
     if holding.shares <= 0:
         del portfolio.holdings[code]
@@ -573,14 +576,17 @@ def _execute_buy(
     portfolio.cash -= turnover + commission + stamp + transfer
     holding = portfolio.holdings.get(code)
     if holding is None:
+        # 当日买入的股数当日不可卖（T+1），sellable_shares 记 0，收盘后才转为可卖
         portfolio.holdings[code] = Holding(
             shares=qty,
             shares_adj=qty,
+            sellable_shares=_ZERO,
             last_back_factor=bar.back_factor,
         )
     else:
         holding.shares += qty
         holding.shares_adj += qty
+        # 当日买入不增加当日可卖股数（sellable_shares 保持开盘前口径）
         if holding.last_back_factor is None:
             holding.last_back_factor = bar.back_factor
 
@@ -642,6 +648,11 @@ def execute_day(
             if holding.sellable_shares is not None:
                 holding.sellable_shares = holding.sellable_shares * back_factor / ratio_den
             holding.last_back_factor = back_factor
+
+    # 低层调用兼容：未显式给出 sellable_shares 时，视为开盘前全部持仓可卖
+    for holding in portfolio.holdings.values():
+        if holding.sellable_shares is None:
+            holding.sellable_shares = holding.shares
 
     norm_target: dict[str, Decimal] | None = None
     if target is not None:
@@ -793,9 +804,9 @@ def execute_day(
         if bar is not None and bar.is_st:
             portfolio.forced_exit_codes.add(code)
 
-    # 当日买入部分次日才可卖：清除单日内的可卖覆盖，次日起按全部持仓可卖处理
+    # 当日买入部分次日才可卖：收盘后把次日开盘可卖股数更新为当日收盘持仓股数
     for holding in portfolio.holdings.values():
-        holding.sellable_shares = None
+        holding.sellable_shares = holding.shares
 
     return orders, snapshot
 
