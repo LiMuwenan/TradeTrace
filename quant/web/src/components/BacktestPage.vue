@@ -1066,7 +1066,7 @@ onBeforeUnmount(() => {
                     :disabled="detailLoading && selectedId === item.id"
                     @click="selectRun(item.id)"
                   >
-                    {{ selectedId === item.id ? '查看中' : '查看' }}
+                    {{ detailLoading && selectedId === item.id ? '加载中…' : '查看' }}
                   </Button>
                 </td>
               </tr>
