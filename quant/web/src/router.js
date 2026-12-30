@@ -13,8 +13,9 @@ import ReportsPage from './components/ReportsPage.vue'
 import ReportDetailPage from './components/ReportDetailPage.vue'
 import PipelineRunsPage from './components/PipelineRunsPage.vue'
 
-// 图表库体积大，详情页按需加载，不拖慢首屏
+// 图表库体积大，详情页与回测页按需加载，不拖慢首屏
 const StockDetailPage = () => import('./components/StockDetailPage.vue')
+const BacktestPage = () => import('./components/BacktestPage.vue')
 
 /**
  * 路由而不是 ref 切 view：预警详情需要能刷新保持、能直接开链接（07 票备注）。
@@ -26,6 +27,7 @@ const routes = [
   { path: '/alerts/:id(\\d+)', name: 'alert-detail', component: AlertDetailPage, props: true },
   { path: '/rules', name: 'rules', component: RulesPage },
   { path: '/screen', name: 'screen', component: ScreeningPage },
+  { path: '/backtest', name: 'backtest', component: BacktestPage },
   { path: '/ma', name: 'ma-positions', component: MaPositionsPage },
   { path: '/industry', name: 'industry-heat', component: IndustryHeatPage },
   // 二级下钻（03 号票）：独立路由而不是就地展开，这样「半导体今天怎么样」能刷新、能分享

@@ -290,3 +290,49 @@ export function runPipeline(date, catchUp = false) {
     body: JSON.stringify({ date, catchUp }),
   })
 }
+
+// --- 策略回测（08 号票）---------------------------------------------------
+
+/** 策略与版本列表（versions 按版本号降序）；S1 只读，不提供编辑入口。 */
+export function fetchStrategies() {
+  return request('/strategies')
+}
+
+/** 某个策略版本的完整配置快照（只读展示配置摘要用）。 */
+export function fetchStrategyVersion(versionId) {
+  return request(`/strategy-versions/${encodeURIComponent(versionId)}`)
+}
+
+/** 指数目录：回测基准下拉的候选项（代码 + 中文名）。 */
+export function fetchIndices() {
+  return request('/indices')
+}
+
+/** 提交回测：立即返回 `{runId, status}`，后台执行；参数错误抛 ApiError（400/404）。 */
+export function submitBacktest(payload) {
+  return request('/backtests', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** 回测记录分页列表（最新在前）；done 项附带标量摘要。 */
+export function fetchBacktests({ page = 1, pageSize = 10 } = {}) {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+  return request(`/backtests?${params.toString()}`)
+}
+
+/** 单次回测详情：done 时含完整 summary、逐日净值 navSeries 与 boundaries。 */
+export function fetchBacktest(runId) {
+  return request(`/backtests/${encodeURIComponent(runId)}`)
+}
+
+/** 某次回测的订单明细：status 为 all / filled / partial / rejected，分页。 */
+export function fetchBacktestOrders(runId, { status = 'all', page = 1, pageSize = 20 } = {}) {
+  const params = new URLSearchParams({
+    status,
+    page: String(page),
+    pageSize: String(pageSize),
+  })
+  return request(`/backtests/${encodeURIComponent(runId)}/orders?${params.toString()}`)
+}

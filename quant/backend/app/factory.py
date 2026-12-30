@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
-from app.api import alerts, backtests, data, glossary, health, industries, industry_import, ma_positions, pipeline, reports, rules, screenings, settings as settings_api, stocks, strategies, watchlist
+from app.api import alerts, backtests, data, glossary, health, indices, industries, industry_import, ma_positions, pipeline, reports, rules, screenings, settings as settings_api, stocks, strategies, watchlist
 from app.config import PROJECT_ROOT, Settings, load_settings
 from app.schemas import fail
 from app.services import pipeline as pipeline_service
@@ -107,6 +107,7 @@ def create_app(
     app.include_router(glossary.router, prefix=API_PREFIX)
     app.include_router(screenings.router, prefix=API_PREFIX)
     app.include_router(strategies.router, prefix=API_PREFIX)
+    app.include_router(indices.router, prefix=API_PREFIX)
     app.include_router(backtests.router, prefix=API_PREFIX)
     app.include_router(alerts.router, prefix=API_PREFIX)
     app.include_router(reports.router, prefix=API_PREFIX)
