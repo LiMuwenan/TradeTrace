@@ -51,6 +51,7 @@ import {
   reasonLabel,
   runStatusOf,
 } from '../lib/backtest'
+import { cssColor } from '../lib/chartColors'
 import { formatPrice, quoteClass } from '../lib/format'
 import { cn } from '../lib/utils'
 import AppShell from './AppShell.vue'
@@ -522,12 +523,6 @@ const metricCards = computed(() => {
 const chartEl = ref(null)
 let chart = null
 
-/** 图表是 canvas 绘制，不认 CSS 变量，只能把 token 的值读出来再拼成颜色。 */
-function cssColor(name, fallback) {
-  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return raw ? `hsl(${raw.replace(/\s+/g, ', ')})` : fallback
-}
-
 function renderChart() {
   if (!detail.value || detail.value.status !== 'done') return
   const series = detail.value.navSeries
@@ -539,13 +534,13 @@ function renderChart() {
   if (!chart) chart = echarts.init(chartEl.value)
 
   const colors = {
-    strategy: cssColor('--brand', '#5b5bd6'),
-    benchmark: cssColor('--warning', '#c77a10'),
-    gross: cssColor('--muted-foreground', '#6b7280'),
-    muted: cssColor('--muted-foreground', '#6b7280'),
-    border: cssColor('--border', '#e5e7eb'),
-    card: cssColor('--card', '#ffffff'),
-    foreground: cssColor('--foreground', '#1a1a1a'),
+    strategy: cssColor('--chart-strategy'),
+    benchmark: cssColor('--chart-benchmark'),
+    gross: cssColor('--chart-gross'),
+    muted: cssColor('--muted-foreground'),
+    border: cssColor('--border'),
+    card: cssColor('--card'),
+    foreground: cssColor('--foreground'),
   }
   const hasBenchmark = series.some(
     (row) => row.benchmarkNav !== null && row.benchmarkNav !== undefined

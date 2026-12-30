@@ -33,6 +33,11 @@
     --brand: 245 75% 62%;
     --brand-foreground: 0 0% 100%;
 
+    /* 回测净值曲线：策略主线 / 基准 / 无成本对照（canvas 从这些 token 读色） */
+    --chart-strategy: 245 75% 62%;
+    --chart-benchmark: 32 92% 34%;
+    --chart-gross: 240 4% 46%;
+
     /* A 股口径：涨红跌绿，不随涨跌语义反转 */
     --up: 0 72% 51%;
     --down: 152 64% 38%;

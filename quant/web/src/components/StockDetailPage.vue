@@ -7,6 +7,7 @@ import { BarChart, CandlestickChart, LineChart } from 'echarts/charts'
 import { DataZoomComponent, GridComponent, MarkLineComponent, TitleComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { fetchMaPositions, fetchStockDetail } from '../api/client'
+import { cssColor } from '../lib/chartColors'
 import { PANEL_DEFS, buildLayout, tooltipHtml, twoDecimals } from '../lib/indicators'
 import { ALIGN_LABELS, TOUCH_LABELS, TOUCH_TONE } from '../lib/ma'
 import AppShell from './AppShell.vue'
@@ -69,12 +70,6 @@ const maError = ref('')
 
 let chart = null
 
-/** 图表是 canvas 绘制，不认 CSS 变量，只能把 token 的值读出来再拼成颜色。 */
-function cssColor(name, fallback) {
-  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return raw ? `hsl(${raw.replace(/\s+/g, ', ')})` : fallback
-}
-
 function render() {
   if (!chartEl.value || !data.value) return
   if (!chart) chart = echarts.init(chartEl.value)
@@ -82,19 +77,19 @@ function render() {
   const detail = data.value
   const dates = detail.items.map((item) => item.date)
   const colors = {
-    up: cssColor('--up', '#d64545'),
-    down: cssColor('--down', '#22a06b'),
-    primary: cssColor('--primary', '#3b5bdb'),
-    warning: cssColor('--warning', '#c77a10'),
-    muted: cssColor('--muted-foreground', '#6b7280'),
-    border: cssColor('--border', '#e5e7eb'),
-    card: cssColor('--card', '#ffffff'),
-    foreground: cssColor('--foreground', '#1a1a1a'),
+    up: cssColor('--up'),
+    down: cssColor('--down'),
+    primary: cssColor('--primary'),
+    warning: cssColor('--warning'),
+    muted: cssColor('--muted-foreground'),
+    border: cssColor('--border'),
+    card: cssColor('--card'),
+    foreground: cssColor('--foreground'),
   }
   const maColors = {
     5: colors.primary,
     10: colors.warning,
-    20: cssColor('--success', '#1f8a5b'),
+    20: cssColor('--success'),
     60: colors.muted,
   }
 
