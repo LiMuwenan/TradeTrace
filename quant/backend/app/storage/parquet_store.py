@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -17,7 +19,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 from pyarrow import Table
 
-from app.storage.schema import STORE_COLUMNS, STORE_SCHEMA
+from app.storage.schema import STORE_COLUMNS, STORE_SCHEMA, normalize_code
 
 ROW_GROUP_SIZE = 122_880
 
@@ -115,6 +117,171 @@ class ParquetStore:
             return self._query(sql, [end_date, lookback, end_date])
         except (duckdb.Error, OSError) as exc:
             raise MarketDataError("行情数据读取失败") from exc
+
+    def range_frame(
+        self,
+        start_date: str,
+        end_date: str,
+        columns: Sequence[str] | None = None,
+    ) -> pd.DataFrame:
+        """按显式日期区间 `[start_date, end_date]`（含边界）批量读取行情。
+
+        `columns` 为所需列名（缺省全部 `STORE_COLUMNS`），只返回请求列；
+        代码统一归一为 `sh.600000` / `sz.000001`，结果按 `(code, date)` 升序。
+        DuckDB SQL 只留在存储层，下游拿到的就是排好序的 DataFrame。
+        """
+        requested = _requested_columns(columns)
+        start = _iso_date(start_date, "startDate")
+        end = _iso_date(end_date, "endDate")
+        if start > end:
+            raise ValueError(f"startDate 不能晚于 endDate：{start_date} > {end_date}")
+
+        files = self._files_between(start, end)
+        if not files:
+            return pd.DataFrame(columns=requested)
+
+        fetch = list(dict.fromkeys(["code", "date", *requested]))
+        sql = f"""
+            SELECT {', '.join(fetch)}
+            FROM {_parquet_files_sql(files)}
+            WHERE date >= ? AND date <= ?
+        """
+        try:
+            frame = self._query(sql, [start, end])
+        except (duckdb.Error, OSError) as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+
+        frame["code"] = _normalize_series(frame["code"])
+        frame = frame.sort_values(["code", "date"], kind="mergesort").reset_index(drop=True)
+        return frame[requested]
+
+    def merged_range_frame(
+        self,
+        start_date: str,
+        end_date: str,
+        columns: Sequence[str] | None = None,
+        aliases: Mapping[str, str] | None = None,
+    ) -> pd.DataFrame:
+        """按换码映射合并后的区间行情读取。
+
+        先把命中 `aliases`（别名 → 主代码）的代码替换为主代码，再按
+        `(主代码, date)` 去重：同一天主代码行与别名行并存时优先保留原代码等于
+        主代码的行；只有别名行时保留别名行数值、输出代码仍为主代码。
+        输出始终包含 `code` 与 `date` 两列（其余按 `columns` 请求），对
+        `(code, date)` 唯一，按 `(code, date)` 升序。
+        """
+        requested = _requested_columns(columns)
+        out_columns = ["code", "date", *[c for c in requested if c not in ("code", "date")]]
+        lookup: dict[str, str] = {}
+        for alias, master in (aliases or {}).items():
+            alias_code, master_code = normalize_code(alias), normalize_code(master)
+            if alias_code != master_code:
+                lookup[alias_code] = master_code
+
+        raw = self.range_frame(start_date, end_date, out_columns)
+        if raw.empty or not lookup:
+            return raw.reset_index(drop=True)
+
+        frame = raw.copy()
+        original = raw["code"].copy()
+        frame["code"] = original.map(lambda code: lookup.get(code, code))
+        # 原代码不等于合并后代码的行是「别名行」，排序时排到主代码行之后
+        frame["__alias_only"] = original.to_numpy() != frame["code"].to_numpy()
+        frame = frame.sort_values(
+            ["code", "date", "__alias_only"], ascending=[True, True, True], kind="mergesort"
+        )
+        frame = frame.drop_duplicates(subset=["code", "date"], keep="first")
+        frame = frame.sort_values(["code", "date"], kind="mergesort").reset_index(drop=True)
+        return frame[out_columns]
+
+    def identical_history_pairs(self, *, min_overlap: int = 250) -> list[tuple[str, str]]:
+        """自动识别换码平行代码对，按代码升序返回 `(code_a, code_b)`。
+
+        判定口径：两代码重叠交易日数 ≥ `min_overlap`，且所有重叠日上 `volume`
+        非空、> 0，`close` 与 `volume` 完全相等。先按 `(date, close, volume)`
+        分组筛出候选对再做配对统计，避免对全市场两两自连接。
+        """
+        if min_overlap < 1:
+            raise ValueError("min_overlap 必须 >= 1")
+        try:
+            files = self.year_files()
+        except OSError as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        if not files:
+            return []
+
+        sql = f"""
+            WITH base AS (
+                SELECT code, date, close, volume
+                FROM {self._read_sql()}
+            ),
+            valid AS (
+                SELECT code, date, close, volume
+                FROM base
+                WHERE close IS NOT NULL AND isfinite(close)
+                  AND volume IS NOT NULL AND isfinite(volume) AND volume > 0
+            ),
+            dup_keys AS (
+                SELECT date, close, volume
+                FROM valid
+                GROUP BY date, close, volume
+                HAVING count(*) > 1
+            ),
+            candidates AS (
+                SELECT v.code, v.date, v.close, v.volume
+                FROM valid v
+                JOIN dup_keys k
+                  ON v.date = k.date AND v.close = k.close AND v.volume = k.volume
+            ),
+            same_days AS (
+                SELECT a.code AS code_a, b.code AS code_b, count(*) AS same_days
+                FROM candidates a
+                JOIN candidates b
+                  ON a.date = b.date AND a.close = b.close AND a.volume = b.volume
+                 AND a.code < b.code
+                GROUP BY a.code, b.code
+            ),
+            overlap AS (
+                SELECT s.code_a, s.code_b, count(*) AS overlap_days
+                FROM same_days s
+                JOIN base a ON a.code = s.code_a
+                JOIN base b ON b.code = s.code_b AND b.date = a.date
+                GROUP BY s.code_a, s.code_b
+            )
+            SELECT s.code_a, s.code_b
+            FROM same_days s
+            JOIN overlap o ON o.code_a = s.code_a AND o.code_b = s.code_b
+            WHERE s.same_days >= ? AND s.same_days = o.overlap_days
+            ORDER BY s.code_a, s.code_b
+        """
+        try:
+            frame = self._query(sql, [int(min_overlap)])
+        except (duckdb.Error, OSError) as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        pairs = set()
+        for row in frame.itertuples(index=False):
+            first, second = sorted((normalize_code(row.code_a), normalize_code(row.code_b)))
+            pairs.add((first, second))
+        return sorted(pairs)
+
+    def latest_dates(self) -> dict[str, str]:
+        """每个标的在库内最晚的交易日（`code → YYYY-MM-DD`）；空库返回空字典。"""
+        try:
+            files = self.year_files()
+        except OSError as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        if not files:
+            return {}
+        sql = f"SELECT code, max(date) AS latest FROM {self._read_sql()} GROUP BY code"
+        try:
+            frame = self._query(sql)
+        except (duckdb.Error, OSError) as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        return {
+            normalize_code(row.code): str(row.latest)
+            for row in frame.itertuples(index=False)
+            if row.latest is not None
+        }
 
     def merge(self, rows: pd.DataFrame) -> MergeResult:
         """把新行并入对应年份文件，按 (标的, 日期) 覆盖旧行。"""
@@ -298,6 +465,23 @@ class ParquetStore:
             raise MarketDataError("行情数据读取失败") from exc
         return {str(row.code): int(row.bars) for row in frame.itertuples(index=False)}
 
+    def _files_between(self, start_date: str, end_date: str) -> list[Path]:
+        """日期区间可能命中的年份文件（只列已存在的，逐年过滤避免多读无关年份）。"""
+        try:
+            files = self.year_files()
+        except OSError as exc:
+            raise MarketDataError("行情数据读取失败") from exc
+        start_year, end_year = int(start_date[:4]), int(end_date[:4])
+        selected = []
+        for path in files:
+            try:
+                year = int(path.stem)
+            except ValueError:
+                continue
+            if start_year <= year <= end_year:
+                selected.append(path)
+        return selected
+
     def _read_sql(self) -> str:
         glob = str(self.root / "*.parquet").replace("\\", "/").replace("'", "''")
         return f"read_parquet('{glob}', union_by_name = true)"
@@ -309,6 +493,41 @@ class ParquetStore:
             return connection.execute(sql, params or []).fetchdf()
         finally:
             connection.close()
+
+
+def _requested_columns(columns: Sequence[str] | None) -> list[str]:
+    """校验并去重请求列；未知列给出可直接定位的报错。"""
+    if columns is None:
+        return list(STORE_COLUMNS)
+    requested = [columns] if isinstance(columns, str) else list(columns)
+    if not requested:
+        raise ValueError("columns 不能为空")
+    unknown = [name for name in requested if name not in STORE_COLUMNS]
+    if unknown:
+        raise ValueError(
+            f"未知的行情列：{', '.join(unknown)}；可用列：{', '.join(STORE_COLUMNS)}"
+        )
+    return list(dict.fromkeys(requested))
+
+
+def _iso_date(value: str, label: str) -> str:
+    try:
+        return date.fromisoformat(value).isoformat()
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} 必须是 YYYY-MM-DD 格式：{value!r}") from exc
+
+
+def _parquet_files_sql(files: Sequence[Path]) -> str:
+    literals = ", ".join(
+        "'" + str(path).replace("\\", "/").replace("'", "''") + "'" for path in files
+    )
+    return f"read_parquet([{literals}], union_by_name = true)"
+
+
+def _normalize_series(series: pd.Series) -> pd.Series:
+    """把代码列统一成 `sh.600000` / `sz.000001` 格式。"""
+    mapping = {code: normalize_code(code) for code in series.dropna().unique()}
+    return series.map(lambda code: mapping.get(code, code))
 
 
 def _series_row(row) -> dict:
