@@ -5,10 +5,14 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TypeVar
 from zoneinfo import ZoneInfo
+
+T = TypeVar("T")
 
 DB_FILENAME = "meta.db"
 
@@ -343,6 +347,73 @@ def _retry_locked(action, attempts: int = 5, delay: float = 0.2):
 
 def now_iso(timezone: str = "Asia/Shanghai") -> str:
     return datetime.now(ZoneInfo(timezone)).isoformat(timespec="seconds")
+
+
+# 写事务 / 短写操作遇到 SQLite 瞬时锁错误时的重开连接重试参数
+# （Windows + WAL 下与另一写事务并发时新连接可能瞬时拿到 readonly / locked / busy，
+#   `busy_timeout` 对 SQLITE_READONLY 不生效，关闭连接重开重试即可恢复）
+TRANSIENT_SQLITE_TOKENS = ("readonly", "locked", "busy")
+WRITE_RETRY_ATTEMPTS = 25
+WRITE_RETRY_BASE_DELAY = 0.02
+WRITE_RETRY_MAX_DELAY = 0.2
+
+
+def is_transient_sqlite_error(exc: sqlite3.OperationalError) -> bool:
+    """判断是否为 SQLite 瞬时锁/只读类错误（readonly / locked / busy）。"""
+    message = str(exc).lower()
+    return any(token in message for token in TRANSIENT_SQLITE_TOKENS)
+
+
+def retry_transient_sqlite(
+    action: Callable[[], T],
+    *,
+    attempts: int = WRITE_RETRY_ATTEMPTS,
+    base_delay: float = WRITE_RETRY_BASE_DELAY,
+    max_delay: float = WRITE_RETRY_MAX_DELAY,
+) -> T:
+    """执行 action；遇到 SQLite 瞬时锁错误时有上限退避重试，其余异常原样抛出。"""
+    last_error: sqlite3.OperationalError | None = None
+    for attempt in range(attempts):
+        try:
+            return action()
+        except sqlite3.OperationalError as exc:
+            if not is_transient_sqlite_error(exc):
+                raise
+            last_error = exc
+            time.sleep(min(base_delay * (attempt + 1), max_delay))
+    assert last_error is not None
+    raise last_error
+
+
+def run_write_transaction(
+    meta_dir: Path | str, timezone: str, action: Callable[[sqlite3.Connection], T]
+) -> T:
+    """在 `BEGIN IMMEDIATE ... COMMIT` 短事务里执行写操作，返回 action 结果。
+
+    并发工作线程各自写 `meta.db` 时，`BEGIN IMMEDIATE` 可能瞬时拿到 `SQLITE_READONLY`
+    （`attempt to write a readonly database`）或 busy/locked；同一连接重试不恢复，关闭连接
+    重开再试即可。这里对 `readonly / locked / busy` 做有上限的退避重试，
+    其余异常（约束冲突、业务异常）原样抛出并回滚。
+    """
+
+    def attempt() -> T:
+        conn = connect(meta_dir, timezone)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                result = action(conn)
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise
+            conn.execute("COMMIT")
+            return result
+        finally:
+            conn.close()
+
+    return retry_transient_sqlite(attempt)
 
 
 @dataclass(frozen=True)

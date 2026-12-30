@@ -28,7 +28,6 @@ import logging
 import math
 import numbers
 import re
-import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -47,6 +46,7 @@ from app.backtest.targets import build_target_portfolio
 from app.services import index_quotes
 from app.services.thresholds import MIN_HISTORY_BARS
 from app.storage import backtest_store
+from app.storage.meta_db import retry_transient_sqlite
 from app.storage.code_alias import ensure_code_aliases, load_alias_map
 from app.storage.index_catalog import load_catalog
 from app.storage.index_store import IndexStore
@@ -115,11 +115,6 @@ _CALC_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_CALCULATIONS)
 
 # 代码映射构建串行化：表为空时同一时刻只允许一个任务做全库扫描
 _ALIAS_ENSURE_LOCK = threading.Lock()
-# 代码映射首次构建写 meta.db 时与其它短写事务并发的重试（Windows + WAL 下可能瞬时 readonly）
-_ALIAS_WRITE_RETRY_ATTEMPTS = 25
-_ALIAS_WRITE_RETRY_BASE_DELAY = 0.02
-_ALIAS_WRITE_RETRY_MAX_DELAY = 0.2
-_TRANSIENT_SQLITE_TOKENS = ("readonly", "locked", "busy")
 # 基准补拉串行化：同一时刻只拉一只指数，避免两个任务同时补同一只时写文件相撞
 _BENCHMARK_FETCH_LOCK = threading.Lock()
 
@@ -781,23 +776,13 @@ def _ensure_aliases(settings) -> None:
     插入 running 行）并发时，Windows + WAL 下新连接可能瞬时拿到 `attempt to write a
     readonly database`（`busy_timeout` 不生效，重开连接即可恢复）。`BEGIN IMMEDIATE`
     失败发生在任何写入之前，整函数重试是安全的；表非空时只读一次直接返回。
+    重试参数与退避逻辑与 `meta_db.run_write_transaction` 共用同一个 helper。
     """
-    last_error: sqlite3.OperationalError | None = None
-    for attempt in range(_ALIAS_WRITE_RETRY_ATTEMPTS):
-        try:
-            ensure_code_aliases(
-                settings.meta_dir, settings.parquet_dir, timezone=settings.timezone
-            )
-            return
-        except sqlite3.OperationalError as exc:
-            if not any(token in str(exc).lower() for token in _TRANSIENT_SQLITE_TOKENS):
-                raise
-            last_error = exc
-            time.sleep(
-                min(_ALIAS_WRITE_RETRY_BASE_DELAY * (attempt + 1), _ALIAS_WRITE_RETRY_MAX_DELAY)
-            )
-    assert last_error is not None
-    raise last_error
+    retry_transient_sqlite(
+        lambda: ensure_code_aliases(
+            settings.meta_dir, settings.parquet_dir, timezone=settings.timezone
+        )
+    )
 
 
 def _compute_run(

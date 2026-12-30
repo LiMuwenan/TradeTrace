@@ -16,21 +16,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
-from app.storage.meta_db import connect, now_iso
-
-T = TypeVar("T")
-
-# 写事务遇到 SQLite 瞬时锁错误时的重开连接重试次数与基础退避（秒）
-_WRITE_RETRY_ATTEMPTS = 25
-_WRITE_RETRY_BASE_DELAY = 0.02
-_WRITE_RETRY_MAX_DELAY = 0.2
-_TRANSIENT_SQLITE_TOKENS = ("readonly", "locked", "busy")
+from app.storage.meta_db import connect, now_iso, run_write_transaction
 
 # 回测口径版本常量：撮合/费用/统计口径变更时递增
 ENGINE_VERSION = "bt-v1"
@@ -96,49 +87,7 @@ class OrderRow:
 
 
 # ---------------------------------------------------------------------------
-# 短写事务
-# ---------------------------------------------------------------------------
-
-
-def _run_write_transaction(
-    meta_dir: Path | str, timezone: str, action: Callable[[sqlite3.Connection], T]
-) -> T:
-    """在 `BEGIN IMMEDIATE ... COMMIT` 短事务里执行写操作，返回 action 结果。
-
-    并发工作线程各自写 `meta.db` 时，Windows + WAL 下新连接在另一写事务进行中执行
-    `BEGIN IMMEDIATE` 可能拿到 `SQLITE_READONLY`（`attempt to write a readonly database`），
-    不是 `SQLITE_BUSY`，`busy_timeout` 不生效，而且同一连接重试也不会恢复；
-    关闭连接后重开再试即可。这里对 `readonly / locked / busy` 做有上限的退避重试，
-    其余异常（约束冲突、业务异常）原样抛出并回滚。
-    """
-    last_error: sqlite3.OperationalError | None = None
-    for attempt in range(_WRITE_RETRY_ATTEMPTS):
-        conn = connect(meta_dir, timezone)
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                result = action(conn)
-            except Exception:
-                try:
-                    conn.execute("ROLLBACK")
-                except sqlite3.Error:
-                    pass
-                raise
-            conn.execute("COMMIT")
-            return result
-        except sqlite3.OperationalError as exc:
-            if not any(token in str(exc).lower() for token in _TRANSIENT_SQLITE_TOKENS):
-                raise
-            last_error = exc
-            time.sleep(min(_WRITE_RETRY_BASE_DELAY * (attempt + 1), _WRITE_RETRY_MAX_DELAY))
-        finally:
-            conn.close()
-    assert last_error is not None
-    raise last_error
-
-
-# ---------------------------------------------------------------------------
-# 写入
+# 写入（短写事务统一走 meta_db.run_write_transaction 的重试口径）
 # ---------------------------------------------------------------------------
 
 
@@ -181,7 +130,7 @@ def insert_run(
         )
         return int(cursor.lastrowid)
 
-    return _run_write_transaction(meta_dir, timezone, action)
+    return run_write_transaction(meta_dir, timezone, action)
 
 
 def complete_run(
@@ -273,7 +222,7 @@ def complete_run(
         if cursor.rowcount == 0:
             raise LookupError(f"回测记录不存在：{run_id}")
 
-    _run_write_transaction(meta_dir, timezone, action)
+    run_write_transaction(meta_dir, timezone, action)
 
 
 def fail_run(
@@ -299,7 +248,7 @@ def fail_run(
             (STATUS_FAILED, message, int(elapsed_ms), finished, int(run_id)),
         )
 
-    _run_write_transaction(meta_dir, timezone, action)
+    run_write_transaction(meta_dir, timezone, action)
 
 
 def recover_interrupted_runs(
@@ -314,7 +263,7 @@ def recover_interrupted_runs(
         )
         return int(cursor.rowcount or 0)
 
-    return _run_write_transaction(meta_dir, timezone, action)
+    return run_write_transaction(meta_dir, timezone, action)
 
 
 # ---------------------------------------------------------------------------
